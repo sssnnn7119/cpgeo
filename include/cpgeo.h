@@ -1,645 +1,262 @@
-#pragma once
+#ifndef CPGEO_H
+#define CPGEO_H
 
-#include <stdint.h>
-
-#ifdef _WIN32
-    #ifdef cpgeo_EXPORTS
-        #define CPGEO_API __declspec(dllexport)
-    #else
-        #define CPGEO_API __declspec(dllimport)
-    #endif
+#if defined(CPGEO_STATIC)
+#  define CPGEO_API
+#elif defined(_WIN32)
+#  if defined(CPGEO_BUILDING_LIBRARY)
+#    define CPGEO_API __declspec(dllexport)
+#  else
+#    define CPGEO_API __declspec(dllimport)
+#  endif
+#elif defined(__GNUC__) || defined(__clang__)
+#  define CPGEO_API __attribute__((visibility("default")))
 #else
-    #define CPGEO_API
+#  define CPGEO_API
 #endif
+
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/**
- * @brief Handle type for opaque CPGEO objects
- */
-typedef void* cpgeo_handle_t;
-
-/**
- * @brief Phase 1: Compute Delaunay triangulation
- * 
- * Performs the triangulation and returns a handle to the results.
- * 
- * @param nodes Input array of node coordinates [x0, y0, x1, y1, ..., xn, yn]
- * @param num_nodes Number of nodes (points)
- * @param num_triangles Output pointer to receive the number of generated triangles
- * @return cpgeo_handle_t Opaque handle to the triangulation result, or NULL on failure
- */
-CPGEO_API cpgeo_handle_t triangulation_compute(
-    const double* nodes,
-    int num_nodes,
-    int* num_triangles
-);
-
-/**
- * @brief Phase 2: Retrieve triangulation results
- * 
- * Copies the triangle indices from the handle to the provided buffer.
- * The handle is automatically destroyed after successful data retrieval.
- * 
- * @param handle The handle returned by triangulation_compute
- * @param triangles Output buffer for triangle indices (must be size num_triangles * 3)
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int triangulation_get_data(
-    cpgeo_handle_t handle,
-    int* triangles
-);
-
-/**
- * @brief Phase 1: Compute Sphere triangulation
- * 
- * Performs the triangulation on a sphere and returns a handle to the results.
- * 
- * @param sphere_points Input array of 3D point coordinates [x0, y0, z0, ..., xn, yn, zn]
- * @param num_points Number of points
- * @param num_triangles Output pointer to receive the number of generated triangles
- * @return cpgeo_handle_t Opaque handle to the triangulation result, or NULL on failure
- */
-CPGEO_API cpgeo_handle_t sphere_triangulation_compute(
-    const double* sphere_points,
-    int num_points,
-    int* num_triangles
-);
-
-/**
- * @brief Phase 2: Retrieve sphere triangulation results
- * 
- * Copies the triangle indices from the handle to the provided buffer.
- * The handle is automatically destroyed after successful data retrieval.
- * 
- * @param handle The handle returned by sphere_triangulation_compute
- * @param triangles Output buffer for triangle indices (must be size num_triangles * 3)
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int sphere_triangulation_get_data(
-    cpgeo_handle_t handle,
-    int* triangles
-);
-
-/**
- * @brief Create a SpaceTree for spatial queries
- * 
- * @param knots Flat array of 3D coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_knots Number of knots (points)
- * @param thresholds Array of influence radii for each knot
- * @return cpgeo_handle_t Opaque handle to the SpaceTree, or NULL on failure
- */
-CPGEO_API cpgeo_handle_t space_tree_create(
-    const double* knots,
-    int num_knots,
-    const double* thresholds
-);
-
-/**
- * @brief Compute SpaceTree queries for points within influence radii
- * 
- * @param handle The SpaceTree handle
- * @param query_points Flat array of 3D query coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_queries Number of query points
- * @param num_results Output array to store the number of results for each query (size: num_queries)
- * @param total_results Output pointer to store the total number of results
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int space_tree_query_compute(
-    cpgeo_handle_t handle,
-    const double* query_points,
-    int num_queries,
-    int* total_results
-);
-
-/**
- * @brief Retrieve SpaceTree query results
- * 
- * @param handle The SpaceTree handle
- * @param num_results Total number of results from query_compute
- * @param indices_cps Output array for knot point indices (size: num_results)
- * @param indices_pts Output array for query point indices (size: num_pts + 1), where indices_pts[i] gives the start index in indices_cps for query i
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int space_tree_query_get(
-    cpgeo_handle_t tree,
-    int num_results,
-    int* indices_cps,
-    int* indices_pts
-);
-
-/**
- * @brief Destroy the SpaceTree and free resources
- * 
- * @param handle The SpaceTree handle to destroy
- */
-CPGEO_API void space_tree_destroy(
-    cpgeo_handle_t handle
-);
-
-/**
- * @brief Compute influence thresholds for knots based on k-nearest neighbors
- * 
- * @param knots Flat array of 3D knot coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_knots Number of knots (points)
- * @param k The k-nearest neighbor to consider
- * @param out_thresholds Output array to store computed thresholds (size: num_knots)
- */
-CPGEO_API void cpgeo_compute_thresholds(
-    const double* knots,
-    int num_knots,
-    int k,
-    double* out_thresholds
-);
-
-/**
- * @brief Compute weights for query points based on knot influences
- * 
- * @param indices Flat array of (query_idx, knot_idx) pairs (size: num_indices * 2)
- * @param num_indices Number of index pairs
- * @param knots Flat array of 3D knot coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_knots Number of knots (points)
- * @param thresholds Array of influence radii for each knot
- * @param query_points Flat array of 3D query coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_queries Number of query points
- * @param out_weights Output array to store computed weights (size: num_indices)
- */
-CPGEO_API void cpgeo_get_weights(
-    const int* indices_cps,
-    const int* indices_pts,
-    int num_indices,
-    const double* knots,
-    int num_knots,
-    const double* thresholds,
-    const double* query_points,
-    int num_queries,
-    double* out_weights
-);
-
-/**
- * @brief Compute weights and first derivatives for query points based on knot influences
- * 
- * @param indices Flat array of (query_idx, knot_idx) pairs (size: num_indices * 2)
- * @param num_indices Number of index pairs
- * @param knots Flat array of 3D knot coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_knots Number of knots (points)
- * @param thresholds Array of influence radii for each knot
- * @param query_points Flat array of 3D query coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_queries Number of query points
- * @param out_weights Output array to store computed weights (size: num_indices)
- * @param out_weights_du Output array to store first derivatives (size: num_indices * 2)
- */
-CPGEO_API void cpgeo_get_weights_derivative1(
-    const int* indices_cps,
-    const int* indices_pts,
-    int num_indices,
-    const double* knots,
-    int num_knots,
-    const double* thresholds,
-    const double* query_points,
-    int num_queries,
-    double* out_weights,
-    double* out_weights_du
-);
-
-/**
- * @brief Compute weights and first derivatives for query points based on knot influences
+/* C99 surface ABI, revision 1. All counts are element counts. Arrays are
+ * contiguous, row-major, zero-based, and borrowed only during a call unless
+ * identified as library-owned results. A null array is valid at count zero.
+ * No C++ exceptions escape. On failure, the surface retains its entry state,
+ * output handles/results are null, and caller-owned output arrays are unspecified.
+ * Operations report success (CPGEO_OK) or failure through the return value.
  *
- * @param indices Flat array of (query_idx, knot_idx) pairs (size: num_indices * 2)
- * @param num_indices Number of index pairs
- * @param knots Flat array of 3D knot coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_knots Number of knots (points)
- * @param thresholds Array of influence radii for each knot
- * @param query_points Flat array of 3D query coordinates [x0, y0, z0, x1, y1, z1, ...]
- * @param num_queries Number of query points
- * @param out_weights Output array to store computed weights (size: num_indices)
- * @param out_weights_du Output array to store first derivatives (size: num_indices * 2)
- * @param out_weights_du2 Output array to store second derivatives (size: num_indices * 2 * 2)
+ * Reads on the same surface may overlap. Mutations serialize with reads and
+ * other mutations. Distinct surfaces and result objects are independent.
+ * The caller must finish all uses of an object before destroying it.
  */
-CPGEO_API void cpgeo_get_weights_derivative2(
-    const int* indices_cps,
-    const int* indices_pts,
-    int num_indices,
-    const double* knots,
-    int num_knots,
-    const double* thresholds,
-    const double* query_points,
-    int num_queries,
-    double* out_weights,
-    double* out_weights_du,
-    double* out_weights_du2
-);
+#define CPGEO_ABI_VERSION 1
+CPGEO_API uint32_t cpgeo_abi_version(void);
 
-/**
- * @brief Compute mapped points from control points using sparse weights
- *
- * This function computes the final mapped coordinates by applying weights to control points.
- * It performs the sparse matrix multiplication: mapped_points[i] = sum(weights[j] * controlpoints[indices_cps[j]])
- * for all j where indices_pts[i] <= j < indices_pts[i+1]
- *
- * @param indices_cps Array of control point indices for each weight (size: num_indices)
- * @param indices_pts Array of starting indices for each query point (size: num_queries + 1)
- * @param num_indices Total number of weight entries
- * @param weights Array of weight values (size: num_indices)
- * @param controlpoints Flat array of 3D control point coordinates [x0,y0,z0,x1,y1,z1,...]
- * @param num_controlpoints Number of control points
- * @param num_queries Number of query points
- * @param out_mapped_points Output array for mapped coordinates (size: num_queries * 3)
+typedef struct cpgeo_surface cpgeo_surface;
+/* ABI revision 1 uses 32-bit enum storage for status returns. */
+typedef enum cpgeo_status {
+    CPGEO_OK = 0,
+    CPGEO_INVALID_ARGUMENT = 1,
+    CPGEO_NUMERICAL_FAILURE = 2,
+    CPGEO_OUT_OF_MEMORY = 3,
+    CPGEO_BACKEND_UNAVAILABLE = 4,
+    CPGEO_IO_ERROR = 5,
+    CPGEO_INTERNAL_ERROR = 6
+} cpgeo_status;
+
+/* Passing NULL for an options pointer selects its default initializer. */
+typedef struct cpgeo_surface_options {
+    size_t influence_count; /* 1 <= count < number of control points */
+    size_t max_threads;     /* 0 runtime default, 1 serial, else per-call cap */
+} cpgeo_surface_options;
+#define CPGEO_SURFACE_OPTIONS_INIT {20, 0}
+
+typedef struct cpgeo_sampling_options {
+    double seed_size;       /* target physical edge length in model units */
+    size_t smoothing_sweeps;
+} cpgeo_sampling_options;
+#define CPGEO_SAMPLING_OPTIONS_INIT {1.0, 10}
+
+typedef struct cpgeo_reconstruction_options {
+    cpgeo_sampling_options sampling;
+    int32_t fit_controls;   /* 0 skips matching, 1 enables it */
+    double matching_alpha;  /* >= 0 when matching */
+} cpgeo_reconstruction_options;
+#define CPGEO_RECONSTRUCTION_OPTIONS_INIT {CPGEO_SAMPLING_OPTIONS_INIT, 1, 0.1}
+
+typedef struct cpgeo_fit_options {
+    double tolerance;       /* maximum sampled distance in model units */
+    size_t max_spans;       /* per patch axis, in [1,128] */
+    size_t target_nodes;
+} cpgeo_fit_options;
+#define CPGEO_FIT_OPTIONS_INIT {0.01, 64, 64}
+
+enum { CPGEO_PLANE_XY = 0, CPGEO_PLANE_XZ = 1, CPGEO_PLANE_YZ = 2 };
+typedef struct cpgeo_symmetry_mirror_options {
+    int32_t plane;
+    double plane_offset;
+    int32_t keep_positive; /* 1 retains the positive side, 0 the negative */
+} cpgeo_symmetry_mirror_options;
+#define CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT {CPGEO_PLANE_YZ, 0.0, 1}
+
+typedef struct cpgeo_symmetry_rotational_options {
+    size_t periods; /* rotation about the physical Z axis */
+} cpgeo_symmetry_rotational_options;
+#define CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT {2}
+
+typedef struct cpgeo_mesh {
+    size_t vertex_count;
+    const double* vertices;     /* [vertex_count,3] */
+    size_t triangle_count;
+    const int32_t* triangles;   /* [triangle_count,3] vertex indices */
+} cpgeo_mesh;
+
+typedef struct cpgeo_symmetry_map {
+    size_t row_count;
+    size_t column_count;        /* 2 for mirror, periods for rotation, 0 if absent */
+    const int32_t* control_point_indices; /* [group,member], indexes vertices of the associated control mesh */
+} cpgeo_symmetry_map;
+
+typedef struct cpgeo_snapshot {
+    cpgeo_mesh control_mesh;
+    const double* reference_nodes; /* [control_mesh.vertex_count,3] */
+    const double* thresholds;      /* [control_mesh.vertex_count] */
+    cpgeo_symmetry_map symmetry;
+    cpgeo_surface_options options;
+} cpgeo_snapshot;
+
+/* All returned objects and their nested pointers remain valid until their
+ * matching destroy call, including after surface destruction. Destroy only
+ * top-level objects returned by the library. All destroy calls accept NULL.
  */
-CPGEO_API void cpgeo_get_mapped_points(
-    const int* indices_cps,
-    const int* indices_pts,
-    int num_indices,
-    const double* weights,
-    const double* controlpoints,
-    int num_controlpoints,
-    int num_queries,
-    double* out_mapped_points
-);
+CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* control_mesh,
+    const cpgeo_surface_options* options, cpgeo_surface** out_surface);
+CPGEO_API void cpgeo_surface_destroy(cpgeo_surface* surface);
+CPGEO_API cpgeo_status cpgeo_snapshot_create(const cpgeo_surface* surface,
+    const cpgeo_snapshot** out_snapshot);
+CPGEO_API void cpgeo_snapshot_destroy(const cpgeo_snapshot* snapshot);
 
-/**
- * @brief Compute mapped points for a batch of query points (default batch interface)
- *
- * This is the simple batch mapping: given query points and a SpaceTree handle, compute
- * the mapped coordinates for each query point.
- *
- * @param query_points Flat array of 3D query coordinates [x0,y0,z0,...]
- * @param tree SpaceTree handle
- * @param controlpoints Flat array of 3D control point coordinates [x0,y0,z0,...]
- * @param num_controlpoints Number of control points
- * @param num_queries Number of query points
- * @param out_mapped_points Output array for mapped coordinates (size: num_queries * 3)
+/* Same control-point count and ordering. Preserves the reference domain. */
+CPGEO_API cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface* surface,
+    const double* control_points, size_t point_count);
+/* Rebuilds the reference domain and clears previous symmetry groups. */
+CPGEO_API cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface* surface,
+    const cpgeo_mesh* control_mesh);
+
+/* Caller supplies disjoint buffers of exactly these shapes. positions is
+ * required for nonempty input. Either derivative buffer may be NULL.
+ * All derivatives refer to the fixed UV chart.
  */
-CPGEO_API void cpgeo_map_points(
-    const double* query_points,
-    cpgeo_handle_t tree,
-    const double* controlpoints,
-    int num_controlpoints,
-    int num_queries,
-    double* out_mapped_points
-);
+typedef struct cpgeo_evaluation_output {
+    double* positions; /* [point_count,3] */
+    double* first;     /* [point_count,3,2] */
+    double* second;    /* [point_count,3,2,2] */
+} cpgeo_evaluation_output;
 
-/**
- * @brief Compute mapped points and its first/second derivatives for a batch of query points
- *
- * Computes mapped points r, first derivatives rdu (shape: [num_queries, 2, 3]) and
- * second derivatives rdu2 (shape: [num_queries, 2, 2, 3]).
- *
- * @param query_points Flat array of 3D query coordinates [x0,y0,z0,...]
- * @param tree SpaceTree handle
- * @param controlpoints Flat array of 3D control point coordinates [x0,y0,z0,...]
- * @param num_controlpoints Number of control points
- * @param num_queries Number of query points
- * @param out_r Output array for mapped coordinates (size: num_queries * 3)
- * @param out_rdu Output array for first derivatives (size: num_queries * 2 * 3)
- * @param out_rdu2 Output array for second derivatives (size: num_queries * 2 * 2 * 3)
- */
-CPGEO_API void cpgeo_map_points_derivative2(
-    const double* query_points,
-    cpgeo_handle_t tree,
-    const double* controlpoints,
-    int num_controlpoints,
-    int num_queries,
-    double* out_r,
-    double* out_rdu,
-    double* out_rdu2
-);
+/* Unit reference sphere [N,3]. Stereographic UV [N,2], with
+ * u=2x/(1-z), v=2y/(1-z). Projection and UV derivatives are undefined at
+ * the north pole (invalid argument); reference value queries support it. */
+CPGEO_API cpgeo_status cpgeo_reference_to_uv(const double* reference_points, size_t point_count,
+    double* out_uv_points);
+CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double* uv_points, size_t point_count,
+    cpgeo_evaluation_output reference_output);
+/* Reference queries take unit vectors [N,3]. Supply one output buffer per
+ * call. Position queries include the north pole; both UV derivative queries
+ * return CPGEO_INVALID_ARGUMENT if the batch contains the north pole. */
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_position(const cpgeo_surface* surface,
+    const double* reference_points, size_t point_count, double* out_positions); /* [N,3] */
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_first_derivative(const cpgeo_surface* surface,
+    const double* reference_points, size_t point_count, double* out_first); /* [N,3,2]: xyz, u/v */
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_second_derivative(const cpgeo_surface* surface,
+    const double* reference_points, size_t point_count, double* out_second); /* [N,3,2,2]: xyz, uu/uv/vu/vv */
+/* UV queries take [N,2] in the fixed stereographic chart. The outputs are
+ * physical positions and their partial derivatives with respect to u and v. */
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_position(const cpgeo_surface* surface,
+    const double* uv_points, size_t point_count, double* out_positions); /* [N,3] */
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_first_derivative(const cpgeo_surface* surface,
+    const double* uv_points, size_t point_count, double* out_first); /* [N,3,2]: xyz, u/v */
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_second_derivative(const cpgeo_surface* surface,
+    const double* uv_points, size_t point_count, double* out_second); /* [N,3,2,2]: xyz, uu/uv/vu/vv */
 
-/** Initialize one unit-sphere knot per control vertex of a closed genus-zero mesh.
- * On success, out_knots contains 3*num_vertices doubles and faces point outward on
- * the reference sphere. Consistently wound input faces keep their vertex order.
- * Returns -1 for invalid topology/input and -2 for numerical failure.
- */
-CPGEO_API int cpgeo_initialize_knots(int* faces, int num_faces, int num_vertices, double* out_knots);
+/* Each result owns its CSR layout and numeric array. Entries for query point i
+ * span [query_point_offsets[i], query_point_offsets[i+1]). The first offset
+ * is zero and the last is nonzero_count. For either input space the derivative
+ * axes are the fixed chart coordinates (u,v), stored in row-major order. */
+typedef struct cpgeo_basis_value {
+    size_t query_count;
+    size_t nonzero_count;
+    const size_t* query_point_offsets; /* [query_count+1] */
+    const int32_t* control_indices;    /* [nonzero_count] */
+    const double* value;               /* K = nonzero_count: [K], [K,2] or [K,2,2] */
+} cpgeo_basis_value;
+CPGEO_API cpgeo_status cpgeo_surface_basis_reference_value(const cpgeo_surface* surface,
+    const double* reference_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_reference_first_derivative(const cpgeo_surface* surface,
+    const double* reference_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_reference_second_derivative(const cpgeo_surface* surface,
+    const double* reference_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_uv_value(const cpgeo_surface* surface,
+    const double* uv_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_uv_first_derivative(const cpgeo_surface* surface,
+    const double* uv_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_uv_second_derivative(const cpgeo_surface* surface,
+    const double* uv_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value* basis);
 
-/** Fit six clamped bicubic patches to a CPGEO surface on the cubed sphere.
- * spans is the number of equal knot intervals on each axis (1..128).
- * Supply out_poles[6][spans+3][spans+3][3] in (face,u,v,xyz) order.
- * out_metrics receives sampled maximum and RMS position errors and maximum
- * seam-normal angle in degrees. Returns 0 on success, -1 for invalid input,
- * or -2 for a numerical failure or a singular seam.
- */
-CPGEO_API int cpgeo_fit_bspline_patches(cpgeo_handle_t tree, const double* controls,
-    int count, int spans, double* out_poles, double* out_metrics);
+/* initial_nodes is [node_count,3] on the unit sphere; an empty input selects
+ * the model's reference nodes. The first fixed_count seeds retain their
+ * reference positions and indices. Both calls use the same connectivity.
+ * sample_mesh returns physical vertices; sample_reference_mesh returns sphere vertices. */
+CPGEO_API cpgeo_status cpgeo_surface_sample_reference_mesh(const cpgeo_surface* surface,
+    const cpgeo_sampling_options* options, const double* initial_nodes, size_t node_count,
+    size_t fixed_count, const cpgeo_mesh** out_mesh);
+CPGEO_API cpgeo_status cpgeo_surface_sample_mesh(const cpgeo_surface* surface,
+    const cpgeo_sampling_options* options, const double* initial_nodes, size_t node_count,
+    size_t fixed_count, const cpgeo_mesh** out_mesh);
+CPGEO_API void cpgeo_mesh_destroy(const cpgeo_mesh* mesh);
 
-/** Fit four side patches per axial band and two square caps (1..32 bands).
- * chart[12] holds unit north, tangent and bitangent vectors, inverse pole
- * coordinate and the two positive stereographic cap radii. The caller supplies
- * out_poles[4*bands+2][spans+3][spans+3][3]; metrics follow the six-face API.
- */
-CPGEO_API int cpgeo_fit_banded_bspline_patches(cpgeo_handle_t tree, const double* controls,
-    int count, int spans, const double* chart, int bands, double* out_poles, double* out_metrics);
+/* fixed_control_indices and out_new_indices have fixed_count entries each.
+ * Result indices follow input order. Fixed physical coordinates are preserved. */
+CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface* surface,
+    const cpgeo_reconstruction_options* options, const int32_t* fixed_control_indices,
+    size_t fixed_count, int32_t* out_new_indices);
 
-/**
- * Fit physical control points at the knots of the reconstructed reference tree.
- * targets and out_points each hold num_points XYZ triples in new knot order.
- * Minimize ||W P - targets||^2 + alpha ||P - targets||^2, with alpha >= 0.
- * Returns 0 on success, -1 on invalid input or allocation failure, and -2
- * if the least-squares solve fails. Output is written only on success.
- */
-CPGEO_API int cpgeo_fit_reconstructed_control_points(
-    cpgeo_handle_t tree, const double* targets, int num_points, double alpha, double* out_points
-);
+typedef struct cpgeo_symmetric_mesh {
+    cpgeo_mesh mesh;
+    cpgeo_symmetry_map correspondence;
+} cpgeo_symmetric_mesh;
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface* surface,
+    const cpgeo_symmetry_mirror_options* options, const cpgeo_symmetric_mesh** out_mesh);
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_apply(cpgeo_surface* surface,
+    const cpgeo_symmetry_mirror_options* options);
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_surface* surface,
+    const cpgeo_symmetry_rotational_options* options, const cpgeo_symmetric_mesh** out_mesh);
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_apply(cpgeo_surface* surface,
+    const cpgeo_symmetry_rotational_options* options);
+CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* mesh);
 
-/** Evaluate a root patch at count (u,v) pairs. chart is NULL for a cube or
- * the same twelve values as cpgeo_fit_banded_bspline_patches. */
-CPGEO_API int cpgeo_patch_reference(int face, const double* chart, const double* uv,
-    int count, double* xyz);
-/** Interpolate columns of cubic spline data on size increasing breaks.
- * data and poles both have (size+2)*columns entries; data rows contain
- * the left derivative, all sample values, and the right derivative. */
-CPGEO_API int cpgeo_interpolate_cubic(const double* breaks, int size,
-    const double* data, int columns, double* poles);
+/* Bicubic patches use strictly increasing break values on [0,1]. Ends have
+ * multiplicity four, internal knots one. Poles are in physical model units. */
+typedef struct cpgeo_spline_patch {
+    size_t u_break_count;
+    const double* u_breaks;
+    size_t v_break_count;
+    const double* v_breaks;
+    const double* poles;  /* [u_break_count+2,v_break_count+2,3] */
+    int32_t root_face;    /* +X,-X,+Y,-Y,+Z,-Z in chart coordinates */
+    double bounds[4];     /* u_min,u_max,v_min,v_max within root face */
+    size_t source_node_count;
+} cpgeo_spline_patch;
 
-/** Constrained fit. The first fixed_count control points take the supplied XYZ values exactly.
- * All num_points samples, including those at the fixed controls' knots, remain fitting targets. */
-CPGEO_API int cpgeo_fit_with_fixed_controls(
-    cpgeo_handle_t tree, const double* targets, int num_points, double alpha,
-    const double* fixed_points, int fixed_count, double* out_points
-);
+typedef struct cpgeo_axial_chart {
+    double north[3];
+    double tangent[3];
+    double bitangent[3];
+    double inverse_pole;
+    double north_radius;
+    double south_radius;
+} cpgeo_axial_chart;
 
-/*
- * Uniform remeshing API (two-phase compute/get pattern)
- *
- * cpgeo_uniformly_mesh_compute: runs the remeshing and stores results internally.
- *   - init_vertices_sphere: input initial sphere vertices (size: num_vertices * 3)
- *   - num_vertices: number of input vertices
- *   - control_points: control points array (size: num_control_points * 3)
- *   - num_control_points: number of control points
- *   - tree: SpaceTree handle
- *   - seed_size: desired seed size for remeshing
- *   - max_iterations: number of rounds of patch smoothing followed by edge flipping; zero stops after reseeding
- *   - out_num_vertices: receives number of output vertices
- *   - out_num_faces: receives number of output faces
- *   returns 0 on success, non-zero on error
- */
-CPGEO_API int cpgeo_uniformly_mesh_compute(
-    const double* init_vertices_sphere,
-    int num_vertices,
-    const double* control_points,
-    int num_control_points,
-    cpgeo_handle_t tree,
-    double seed_size,
-    int max_iterations,
-    int* out_num_vertices,
-    int* out_num_faces
-);
-
-/** As above, retaining the first fixed_count input seeds in their original order and positions. */
-CPGEO_API int cpgeo_uniformly_mesh_fixed_compute(
-    const double* init_vertices_sphere,
-    int num_vertices,
-    const double* control_points,
-    int num_control_points,
-    cpgeo_handle_t tree,
-    double seed_size,
-    int max_iterations,
-    int fixed_count,
-    int* out_num_vertices,
-    int* out_num_faces
-);
-
-/** As fixed_compute, optionally discarding unused seeds and orienting faces for CPGEO. */
-CPGEO_API int cpgeo_mesh_compute(
-    const double* seeds, int num_seeds, const double* controls, int num_controls,
-    cpgeo_handle_t tree, double seed_size, int iterations, int fixed_count, int compact_faces,
-    int* num_vertices, int* num_faces
-);
-
-/** Prepare the new topology and sample the old surface at its seeds.
- * fixed_ids index the old controls. new_ids and fixed_xyz are caller-owned
- * buffers of K indices and K XYZ triples in the same order (nullable if K=0).
- * Retrieve targets and faces with cpgeo_uniformly_mesh_get on the same thread.
- * With matching_alpha=NULL the returned controls already contain the fixed values.
- * Returns -3 for invalid indices, -4 for invalid seed size, -5 for invalid alpha.
- */
-CPGEO_API int cpgeo_reconstruction_compute(
-    cpgeo_handle_t tree, const double* controls, int num_controls, double seed_size, int iterations,
-    const int64_t* fixed_ids, int fixed_count, const double* matching_alpha, int64_t* new_ids,
-    double* fixed_xyz, int* num_vertices, int* num_faces
-);
-
-/**
- * cpgeo_uniformly_mesh_get: retrieve results from the last compute call
- *   - out_vertices: buffer of size out_num_vertices * 3
- *   - out_faces: buffer of size out_num_faces * 3
- *   returns 0 on success, non-zero on error
- */
-CPGEO_API int cpgeo_uniformly_mesh_get(
-    double* out_vertices,
-    int* out_faces
-);
-
-// ==============================================================================================================
-// ================== Mesh Utilities ============================================================================
-// ==============================================================================================================
-
-
-/**
- * @brief Compute mesh edges from triangular elements
- * 
- * @param elements Input array of triangle vertex indices (size: num_elements * 3)
- * @param num_elements Number of triangular elements
- * @param out_num_edges Output pointer to receive the number of unique edges
- */
-CPGEO_API void mesh_edges_compute(
-        const int* elements,
-        int num_elements,
-        int* out_num_edges
-);
-
-/**
- * @brief Retrieve computed mesh edges
- * 
- * @param out_edges Output array to store edge vertex indices and counts (size: out_num_edges * 3)
- *                   Each edge is represented by (vertex1, vertex2, count)
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int mesh_edges_get(
-    int* out_edges
-);
-
-/**
- * @brief Partition a sphere-like mesh into two disk-like hemispheres
- * 
- * Divides a closed triangular mesh (topologically equivalent to a sphere) into two regions,
- * each topologically equivalent to a disk. The partition attempts to balance the number of
- * faces in each hemisphere.
- * 
- * @param triangles Input array of triangle vertex indices (size: num_triangles * 3)
- * @param num_triangles Number of triangular faces
- * @param num_vertices Total number of vertices in the mesh
- * @param out_num_hemisphere1 Output pointer to receive number of triangles in first hemisphere
- * @param out_num_hemisphere2 Output pointer to receive number of triangles in second hemisphere
- * @param out_num_cut_vertices Output pointer to receive number of vertices on cutting boundary
- */
-
-/**
- * @brief Extract all boundary loops from a triangular mesh
- * 
- * A boundary edge is an edge that belongs to only one triangle.
- * This function finds all closed boundary loops and returns them as ordered vertex sequences.
- * 
- * @param triangles Input array of triangle vertex indices (size: num_triangles * 3)
- * @param num_triangles Number of triangular faces
- * @param num_boundary_vertices Output pointer to receive total number of boundary vertices across all loops
- * @param num_loops Output pointer to receive number of boundary loops found
- */
-CPGEO_API void mesh_extract_boundary_loops_compute(
-        const int* triangles,
-        int num_triangles,
-        int* num_boundary_vertices,
-        int* num_loops
-
-    );
-
-/**
- * @brief Retrieve the extracted boundary loops
- * 
- * @param out_boundary_vertices Output array for boundary vertex indices (size: num_boundary_vertices)
- * @param out_loop_indices Output array for loop starting indices (size: num_loops + 1)
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int mesh_extract_boundary_loops_get(
-        int* out_boundary_vertices,
-        int* out_loop_indices
-    );
-
-/**
- * @brief Compute closure edge length loss and its first derivative
- * @param vertices Input array of vertex coordinates (size: num_vertices * vertices_dim)
- * @param num_vertices Number of vertices
- * @param vertices_dim Dimension of each vertex (e.g., 2 for 2D, 3 for 3D)
- * @param edges Input array of edge vertex indices (size: num_edges * 2)
- * @param num_edges Number of edges
- * @param order Order of the length penalty (e.g., 2 for squared length)
- * @param out_loss Output pointer to receive the computed loss value
- */
-CPGEO_API void mesh_closure_edge_length_derivative0(
-        const double* vertices,
-        int num_vertices,
-        int vertices_dim,
-        const int* edges,
-        int num_edges,
-        int order,
-        double* out_loss
-);
-
-/**
- * @brief Compute closure edge length loss and its second derivative
- * 
- * @param vertices Input array of vertex coordinates (size: num_vertices * vertices_dim)
- * @param num_vertices Number of vertices
- * @param vertices_dim Dimension of each vertex (e.g., 2 for 2D, 3 for 3D)
- * @param edges Input array of edge vertex indices (size: num_edges * 2)
- * @param num_edges Number of edges
- * @param order Order of the length penalty (e.g., 2 for squared length)
- * @param out_loss Output pointer to receive the computed loss value
- */
-CPGEO_API void mesh_closure_edge_length_derivative2_compute(
-        const double* vertices,
-        int num_vertices,
-        int vertices_dim,
-        const int* edges,
-        int num_edges,
-        int order,
-        int* num_out_ldr2
-);
-
-/**
- * @brief Retrieve closure edge length loss and its second derivative
- * 
- * @param out_loss Output pointer to receive the computed loss value
- * @param out_ldr Output array for first derivative (size: num_vertices * vertices_dim)
- * @param out_ldr2_indices Output array for second derivative indices in COO format (size: num_out_ldr2 * 4)
- * @param out_ldr2_values Output array for second derivative values in COO format (size: num_out_ldr2)
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int mesh_closure_edge_length_derivative2_get(
-        double* out_loss,
-        double* out_ldr,
-        int* out_ldr2_indices,
-        double* out_ldr2_values
-);
-
-/**
- * @brief Optimize mesh by edge flipping to make triangles more equilateral
- * 
- * This function performs iterative edge flipping on a manifold triangle mesh to improve
- * triangle quality by maximizing minimum angles. Boundary edges are never flipped.
- * 
- * @param vertices Vertex coordinates (size: num_vertices * vertices_dim)
- * @param num_vertices Number of vertices
- * @param vertices_dim Dimension of each vertex (2 for 2D, 3 for 3D)
- * @param faces_in Input triangle faces (size: num_faces * 3)
- * @param num_faces Number of triangular faces
- * @param max_iterations Maximum number of optimization iterations
- * @param out_faces Output buffer for optimized faces (size: num_faces * 3)
- */
-CPGEO_API void mesh_optimize_by_edge_flipping(
-        const double* vertices,
-        int num_vertices,
-        int vertices_dim,
-        const int* faces_in,
-        int num_faces,
-        int max_iterations,
-        int* out_faces
-);
-
-// ==============================================================================================================
-// ================== Rotational Symmetry =======================================================================
-// ==============================================================================================================
-
-/**
- * @brief Phase 1: Compute Cn rotational symmetry enforcement around z-axis
- *
- * Takes a mesh and enforces Cn rotational symmetry by extracting a clean sector,
- * replicating it, stitching seams, filling polar holes, and edge-flipping.
- *
- * @param vertices Input vertex coordinates (size: num_vertices * 3)
- * @param num_vertices Number of input vertices
- * @param faces Input face indices (size: num_faces * 3), int64 for large meshes
- * @param num_faces Number of input faces
- * @param periods Number of rotational symmetry periods (>= 2)
- * @param threshold Sector boundary threshold (negative = auto-compute from mean edge length)
- * @param tol Numerical tolerance
- * @param return_match Whether to also compute rotational vertex correspondence
- * @param out_num_vertices Output pointer for number of output vertices
- * @param out_num_faces Output pointer for number of output faces
- * @param out_match_rows Output pointer for match rows (periods) if return_match
- * @param out_match_cols Output pointer for match cols (base sector vertex count) if return_match
- */
-CPGEO_API void rotational_symmetry_z_compute(
-        const double* vertices,
-        int num_vertices,
-        const int64_t* faces,
-        int num_faces,
-        int periods,
-        double threshold,
-        double tol,
-        int return_match,
-        int* out_num_vertices,
-        int* out_num_faces,
-        int* out_match_rows,
-        int* out_match_cols
-);
-
-/**
- * @brief Phase 2: Retrieve rotational symmetry results
- *
- * @param out_vertices Output vertex coordinates (size: out_num_vertices * 3)
- * @param out_faces Output face indices (size: out_num_faces * 3)
- * @param out_match Output match array (size: out_match_rows * out_match_cols), can be NULL if return_match=0
- * @return 0 on success, non-zero on error
- */
-CPGEO_API int rotational_symmetry_z_get(
-        double* out_vertices,
-        int64_t* out_faces,
-        int64_t* out_match
-);
+typedef struct cpgeo_spline_fit {
+    size_t patch_count;
+    const cpgeo_spline_patch* patches;
+    const cpgeo_axial_chart* chart; /* NULL for standard cube-sphere */
+    double max_error;
+    double rms_error;
+    double max_seam_angle_deg;
+} cpgeo_spline_fit;
+CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface* surface,
+    const cpgeo_fit_options* options, const cpgeo_spline_fit** out_fit);
+CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* fit);
+/* Optional CAD backend; coordinates in mm, path is nul-terminated UTF-8.
+ * Returns CPGEO_BACKEND_UNAVAILABLE when built without STEP support. */
+CPGEO_API cpgeo_status cpgeo_write_step(const cpgeo_spline_fit* fit, const char* path);
 
 #ifdef __cplusplus
 }
+#endif
 #endif
