@@ -32,18 +32,18 @@ static void test_snapshot_lifetime(void)
     CHECK(cpgeo_surface_evaluate_reference(surface, north, 1, value) == CPGEO_OK);
     CHECK(cpgeo_surface_evaluate_reference(surface, north, 1, tangent) == CPGEO_INVALID_ARGUMENT);
     const cpgeo_basis_order orders[] = {CPGEO_BASIS_VALUE, CPGEO_BASIS_FIRST, CPGEO_BASIS_SECOND};
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t order_index = 0; order_index < 3; ++order_index) {
         const cpgeo_basis_value *basis = NULL;
-        CHECK(cpgeo_surface_basis_uv(surface, uv_point, 1, orders[i], &basis) == CPGEO_OK);
-        CHECK(basis && basis->query_count == 1 && basis->nonzero_count > 0);
-        CHECK(basis->query_point_offsets[0] == 0 && basis->query_point_offsets[1] == basis->nonzero_count);
-        CHECK(basis->control_indices && basis->value);
-        CHECK((basis->first != NULL) == (i >= 1) && (basis->second != NULL) == (i == 2));
+        CHECK(cpgeo_surface_basis_uv(surface, uv_point, 1, orders[order_index], &basis) == CPGEO_OK);
+        CHECK(basis && basis->m_query_count == 1 && basis->m_nonzero_count > 0);
+        CHECK(basis->m_query_point_offsets[0] == 0 && basis->m_query_point_offsets[1] == basis->m_nonzero_count);
+        CHECK(basis->m_control_indices && basis->m_value);
+        CHECK((basis->m_first != NULL) == (order_index >= 1) && (basis->m_second != NULL) == (order_index == 2));
         cpgeo_basis_value_destroy(basis);
     }
     const cpgeo_basis_value *basis = NULL;
     CHECK(cpgeo_surface_basis_reference(surface, reference, 1, CPGEO_BASIS_SECOND, &basis) == CPGEO_OK);
-    CHECK(basis && basis->value && basis->first && basis->second);
+    CHECK(basis && basis->m_value && basis->m_first && basis->m_second);
     cpgeo_basis_value_destroy(basis);
     basis = NULL;
     CHECK(cpgeo_surface_basis_reference(surface, north, 1, CPGEO_BASIS_FIRST, &basis) == CPGEO_INVALID_ARGUMENT);
@@ -58,7 +58,7 @@ static void test_snapshot_lifetime(void)
     vertices[0] = 1.25;
     CHECK(cpgeo_surface_set_control_points(surface, vertices, 5) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_snapshot_create(surface, &after) == CPGEO_OK && after);
-    CHECK(after->control_mesh.vertices[0] == 1.0);
+    CHECK(after->m_control_mesh.m_vertices[0] == 1.0);
     cpgeo_snapshot_destroy(after);
     CHECK(cpgeo_surface_set_control_points(surface, vertices, 6) == CPGEO_OK);
     CHECK(cpgeo_snapshot_create(surface, &after) == CPGEO_OK && after);
@@ -68,14 +68,16 @@ static void test_snapshot_lifetime(void)
     const cpgeo_basis_value *persistent = NULL;
     CHECK(cpgeo_surface_basis_uv(surface,uv_point,1,CPGEO_BASIS_SECOND,&persistent) == CPGEO_OK);
     cpgeo_surface_destroy(surface);
-    CHECK(persistent->query_count == 1 && persistent->nonzero_count > 0);
+    CHECK(persistent->m_query_count == 1 && persistent->m_nonzero_count > 0);
     double sum = 0;
-    for (size_t i = 0; i < persistent->nonzero_count; ++i) sum += persistent->value[i];
+    for (size_t entry_index = 0; entry_index < persistent->m_nonzero_count; ++entry_index)
+        sum += persistent->m_value[entry_index];
     CHECK(sum > 0.999999999 && sum < 1.000000001);
     cpgeo_basis_value_destroy(persistent);
-    CHECK(before->control_mesh.vertex_count == 6 && before->control_mesh.vertices[0] == 1.0);
-    CHECK(after->control_mesh.vertices[0] == 1.25);
-    for (size_t i = 0; i < 18; ++i) CHECK(after->reference_nodes[i] == before->reference_nodes[i]);
+    CHECK(before->m_control_mesh.m_vertex_count == 6 && before->m_control_mesh.m_vertices[0] == 1.0);
+    CHECK(after->m_control_mesh.m_vertices[0] == 1.25);
+    for (size_t coordinate_index = 0; coordinate_index < 18; ++coordinate_index)
+        CHECK(after->m_reference_nodes[coordinate_index] == before->m_reference_nodes[coordinate_index]);
     cpgeo_snapshot_destroy(before);
     cpgeo_snapshot_destroy(after);
 }
@@ -84,9 +86,9 @@ static void test_snapshot_lifetime(void)
 static void test_projection_arguments(void)
 {
     const double north[] = {0, 0, 1};
-    double uv[2];
+    double uv_points[2];
     CHECK(cpgeo_reference_to_uv(NULL, 0, NULL) == CPGEO_OK);
-    CHECK(cpgeo_reference_to_uv(north, 1, uv) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_reference_to_uv(north, 1, uv_points) == CPGEO_INVALID_ARGUMENT);
 }
 
 // Checks ABI version, snapshot ownership, argument errors, and destruction of null

@@ -4,6 +4,6 @@ namespace cpgeo
 {
     std::size_t SymmetryMap::row_count() const noexcept
     {
-        return column_count == 0 ? 0 : control_point_indices.size() / column_count;
+        return m_column_count == 0 ? 0 : m_control_point_indices.size() / m_column_count;
     }
 } // namespace cpgeo

@@ -9,7 +9,7 @@ namespace cpgeo::detail
 {
     struct MirrorHalf
     {
-        TriangleMesh mesh;
-        std::vector<Index> boundary_loop; // Local indices of the retained half.
+        TriangleMesh m_mesh;
+        std::vector<Index> m_boundary_loop; // Local indices of the retained half.
     };
 } // namespace cpgeo::detail

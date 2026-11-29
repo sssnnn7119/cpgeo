@@ -6,11 +6,11 @@ namespace cpgeo
 {
     struct AxialChart
     {
-        Point3 north;
-        Point3 tangent;
-        Point3 bitangent;
-        double inverse_pole;
-        double north_radius;
-        double south_radius;
+        Point3 m_north;
+        Point3 m_tangent;
+        Point3 m_bitangent;
+        double m_inverse_pole;
+        double m_north_radius;
+        double m_south_radius;
     };
 } // namespace cpgeo

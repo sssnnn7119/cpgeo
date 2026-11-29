@@ -6,9 +6,9 @@ namespace cpgeo
 {
     /// Sets the process-wide thread limit used by subsequent operations on all surfaces.
     ///
-    /// @param[in] max_threads Zero selects the runtime default, one selects serial execution,
+    /// @param[in] p_max_threads Zero selects the runtime default, one selects serial execution,
     ///     and larger values cap the number of workers per operation, including the caller.
-    void set_max_threads(std::size_t max_threads) noexcept;
+    void set_max_threads(std::size_t p_max_threads) noexcept;
 
     /// Reads the configured process-wide thread limit.
     ///

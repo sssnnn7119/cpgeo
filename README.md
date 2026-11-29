@@ -43,8 +43,8 @@ from cpgeo import CPGEO, set_max_threads
 
 set_max_threads(4)
 with CPGEO.load("surface.npz") as surface:
-    vertices, faces = surface.sample_mesh(seed_size=1.0, smoothing_sweeps=2)
-    fit = surface.fit_spline_patches(tolerance=0.01, target_nodes=64)
+    vertices, faces = surface.sample_mesh(p_seed_size=1.0, p_smoothing_sweeps=2)
+    fit = surface.fit_spline_patches(p_tolerance=0.01, p_target_nodes=64)
     fit.write_step("surface.stp")
 ```
 
@@ -53,10 +53,13 @@ with CPGEO.load("surface.npz") as surface:
 `CPGEO.load` support paths and binary streams. Loading also accepts legacy
 CPGEO and MorphOpt geometry archives and rebuilds the reference parameterization.
 
+Python keyword arguments use the `p_` prefix. Stored fields use the `m_` prefix, for example
+`surface.snapshot().m_control_points` and `fit.m_max_error`.
+
 Python uses NumPy for C buffer layout and result ownership. Geometry operations
-run in the shared library. Use `surface.symmetry_mirror(plane="xz")` or
-`surface.symmetry_rotational(periods=4)` to preview the mesh and correspondence.
-Pass `apply=True` to rebuild the surface. `surface.snapshot()` copies the control
+run in the shared library. Use `surface.symmetry_mirror(p_plane="xz")` or
+`surface.symmetry_rotational(p_periods=4)` to preview the mesh and correspondence.
+Pass `p_apply=True` to rebuild the surface. `surface.snapshot()` copies the control
 mesh, reference nodes, support radii, symmetry groups and construction options.
 
 The position tolerance uses model units. STEP export interprets coordinates as

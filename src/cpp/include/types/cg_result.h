@@ -8,7 +8,7 @@ namespace cpgeo
 {
     struct CgResult
     {
-        CgStop stop;
-        std::vector<double> solution; // Last finite iterate for every stop reason.
+        CgStop m_stop;
+        std::vector<double> m_solution; // Last finite iterate for every stop reason.
     };
 } // namespace cpgeo

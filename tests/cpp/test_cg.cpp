@@ -16,19 +16,19 @@ int main()
     constexpr std::array<std::size_t, 3> rows{0, 2, 4};
     constexpr std::array<cpgeo::Index, 4> columns{0, 1, 0, 1};
     constexpr std::array<double, 4> values{4, 1, 1, 3};
-    constexpr std::array<double, 2> rhs{1, 2};
+    constexpr std::array<double, 2> right_hand_side{1, 2};
     const CsrMatrixView matrix{rows, columns, values};
-    const auto result = conjugate_gradient(matrix, rhs, {});
-    CHECK(result.stop == CgStop::converged && result.solution.size() == 2);
-    CHECK(std::abs(result.solution[0] - 1.0 / 11) < 1e-10);
-    CHECK(std::abs(result.solution[1] - 7.0 / 11) < 1e-10);
+    const auto result = conjugate_gradient(matrix, right_hand_side, {});
+    CHECK(result.m_stop == CgStop::converged && result.m_solution.size() == 2);
+    CHECK(std::abs(result.m_solution[0] - 1.0 / 11) < 1e-10);
+    CHECK(std::abs(result.m_solution[1] - 7.0 / 11) < 1e-10);
 
-    const auto limited = conjugate_gradient(matrix, rhs, {.max_iterations = 1});
-    CHECK(limited.stop == CgStop::iteration_limit && limited.solution.size() == 2);
-    CHECK(std::abs(limited.solution[0] - 0.25) < 1e-10);
-    CHECK(std::abs(limited.solution[1] - 0.5) < 1e-10);
+    const auto limited = conjugate_gradient(matrix, right_hand_side, {.m_max_iterations = 1});
+    CHECK(limited.m_stop == CgStop::iteration_limit && limited.m_solution.size() == 2);
+    CHECK(std::abs(limited.m_solution[0] - 0.25) < 1e-10);
+    CHECK(std::abs(limited.m_solution[1] - 0.5) < 1e-10);
     constexpr std::array<double, 4> zeros{};
-    const auto breakdown = conjugate_gradient({rows, columns, zeros}, rhs, {});
-    CHECK(breakdown.stop == CgStop::breakdown);
-    CHECK(breakdown.solution == std::vector<double>({0, 0}));
+    const auto breakdown = conjugate_gradient({rows, columns, zeros}, right_hand_side, {});
+    CHECK(breakdown.m_stop == CgStop::breakdown);
+    CHECK(breakdown.m_solution == std::vector<double>({0, 0}));
 }

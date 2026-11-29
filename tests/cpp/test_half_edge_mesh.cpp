@@ -8,35 +8,35 @@ using cpgeo::Triangle;
 using cpgeo::HalfEdgeMesh;
 
 /// Checks edge pairs, directed ends, face cycles, and the fan at each vertex.
-/// @param[in] mesh Half-edge mesh to traverse.
-static void check_topology(const HalfEdgeMesh &mesh)
+/// @param[in] p_mesh Half-edge mesh to traverse.
+static void check_topology(const HalfEdgeMesh &p_mesh)
 {
-    std::vector<std::size_t> degree(mesh.vertex_count());
-    for (std::size_t f = 0; f < mesh.triangles().size(); ++f) {
-        for (int i = 0; i < 3; ++i) {
-            const Index edge = static_cast<Index>(3 * f + i);
-            const Index next = mesh.next(edge);
-            const Index opposite = mesh.twin(edge);
-            CHECK(mesh.next(mesh.next(next)) == edge);
-            CHECK(mesh.origin(edge) == mesh.triangles()[f][i]);
-            ++degree[mesh.origin(edge)];
-            if (opposite == HalfEdgeMesh::invalid) {
-                CHECK(mesh.outgoing(mesh.origin(edge)) == edge);
+    std::vector<std::size_t> degree(p_mesh.vertex_count());
+    for (std::size_t face_index = 0; face_index < p_mesh.triangles().size(); ++face_index) {
+        for (int corner_index = 0; corner_index < 3; ++corner_index) {
+            const Index edge = static_cast<Index>(3 * face_index + corner_index);
+            const Index next = p_mesh.next(edge);
+            const Index opposite = p_mesh.twin(edge);
+            CHECK(p_mesh.next(p_mesh.next(next)) == edge);
+            CHECK(p_mesh.origin(edge) == p_mesh.triangles()[face_index][corner_index]);
+            ++degree[p_mesh.origin(edge)];
+            if (opposite == HalfEdgeMesh::m_invalid) {
+                CHECK(p_mesh.outgoing(p_mesh.origin(edge)) == edge);
             } else {
-                CHECK(mesh.twin(opposite) == edge);
-                CHECK(mesh.origin(opposite) == mesh.origin(next));
-                CHECK(mesh.origin(mesh.next(opposite)) == mesh.origin(edge));
+                CHECK(p_mesh.twin(opposite) == edge);
+                CHECK(p_mesh.origin(opposite) == p_mesh.origin(next));
+                CHECK(p_mesh.origin(p_mesh.next(opposite)) == p_mesh.origin(edge));
             }
         }
     }
     for (std::size_t vertex = 0; vertex < degree.size(); ++vertex) {
-        const Index start = mesh.outgoing(static_cast<Index>(vertex));
+        const Index start = p_mesh.outgoing(static_cast<Index>(vertex));
         Index edge = start;
         std::size_t visited = 0;
-        while (edge != HalfEdgeMesh::invalid) {
-            CHECK(mesh.origin(edge) == static_cast<Index>(vertex));
+        while (edge != HalfEdgeMesh::m_invalid) {
+            CHECK(p_mesh.origin(edge) == static_cast<Index>(vertex));
             CHECK(++visited <= degree[vertex]);
-            edge = mesh.twin(mesh.next(mesh.next(edge)));
+            edge = p_mesh.twin(p_mesh.next(p_mesh.next(edge)));
             if (edge == start)
                 break;
         }
@@ -45,11 +45,11 @@ static void check_topology(const HalfEdgeMesh &mesh)
 }
 
 /// Checks rejection of a malformed manifold.
-/// @param[in] faces Triangle connectivity over at most six vertices.
-static void check_invalid(const std::vector<Triangle> &faces)
+/// @param[in] p_faces Triangle connectivity over at most six vertices.
+static void check_invalid(const std::vector<Triangle> &p_faces)
 {
     try {
-        const HalfEdgeMesh mesh(6, faces);
+        const HalfEdgeMesh mesh(6, p_faces);
     } catch (const std::invalid_argument &) {
         return;
     }
@@ -65,7 +65,7 @@ int main()
 
     HalfEdgeMesh disk(5, {{0, 1, 2}, {0, 2, 3}});
     const std::vector<std::vector<Index>> rim{{0, 1, 2, 3}};
-    CHECK(disk.boundary_loops() == rim && disk.outgoing(4) == HalfEdgeMesh::invalid);
+    CHECK(disk.boundary_loops() == rim && disk.outgoing(4) == HalfEdgeMesh::m_invalid);
     CHECK(!disk.flip_edge(0));
     CHECK(disk.flip_edge(2));
     CHECK(disk.origin(2) == 1 && disk.origin(disk.twin(2)) == 3);

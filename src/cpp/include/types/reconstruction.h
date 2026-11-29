@@ -9,7 +9,7 @@ namespace cpgeo::detail
 {
     struct Reconstruction
     {
-        SurfaceState candidate;
-        std::vector<Index> new_fixed_control_indices; // Candidate indices in input order.
+        SurfaceState m_candidate;
+        std::vector<Index> m_new_fixed_control_indices; // Candidate indices in input order.
     };
 } // namespace cpgeo::detail

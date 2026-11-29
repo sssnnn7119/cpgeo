@@ -9,8 +9,8 @@ namespace cpgeo
 {
     struct SymmetryMap
     {
-        std::size_t column_count = 0;             // Two for mirror, periods for rotation, zero for an empty map.
-        std::vector<Index> control_point_indices; // [group,member] in the associated control mesh.
+        std::size_t m_column_count = 0;             // Two for mirror, periods for rotation, zero for an empty map.
+        std::vector<Index> m_control_point_indices; // [group,member] in the associated control mesh.
 
         /// Counts complete symmetry groups.
         ///

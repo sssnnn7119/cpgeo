@@ -12,13 +12,15 @@
 
 ## 命名与数据
 
-- C++ 类、结构、类型别名使用 `PascalCase`，例如 `SurfaceMapper`、`Point3`。函数、参数、局部变量、结构体字段和枚举值使用 `snake_case`。私有成员加尾部下划线，例如 `state_`。文件使用 `snake_case.h` 或 `.cpp`。
+- C++ 类、结构、类型别名使用 `PascalCase`，例如 `SurfaceMapper`、`Point3`。函数、参数、局部变量、结构体字段和枚举值使用 `snake_case`。成员变量统一以 `m_` 开头，例如 `m_state`、`m_reference_nodes`。该规则覆盖公有、私有、静态数据成员，以及 C 结构体、Python 数据字段和实例属性。文件使用 `snake_case.h` 或 `.cpp`。
+- 所有具名函数形参统一以 `p_` 开头，例如 `p_control_mesh`、`p_out_surface`。构造函数、lambda、Python 方法接收者和关键字参数采用相同规则，例如 `p_self`、`p_seed_size`。普通局部变量直接使用语义名称，例如 `vertex_index`。声明、实现、参数注释和接口文档使用对应的前缀。
 - C 类型和函数使用 `cpgeo_` 前缀。函数按对象和动作命名，例如 `cpgeo_surface_set_control_points`。C 常量、宏和头文件保护宏使用 `CPGEO_` 前缀。
-- 名字写明坐标空间、单位和计数对象，例如 `reference_points`、`max_seam_angle_deg`、`triangle_count`。数学局部变量可用 `u`、`v`。公开函数用动词区分求值、采样、拟合和修改。
+- C、C++、Python、构建脚本和测试使用能直接说明用途的名称。函数名写明动作和对象，例如 `project_to_chart`。变量和参数名写明所代表的量，按需注明坐标空间、单位或计数对象，例如 `reference_points`、`max_seam_angle_deg`、`triangle_count`。
+- 循环索引、lambda 参数、结构化绑定和公式中的中间量同样使用语义名称。遍历三角形角点用 `corner_index`，比较轴分量用 `p_first_axis_component` 和 `p_second_axis_component`，样条节点用 `u_knots` 和 `v_knots`。单字母及缺少语义的字母组合仅用于文档中的数学记号。
 - 物理坐标和权重使用 `double`，顶点索引使用从零开始的 `int32_t`，元素数量及 CSR 偏移使用 `size_t`。在分配、乘算长度和窄化转换前检查范围。数组按行连续，文档写明形状、顺序和单位。
 - **C++ 内核禁止使用裸指针。** 此规则覆盖函数签名、成员、局部变量、类型别名和临时表达式。借用单个对象用引用，借用连续数据用 `std::span`。对象和数组优先按值持有，需要独占动态对象时用 `std::unique_ptr`。C ABI 适配层负责将 C 指针转换为内核使用的类型。
 - **能用 `const` 就用 `const`。** 初始化后只读的局部变量声明为 `const`。只读借用使用 `const T&` 或 `std::span<const T>`。只读成员函数在参数列表后标注 `const`。
-- C++ 内核所有函数的形参只传入数据。单项结果直接按值返回，多项结果一律通过具名结构体按值返回，字段按含义命名。例如，共轭梯度求解返回 `CgResult`，包含停止原因 `stop` 和解向量 `solution`。
+- C++ 内核所有函数的形参只传入数据。单项结果直接按值返回，多项结果一律通过具名结构体按值返回，字段按含义命名。例如，共轭梯度求解返回 `CgResult`，包含停止原因 `m_stop` 和解向量 `m_solution`。
 - 变长结果由返回对象持有。需要继续加工的网格或数组可按值接收，通过移动复用存储，再按值返回。借用视图的有效期为本次调用。C ABI 的查询结果由创建它的库释放。
 
 ## 函数注释

@@ -11,44 +11,45 @@
 namespace cpgeo::utils
 {
     /// Evaluates independent rows into input order, propagating worker exceptions to the caller.
-    /// @param[in] count Number of rows.
-    /// @param[in] compute Callable returning one owned row from its index.
+    /// @param[in] p_count Number of rows.
+    /// @param[in] p_compute Callable returning one owned row from its index.
     /// @return All computed rows in index order.
-    template <class Function> auto map_rows(const std::size_t count, const Function &compute)
+    template <class Function> auto map_rows(const std::size_t p_count, const Function &p_compute)
     {
         using Row = std::invoke_result_t<Function, std::size_t>;
-        std::vector<Row> result(count);
+        std::vector<Row> result(p_count);
         constexpr std::size_t grain = 64;
-        const auto workers = std::min(thread_budget(), count / grain);
-        const auto fill = [&](const std::size_t begin, const std::size_t end) {
-            for (auto i = begin; i < end; ++i)
-                result[i] = compute(i);
+        const auto workers = std::min(thread_budget(), p_count / grain);
+        const auto fill = [&](const std::size_t p_begin, const std::size_t p_end) {
+            for (auto row_index = p_begin; row_index < p_end; ++row_index)
+                result[row_index] = p_compute(row_index);
         };
         if (workers < 2) {
-            fill(0, count);
+            fill(0, p_count);
         }
         else {
-            const auto block = count / workers;
-            const auto fill_block = [&](const std::size_t i) {
-                fill(i * block, i + 1 == workers ? count : (i + 1) * block);
+            const auto block = p_count / workers;
+            const auto fill_block = [&](const std::size_t p_worker_index) {
+                fill(p_worker_index * block, p_worker_index + 1 == workers ? p_count : (p_worker_index + 1) * block);
             };
 #ifdef _OPENMP
             std::vector<std::exception_ptr> errors(workers);
             const auto team_size = static_cast<int>(std::min(workers, std::size_t(std::numeric_limits<int>::max())));
 #pragma omp parallel for schedule(static) num_threads(team_size)
-            for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(workers); ++i) {
+            for (std::ptrdiff_t worker_index = 0; worker_index < static_cast<std::ptrdiff_t>(workers);
+                 ++worker_index) {
                 try {
-                    fill_block(i);
+                    fill_block(worker_index);
                 } catch (...) {
-                    errors[i] = std::current_exception();
+                    errors[worker_index] = std::current_exception();
                 }
             }
             for (const auto &error : errors)
                 if (error) std::rethrow_exception(error);
 #else
             std::vector<std::future<void>> tasks;
-            for (std::size_t i = 1; i < workers; ++i)
-                tasks.push_back(std::async(std::launch::async, fill_block, i));
+            for (std::size_t worker_index = 1; worker_index < workers; ++worker_index)
+                tasks.push_back(std::async(std::launch::async, fill_block, worker_index));
             fill_block(0);
             for (auto &task : tasks)
                 task.get();

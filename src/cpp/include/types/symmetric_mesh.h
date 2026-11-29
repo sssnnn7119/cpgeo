@@ -7,7 +7,7 @@ namespace cpgeo
 {
     struct SymmetricMesh
     {
-        TriangleMesh mesh;
-        SymmetryMap correspondence;
+        TriangleMesh m_mesh;
+        SymmetryMap m_correspondence;
     };
 } // namespace cpgeo

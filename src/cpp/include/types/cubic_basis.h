@@ -5,8 +5,8 @@ namespace cpgeo::detail
 {
     struct CubicBasis
     {
-        Index first;
-        std::array<double,4> value;
-        std::array<double,4> derivative;
+        Index m_first;
+        std::array<double,4> m_value;
+        std::array<double,4> m_derivative;
     };
 }

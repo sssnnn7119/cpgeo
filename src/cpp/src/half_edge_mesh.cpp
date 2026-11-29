@@ -7,51 +7,55 @@
 
 namespace cpgeo
 {
-    HalfEdgeMesh::HalfEdgeMesh(const std::size_t vertex_count, std::vector<Triangle> triangles)
-        : triangles_(std::move(triangles))
+    HalfEdgeMesh::HalfEdgeMesh(const std::size_t p_vertex_count, std::vector<Triangle> p_triangles)
+        : m_triangles(std::move(p_triangles))
     {
         constexpr auto limit = static_cast<std::size_t>(std::numeric_limits<Index>::max());
-        if (vertex_count > limit || triangles_.size() > limit / 3)
+        if (p_vertex_count > limit || m_triangles.size() > limit / 3)
             throw std::length_error("Half-edge mesh exceeds the index range");
-        outgoing_.assign(vertex_count, invalid);
-        twins_.assign(triangles_.size() * 3, invalid);
-        std::vector<std::size_t> face_counts(vertex_count);
+        m_outgoing.assign(p_vertex_count, m_invalid);
+        m_twins.assign(m_triangles.size() * 3, m_invalid);
+        std::vector<std::size_t> face_counts(p_vertex_count);
         std::unordered_map<std::uint64_t, Index> first_edge;
 
-        for (Index edge = 0; static_cast<std::size_t>(edge) < twins_.size(); ++edge) {
-            const Index a = origin(edge);
-            const Index b = origin(next(edge));
-            if (a < 0 || b < 0 || static_cast<std::size_t>(a) >= vertex_count ||
-                static_cast<std::size_t>(b) >= vertex_count || a == b)
+        for (Index edge = 0; static_cast<std::size_t>(edge) < m_twins.size(); ++edge) {
+            const Index origin_vertex = origin(edge);
+            const Index destination_vertex = origin(next(edge));
+            if (origin_vertex < 0 || destination_vertex < 0 ||
+                static_cast<std::size_t>(origin_vertex) >= p_vertex_count ||
+                static_cast<std::size_t>(destination_vertex) >= p_vertex_count ||
+                origin_vertex == destination_vertex)
                 throw std::invalid_argument("Invalid triangle vertex indices");
-            const auto lo = static_cast<std::uint64_t>(a < b ? a : b);
-            const auto hi = static_cast<std::uint64_t>(a < b ? b : a);
-            const auto [entry, inserted] = first_edge.emplace((lo << 32) | hi, edge);
+            const auto lower_vertex = static_cast<std::uint64_t>(
+                origin_vertex < destination_vertex ? origin_vertex : destination_vertex);
+            const auto upper_vertex = static_cast<std::uint64_t>(
+                origin_vertex < destination_vertex ? destination_vertex : origin_vertex);
+            const auto [entry, inserted] = first_edge.emplace((lower_vertex << 32) | upper_vertex, edge);
             if (!inserted) {
                 const Index other = entry->second;
-                if (twins_[other] != invalid || origin(other) == a)
+                if (m_twins[other] != m_invalid || origin(other) == origin_vertex)
                     throw std::invalid_argument("Nonmanifold edge or inconsistent winding");
                 if (origin(next(next(other))) == origin(next(next(edge))))
                     throw std::invalid_argument("Duplicate triangle");
-                twins_[other] = edge;
-                twins_[edge] = other;
+                m_twins[other] = edge;
+                m_twins[edge] = other;
             }
-            outgoing_[a] = edge;
-            ++face_counts[a];
+            m_outgoing[origin_vertex] = edge;
+            ++face_counts[origin_vertex];
         }
 
-        for (Index edge = 0; static_cast<std::size_t>(edge) < twins_.size(); ++edge)
-            if (twins_[edge] == invalid)
-                outgoing_[origin(edge)] = edge;
+        for (Index edge = 0; static_cast<std::size_t>(edge) < m_twins.size(); ++edge)
+            if (m_twins[edge] == m_invalid)
+                m_outgoing[origin(edge)] = edge;
 
         // Starting on the outgoing boundary visits the complete open fan in face order.
-        for (std::size_t vertex = 0; vertex < vertex_count; ++vertex) {
-            const Index start = outgoing_[vertex];
+        for (std::size_t vertex = 0; vertex < p_vertex_count; ++vertex) {
+            const Index start = m_outgoing[vertex];
             Index edge = start;
             std::size_t visited = 0;
-            while (edge != invalid) {
+            while (edge != m_invalid) {
                 ++visited;
-                edge = twins_[next(next(edge))];
+                edge = m_twins[next(next(edge))];
                 if (edge == start)
                     break;
             }
@@ -60,70 +64,86 @@ namespace cpgeo
         }
     }
 
-    std::span<const Triangle> HalfEdgeMesh::triangles() const noexcept { return triangles_; }
-    std::size_t HalfEdgeMesh::vertex_count() const noexcept { return outgoing_.size(); }
-    Index HalfEdgeMesh::outgoing(const Index vertex) const { return outgoing_.at(vertex); }
-    Index HalfEdgeMesh::origin(const Index edge) const { return triangles_.at(edge / 3).at(edge % 3); }
-    Index HalfEdgeMesh::next(const Index edge) noexcept { return edge % 3 == 2 ? edge - 2 : edge + 1; }
-    Index HalfEdgeMesh::twin(const Index edge) const { return twins_.at(edge); }
+    std::span<const Triangle> HalfEdgeMesh::triangles() const noexcept { return m_triangles; }
+    std::size_t HalfEdgeMesh::vertex_count() const noexcept { return m_outgoing.size(); }
+    Index HalfEdgeMesh::outgoing(const Index p_vertex) const { return m_outgoing.at(p_vertex); }
+    Index HalfEdgeMesh::origin(const Index p_edge) const { return m_triangles.at(p_edge / 3).at(p_edge % 3); }
+    Index HalfEdgeMesh::next(const Index p_edge) noexcept { return p_edge % 3 == 2 ? p_edge - 2 : p_edge + 1; }
+    Index HalfEdgeMesh::twin(const Index p_edge) const { return m_twins.at(p_edge); }
 
     std::vector<std::vector<Index>> HalfEdgeMesh::boundary_loops() const
     {
         std::vector<std::vector<Index>> loops;
         std::vector<bool> visited(vertex_count());
         for (std::size_t vertex = 0; vertex < vertex_count(); ++vertex) {
-            const Index start = outgoing_[vertex];
-            if (visited[vertex] || start == invalid || twin(start) != invalid)
+            const Index start = m_outgoing[vertex];
+            if (visited[vertex] || start == m_invalid || twin(start) != m_invalid)
                 continue;
             auto &loop = loops.emplace_back();
             Index edge = start;
             do {
-                const Index a = origin(edge);
-                loop.push_back(a);
-                visited[a] = true;
-                edge = outgoing_[origin(next(edge))];
+                const Index origin_vertex = origin(edge);
+                loop.push_back(origin_vertex);
+                visited[origin_vertex] = true;
+                edge = m_outgoing[origin(next(edge))];
             } while (edge != start);
         }
         return loops;
     }
 
-    bool HalfEdgeMesh::flip_edge(const Index edge)
+    bool HalfEdgeMesh::flip_edge(const Index p_edge)
     {
-        const Index other = twin(edge);
-        if (other == invalid)
+        const Index other = twin(p_edge);
+        if (other == m_invalid)
             return false;
-        // (a,b,c), (b,a,d) become (c,d,b), (d,c,a) at the same face slots.
-        const Index bc = next(edge), ca = next(bc);
-        const Index ad = next(other), db = next(ad);
-        const Index a = origin(edge), b = origin(other), c = origin(ca), d = origin(db);
-        const Index start = outgoing_[c];
+        // Replace the shared diagonal with the edge between the two opposite vertices.
+        const Index destination_to_first_opposite = next(p_edge),
+                    first_opposite_to_origin = next(destination_to_first_opposite);
+        const Index origin_to_second_opposite = next(other),
+                    second_opposite_to_destination = next(origin_to_second_opposite);
+        const Index origin_vertex = origin(p_edge), destination_vertex = origin(other),
+                    first_opposite_vertex = origin(first_opposite_to_origin),
+                    second_opposite_vertex = origin(second_opposite_to_destination);
+        const Index start = m_outgoing[first_opposite_vertex];
         Index cursor = start;
         do {
-            if (origin(next(cursor)) == d || origin(next(next(cursor))) == d)
+            if (origin(next(cursor)) == second_opposite_vertex ||
+                origin(next(next(cursor))) == second_opposite_vertex)
                 return false;
             cursor = twin(next(next(cursor)));
-        } while (cursor != invalid && cursor != start);
+        } while (cursor != m_invalid && cursor != start);
 
-        const Index bc_twin = twin(bc), db_twin = twin(db);
-        triangles_[edge / 3][edge % 3] = c;
-        triangles_[bc / 3][bc % 3] = d;
-        triangles_[ca / 3][ca % 3] = b;
-        triangles_[other / 3][other % 3] = d;
-        triangles_[ad / 3][ad % 3] = c;
-        triangles_[db / 3][db % 3] = a;
-        const Index ca_twin = twin(ca), ad_twin = twin(ad);
-        // Old perimeter slots bc, ca, ad, db move to ca, ad, db, bc respectively.
-        const std::array<std::pair<Index, Index>, 4> perimeter{{
-            {ca, bc_twin}, {ad, ca_twin}, {db, ad_twin}, {bc, db_twin}}};
+        const Index destination_to_first_twin = twin(destination_to_first_opposite),
+                    second_to_destination_twin = twin(second_opposite_to_destination);
+        m_triangles[p_edge / 3][p_edge % 3] = first_opposite_vertex;
+        m_triangles[destination_to_first_opposite / 3][destination_to_first_opposite % 3] =
+            second_opposite_vertex;
+        m_triangles[first_opposite_to_origin / 3][first_opposite_to_origin % 3] = destination_vertex;
+        m_triangles[other / 3][other % 3] = second_opposite_vertex;
+        m_triangles[origin_to_second_opposite / 3][origin_to_second_opposite % 3] = first_opposite_vertex;
+        m_triangles[second_opposite_to_destination / 3][second_opposite_to_destination % 3] = origin_vertex;
+        const Index first_to_origin_twin = twin(first_opposite_to_origin),
+                    origin_to_second_twin = twin(origin_to_second_opposite);
+        // Reconnect each perimeter half-edge to its original neighbor across the quadrilateral.
+        const std::array<std::pair<Index, Index>, 4> perimeter{
+            {{first_opposite_to_origin, destination_to_first_twin},
+             {origin_to_second_opposite, first_to_origin_twin},
+             {second_opposite_to_destination, origin_to_second_twin},
+             {destination_to_first_opposite, second_to_destination_twin}}};
         for (const auto &[slot, opposite] : perimeter) {
-            twins_[slot] = opposite;
-            if (opposite != invalid)
-                twins_[opposite] = slot;
+            m_twins[slot] = opposite;
+            if (opposite != m_invalid)
+                m_twins[opposite] = slot;
         }
-        if (outgoing_[a] == edge || outgoing_[a] == ad) outgoing_[a] = db;
-        if (outgoing_[b] == other || outgoing_[b] == bc) outgoing_[b] = ca;
-        if (outgoing_[c] == ca) outgoing_[c] = ad;
-        if (outgoing_[d] == db) outgoing_[d] = bc;
+        if (m_outgoing[origin_vertex] == p_edge || m_outgoing[origin_vertex] == origin_to_second_opposite)
+            m_outgoing[origin_vertex] = second_opposite_to_destination;
+        if (m_outgoing[destination_vertex] == other ||
+            m_outgoing[destination_vertex] == destination_to_first_opposite)
+            m_outgoing[destination_vertex] = first_opposite_to_origin;
+        if (m_outgoing[first_opposite_vertex] == first_opposite_to_origin)
+            m_outgoing[first_opposite_vertex] = origin_to_second_opposite;
+        if (m_outgoing[second_opposite_vertex] == second_opposite_to_destination)
+            m_outgoing[second_opposite_vertex] = destination_to_first_opposite;
         return true;
     }
 }

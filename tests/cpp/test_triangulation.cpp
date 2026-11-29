@@ -40,9 +40,13 @@ int main()
     const std::array<Point2, 4> points{{{0,0}, {2,0}, {2,1}, {0,2}}};
     const auto planar = utils::triangulate_delaunay(points);
     CHECK(planar.size() == 2);
-    for (const auto &t : planar) {
-        const auto a = points.at(t[0]), b = points.at(t[1]), c = points.at(t[2]);
-        CHECK((b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]) > 0);
-        CHECK(std::find(t.begin(), t.end(), 0) != t.end() && std::find(t.begin(), t.end(), 2) != t.end());
+    for (const auto &triangle : planar) {
+        const auto first_vertex = points.at(triangle[0]), second_vertex = points.at(triangle[1]),
+                   third_vertex = points.at(triangle[2]);
+        CHECK((second_vertex[0] - first_vertex[0]) * (third_vertex[1] - first_vertex[1]) -
+                  (second_vertex[1] - first_vertex[1]) * (third_vertex[0] - first_vertex[0]) >
+              0);
+        CHECK(std::find(triangle.begin(), triangle.end(), 0) != triangle.end() &&
+              std::find(triangle.begin(), triangle.end(), 2) != triangle.end());
     }
 }

@@ -9,31 +9,34 @@
 int main()
 {
     using namespace cpgeo;
-    const std::array<Point2, 2> uv{{{0, 0}, {2, 0}}};
+    const std::array<Point2, 2> uv_points{{{0, 0}, {2, 0}}};
     const std::array<Point3, 2> expected{{{0, 0, -1}, {1, 0, 0}}};
-    const auto result = uv_to_reference(uv, EvaluationOrder::second);
-    CHECK(result.positions.size() == 2 && result.first.size() == 2 && result.second.size() == 2);
-    const auto back = reference_to_uv(result.positions);
+    const auto result = uv_to_reference(uv_points, EvaluationOrder::second);
+    CHECK(result.m_positions.size() == 2 && result.m_first.size() == 2 && result.m_second.size() == 2);
+    const auto back = reference_to_uv(result.m_positions);
     CHECK(back.size() == 2);
-    for (std::size_t i = 0; i < uv.size(); ++i) {
+    for (std::size_t query_index = 0; query_index < uv_points.size(); ++query_index) {
         for (int axis = 0; axis < 3; ++axis)
-            CHECK(std::abs(result.positions[i][axis] - expected[i][axis]) < 1e-12);
+            CHECK(std::abs(result.m_positions[query_index][axis] - expected[query_index][axis]) < 1e-12);
         for (int axis = 0; axis < 2; ++axis)
-            CHECK(std::abs(back[i][axis] - uv[i][axis]) < 1e-12);
+            CHECK(std::abs(back[query_index][axis] - uv_points[query_index][axis]) < 1e-12);
     }
     // At the south pole x_u = y_v = 1 and z_uu = z_vv = 1.
-    for (int xyz = 0; xyz < 3; ++xyz)
-        for (int a = 0; a < 2; ++a) {
-            CHECK(std::abs(result.first[0][xyz][a] - (xyz == a)) < 1e-12);
-            for (int b = 0; b < 2; ++b)
-                CHECK(std::abs(result.second[0][xyz][a][b] - (xyz == 2 && a == b)) < 1e-12);
+    for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
+        for (int first_parameter_axis = 0; first_parameter_axis < 2; ++first_parameter_axis) {
+            CHECK(std::abs(result.m_first[0][coordinate_axis][first_parameter_axis] -
+                           (coordinate_axis == first_parameter_axis)) < 1e-12);
+            for (int second_parameter_axis = 0; second_parameter_axis < 2; ++second_parameter_axis)
+                CHECK(std::abs(result.m_second[0][coordinate_axis][first_parameter_axis][second_parameter_axis] -
+                               (coordinate_axis == 2 && first_parameter_axis == second_parameter_axis)) <
+                      1e-12);
         }
-    const auto value = uv_to_reference(uv);
-    CHECK(value.positions == result.positions && value.first.empty() && value.second.empty());
-    const auto first = uv_to_reference(uv, EvaluationOrder::first);
-    CHECK(first.positions == result.positions && first.first == result.first && first.second.empty());
+    const auto value = uv_to_reference(uv_points);
+    CHECK(value.m_positions == result.m_positions && value.m_first.empty() && value.m_second.empty());
+    const auto first = uv_to_reference(uv_points, EvaluationOrder::first);
+    CHECK(first.m_positions == result.m_positions && first.m_first == result.m_first && first.m_second.empty());
     const auto empty = uv_to_reference({}, EvaluationOrder::second);
-    CHECK(empty.positions.empty() && empty.first.empty() && empty.second.empty());
+    CHECK(empty.m_positions.empty() && empty.m_first.empty() && empty.m_second.empty());
     CHECK(reference_to_uv({}).empty());
     const std::array<Point3, 1> north{{{0, 0, 1}}};
     try { (void)reference_to_uv(north); }

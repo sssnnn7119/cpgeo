@@ -12,151 +12,177 @@
 namespace cpgeo::utils
 {
     // Signed double area and in-circle predicates use extended precision for clustered sites.
-    static long double area(const Point2 a, const Point2 b, const Point2 c)
+    static long double area(const Point2 p_first_point, const Point2 p_second_point, const Point2 p_third_point)
     {
-        return (static_cast<long double>(b[0]) - a[0]) * (c[1] - a[1]) -
-               (static_cast<long double>(b[1]) - a[1]) * (c[0] - a[0]);
+        return (static_cast<long double>(p_second_point[0]) - p_first_point[0]) *
+                   (p_third_point[1] - p_first_point[1]) -
+               (static_cast<long double>(p_second_point[1]) - p_first_point[1]) * (p_third_point[0] - p_first_point[0]);
     }
 
-    static bool inside_circle(Point2 a, const Point2 b, const Point2 c, Point2 p)
+    static bool inside_circle(Point2 p_first_point, const Point2 p_second_point, const Point2 p_third_point,
+                              Point2 p_query_point)
     {
         // Translate to a triangle corner for distant insertions. Subtracting
         // three almost identical lifted rows loses the small cavity determinant.
-        const auto distance2 = [](Point2 u, Point2 v) {
-            const double x = u[0] - v[0], y = u[1] - v[1];
-            return x * x + y * y;
+        const auto distance2 = [](Point2 p_first_site, Point2 p_second_site)
+        {
+            const double x_distance = p_first_site[0] - p_second_site[0],
+                         y_distance = p_first_site[1] - p_second_site[1];
+            return x_distance * x_distance + y_distance * y_distance;
         };
-        const bool swap_origin = distance2(a, p) > 4 * (distance2(a, b) + distance2(a, c));
+        const bool swap_origin =
+            distance2(p_first_point, p_query_point) >
+            4 * (distance2(p_first_point, p_second_point) + distance2(p_first_point, p_third_point));
         if (swap_origin)
-            std::swap(a, p);
-        const long double ax = static_cast<long double>(a[0]) - p[0],
-                          ay = static_cast<long double>(a[1]) - p[1];
-        const long double bx = static_cast<long double>(b[0]) - p[0],
-                          by = static_cast<long double>(b[1]) - p[1];
-        const long double cx = static_cast<long double>(c[0]) - p[0],
-                          cy = static_cast<long double>(c[1]) - p[1];
-        const long double det = (ax * ax + ay * ay) * (bx * cy - by * cx) +
-                                (bx * bx + by * by) * (cx * ay - cy * ax) +
-                                (cx * cx + cy * cy) * (ax * by - ay * bx);
-        return swap_origin ? det <= 0 : det >= 0;
+            std::swap(p_first_point, p_query_point);
+        const long double first_relative_x = static_cast<long double>(p_first_point[0]) - p_query_point[0],
+                          first_relative_y = static_cast<long double>(p_first_point[1]) - p_query_point[1];
+        const long double second_relative_x = static_cast<long double>(p_second_point[0]) - p_query_point[0],
+                          second_relative_y = static_cast<long double>(p_second_point[1]) - p_query_point[1];
+        const long double third_relative_x = static_cast<long double>(p_third_point[0]) - p_query_point[0],
+                          third_relative_y = static_cast<long double>(p_third_point[1]) - p_query_point[1];
+        const long double signed_determinant =
+            (first_relative_x * first_relative_x + first_relative_y * first_relative_y) *
+                (second_relative_x * third_relative_y - second_relative_y * third_relative_x) +
+            (second_relative_x * second_relative_x + second_relative_y * second_relative_y) *
+                (third_relative_x * first_relative_y - third_relative_y * first_relative_x) +
+            (third_relative_x * third_relative_x + third_relative_y * third_relative_y) *
+                (first_relative_x * second_relative_y - first_relative_y * second_relative_x);
+        return swap_origin ? signed_determinant <= 0 : signed_determinant >= 0;
     }
 
-    std::vector<Triangle> triangulate_delaunay(const std::span<const Point2> input)
+    std::vector<Triangle> triangulate_delaunay(const std::span<const Point2> p_point_input)
     {
-        if (input.size() < 3 || input.size() > std::numeric_limits<Index>::max() - 3)
+        if (p_point_input.size() < 3 || p_point_input.size() > std::numeric_limits<Index>::max() - 3)
             throw std::invalid_argument("Invalid planar site count");
         double scale = 0;
         std::set<Point2> distinct;
-        for (const auto &p : input)
+        for (const auto &site : p_point_input)
         {
-            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !distinct.insert(p).second)
+            if (!std::isfinite(site[0]) || !std::isfinite(site[1]) || !distinct.insert(site).second)
                 throw std::invalid_argument("Expected distinct finite planar sites");
-            scale = std::max({scale, std::abs(p[0]), std::abs(p[1])});
+            scale = std::max({scale, std::abs(site[0]), std::abs(site[1])});
         }
-        std::vector<Point2> sites(input.begin(), input.end());
-        for (auto &p : sites)
-            for (auto &x : p)
-                x /= scale;
-        const Index n = static_cast<Index>(sites.size());
+        std::vector<Point2> sites(p_point_input.begin(), p_point_input.end());
+        for (auto &site : sites)
+            for (auto &coordinate : site)
+                coordinate /= scale;
+        const Index site_count = static_cast<Index>(sites.size());
         sites.insert(sites.end(), {{-1e8, -1e8}, {1e8, -1e8}, {0, 1e8}});
-        std::vector<Triangle> faces{{n, n + 1, n + 2}};
-        for (Index i = 0; i < n; ++i)
+        std::vector<Triangle> faces{{site_count, site_count + 1, site_count + 2}};
+        for (Index site_index = 0; site_index < site_count; ++site_index)
         {
             std::map<std::pair<Index, Index>, int> boundary;
-            std::erase_if(faces, [&](const Triangle &t) {
-                if (!inside_circle(sites[t[0]], sites[t[1]], sites[t[2]], sites[i]))
+            std::erase_if(faces, [&](const Triangle &p_triangle)
+                          {
+                if (!inside_circle(sites[p_triangle[0]], sites[p_triangle[1]], sites[p_triangle[2]],
+                                   sites[site_index]))
                     return false;
-                for (int k = 0; k < 3; ++k)
-                    ++boundary[std::minmax(t[k], t[(k + 1) % 3])];
-                return true;
-            });
+                for (int corner_index = 0; corner_index < 3; ++corner_index)
+                    ++boundary[std::minmax(p_triangle[corner_index], p_triangle[(corner_index + 1) % 3])];
+                return true; });
             for (const auto &[edge, count] : boundary)
             {
                 if (count != 1)
                     continue;
-                auto [a, b] = edge;
-                const auto sign = area(sites[a], sites[b], sites[i]);
+                auto [edge_start, edge_end] = edge;
+                const auto sign = area(sites[edge_start], sites[edge_end], sites[site_index]);
                 if (sign == 0)
                     continue;
                 if (sign < 0)
-                    std::swap(a, b);
-                faces.push_back({a, b, i});
+                    std::swap(edge_start, edge_end);
+                faces.push_back({edge_start, edge_end, site_index});
             }
         }
-        std::erase_if(faces, [n](const Triangle &t) { return *std::max_element(t.begin(), t.end()) >= n; });
+        std::erase_if(faces, [site_count](const Triangle &p_triangle)
+                      { return *std::max_element(p_triangle.begin(), p_triangle.end()) >= site_count; });
         if (faces.empty())
             throw std::invalid_argument("Collinear planar sites");
         return faces;
     }
 
-    static double determinant(const Point3 &a, const Point3 &b, const Point3 &c)
+    static double determinant(const Point3 &p_first_point, const Point3 &p_second_point, const Point3 &p_third_point)
     {
-        double det = 0;
-        for (int k = 0; k < 3; ++k)
+        double signed_determinant = 0;
+        for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
         {
-            const int i = (k + 1) % 3, j = (k + 2) % 3;
-            det += a[k] * ((b[i] - a[i]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[i] - a[i]));
+            const int next_axis = (coordinate_axis + 1) % 3, remaining_axis = (coordinate_axis + 2) % 3;
+            signed_determinant += p_first_point[coordinate_axis] *
+                                  ((p_second_point[next_axis] - p_first_point[next_axis]) *
+                                       (p_third_point[remaining_axis] - p_first_point[remaining_axis]) -
+                                   (p_second_point[remaining_axis] - p_first_point[remaining_axis]) *
+                                       (p_third_point[next_axis] - p_first_point[next_axis]));
         }
-        return det;
+        return signed_determinant;
     }
 
-    std::vector<Triangle> triangulate_unit_sphere(const std::span<const Point3> points)
+    std::vector<Triangle> triangulate_unit_sphere(const std::span<const Point3> p_points)
     {
-        if (points.size() < 4)
+        if (p_points.size() < 4)
             throw std::invalid_argument("A spherical mesh needs four sites");
-        for (const auto &p : points)
-            validate_query(p, EvaluationOrder::position);
+        for (const auto &sphere_point : p_points)
+            validate_query(sphere_point, EvaluationOrder::position);
         // Project from an actual site. Its incident triangles are exactly the planar hull fan.
-        const auto pole = points.back();
+        const auto pole = p_points.back();
         const int axis = std::min_element(pole.begin(), pole.end(),
-                                          [](double a, double b) { return std::abs(a) < std::abs(b); }) -
+                                          [](double p_first_component, double p_second_component)
+                                          {
+                                              return std::abs(p_first_component) < std::abs(p_second_component);
+                                          }) -
                          pole.begin();
-        Point3 x{};
-        x[(axis + 1) % 3] = -pole[(axis + 2) % 3];
-        x[(axis + 2) % 3] = pole[(axis + 1) % 3];
-        const double length = std::hypot(x[0], x[1], x[2]);
-        for (auto &d : x)
-            d /= length;
-        std::vector<Point2> uv;
-        for (const auto &p : points.first(points.size() - 1))
+        Point3 tangent_axis{};
+        tangent_axis[(axis + 1) % 3] = -pole[(axis + 2) % 3];
+        tangent_axis[(axis + 2) % 3] = pole[(axis + 1) % 3];
+        const double length = std::hypot(tangent_axis[0], tangent_axis[1], tangent_axis[2]);
+        for (auto &component : tangent_axis)
+            component /= length;
+        std::vector<Point2> projected_sites;
+        for (const auto &sphere_point : p_points.first(p_points.size() - 1))
         {
             double squared = 0;
-            for (int k = 0; k < 3; ++k)
-                squared += (p[k] - pole[k]) * (p[k] - pole[k]);
+            for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
+                squared += (sphere_point[coordinate_axis] - pole[coordinate_axis]) *
+                           (sphere_point[coordinate_axis] - pole[coordinate_axis]);
             if (squared == 0)
                 throw std::invalid_argument("Duplicate reference site");
-            uv.push_back({std::inner_product(p.begin(), p.end(), x.begin(), 0.) / squared,
-                          determinant(p, pole, x) / squared});
+            projected_sites.push_back(
+                {std::inner_product(sphere_point.begin(), sphere_point.end(), tangent_axis.begin(), 0.) /
+                     squared,
+                 determinant(sphere_point, pole, tangent_axis) / squared});
         }
-        auto faces = triangulate_delaunay(uv);
-        const HalfEdgeMesh disk(uv.size(), faces);
+        auto faces = triangulate_delaunay(projected_sites);
+        const HalfEdgeMesh disk(projected_sites.size(), faces);
         const auto loops = disk.boundary_loops();
         if (loops.size() != 1)
             throw NumericalError("Invalid stereographic hull");
         const auto &loop = loops.front();
-        for (std::size_t j = 0; j < loop.size(); ++j)
-            faces.push_back({loop[j], loop[(j + 1) % loop.size()], static_cast<Index>(uv.size())});
-        for (auto &t : faces)
+        for (std::size_t boundary_index = 0; boundary_index < loop.size(); ++boundary_index)
+            faces.push_back({loop[boundary_index], loop[(boundary_index + 1) % loop.size()],
+                             static_cast<Index>(projected_sites.size())});
+        for (auto &triangle : faces)
         {
-            const auto sign = determinant(points[t[0]], points[t[1]], points[t[2]]);
+            const auto sign = determinant(p_points[triangle[0]], p_points[triangle[1]], p_points[triangle[2]]);
             if (sign == 0)
                 throw NumericalError("Degenerate spherical face");
             if (sign < 0)
-                std::swap(t[0], t[1]);
+                std::swap(triangle[0], triangle[1]);
         }
-        const HalfEdgeMesh closed(points.size(), faces);
-        if (!closed.boundary_loops().empty() || faces.size() != 2 * points.size() - 4)
+        const HalfEdgeMesh closed(p_points.size(), faces);
+        if (!closed.boundary_loops().empty() || faces.size() != 2 * p_points.size() - 4)
             throw NumericalError("Reference sites do not triangulate the sphere");
         return faces;
     }
 
     // Negative largest angle, in radians, increases with triangle quality.
-    static double quality(const Point3 &a, const Point3 &b, const Point3 &c)
+    static double quality(const Point3 &p_first_point, const Point3 &p_second_point, const Point3 &p_third_point)
     {
-        const auto length = [](const Point3 &p, const Point3 &q) {
-            return std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+        const auto length = [](const Point3 &p_first_endpoint, const Point3 &p_second_endpoint)
+        {
+            return std::hypot(p_first_endpoint[0] - p_second_endpoint[0], p_first_endpoint[1] - p_second_endpoint[1],
+                              p_first_endpoint[2] - p_second_endpoint[2]);
         };
-        std::array<double, 3> sides{length(a, b), length(b, c), length(c, a)};
+        std::array<double, 3> sides{length(p_first_point, p_second_point), length(p_second_point, p_third_point),
+                                    length(p_third_point, p_first_point)};
         std::sort(sides.begin(), sides.end());
         if (sides[0] * sides[1] < 1e-12)
             return -std::acos(-1.);
@@ -165,70 +191,99 @@ namespace cpgeo::utils
                                      -1., 1.));
     }
 
-    static Point3 normal(const Point3 &a, const Point3 &b, const Point3 &c)
+    static Point3 normal(const Point3 &p_first_point, const Point3 &p_second_point, const Point3 &p_third_point)
     {
         Point3 result{};
-        for (int k = 0; k < 3; ++k)
+        for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
         {
-            const int i = (k + 1) % 3, j = (k + 2) % 3;
-            result[k] = (b[i] - a[i]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[i] - a[i]);
+            const int next_axis = (coordinate_axis + 1) % 3, remaining_axis = (coordinate_axis + 2) % 3;
+            result[coordinate_axis] = (p_second_point[next_axis] - p_first_point[next_axis]) *
+                                          (p_third_point[remaining_axis] - p_first_point[remaining_axis]) -
+                                      (p_second_point[remaining_axis] - p_first_point[remaining_axis]) *
+                                          (p_third_point[next_axis] - p_first_point[next_axis]);
         }
         const auto norm = std::hypot(result[0], result[1], result[2]);
         if (norm > 0)
-            for (auto &x : result)
-                x /= norm;
+            for (auto &normal_component : result)
+                normal_component /= norm;
         return result;
     }
 
-    HalfEdgeMesh optimize_edge_flips(const std::span<const Point3> p, HalfEdgeMesh mesh,
-                                     const std::size_t limit, const std::span<const Point3> ref,
-                                     const std::size_t fixed)
+    HalfEdgeMesh optimize_edge_flips(const std::span<const Point3> p_positions, HalfEdgeMesh p_mesh,
+                                     const std::size_t p_limit, const std::span<const Point3> p_reference_points,
+                                     const std::size_t p_fixed)
     {
-        if (p.size() != mesh.vertex_count() || (!ref.empty() && p.size() != ref.size()))
+        if (p_positions.size() != p_mesh.vertex_count() ||
+            (!p_reference_points.empty() && p_positions.size() != p_reference_points.size()))
             throw std::invalid_argument("Edge flip geometry size mismatch");
-        for (std::size_t pass = 0; pass < limit; ++pass)
+        for (std::size_t pass = 0; pass < p_limit; ++pass)
         {
             bool changed = false;
-            for (Index e = 0; e < static_cast<Index>(3 * mesh.triangles().size()); ++e)
+            for (Index half_edge_index = 0; half_edge_index < static_cast<Index>(3 * p_mesh.triangles().size());
+                 ++half_edge_index)
             {
-                const Index opposite = mesh.twin(e);
-                if (opposite < e)
+                const Index opposite = p_mesh.twin(half_edge_index);
+                if (opposite < half_edge_index)
                     continue;
-                const Index a = mesh.origin(e), b = mesh.origin(opposite);
-                if (std::size_t(a) < fixed && std::size_t(b) < fixed)
+                const Index edge_start = p_mesh.origin(half_edge_index), edge_end = p_mesh.origin(opposite);
+                if (std::size_t(edge_start) < p_fixed && std::size_t(edge_end) < p_fixed)
                     continue;
-                const Index c = mesh.origin(mesh.next(mesh.next(e))),
-                            d = mesh.origin(mesh.next(mesh.next(opposite)));
-                if (!ref.empty() && (determinant(ref[c], ref[d], ref[b]) <= 1e-14 ||
-                                     determinant(ref[d], ref[c], ref[a]) <= 1e-14))
+                const Index first_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(half_edge_index))),
+                            second_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(opposite)));
+                if (!p_reference_points.empty() && (determinant(p_reference_points[first_opposite_vertex],
+                                                              p_reference_points[second_opposite_vertex],
+                                                              p_reference_points[edge_end]) <= 1e-14 ||
+                                                  determinant(p_reference_points[second_opposite_vertex],
+                                                              p_reference_points[first_opposite_vertex],
+                                                              p_reference_points[edge_start]) <= 1e-14))
                     continue;
-                const auto old_a = normal(p[a], p[b], p[c]), old_b = normal(p[b], p[a], p[d]);
-                const auto new_b = normal(p[c], p[d], p[b]), new_a = normal(p[d], p[c], p[a]);
-                if (std::inner_product(new_a.begin(), new_a.end(), new_b.begin(), 0.) < .2)
+                const auto before_first_normal = normal(p_positions[edge_start], p_positions[edge_end],
+                                                        p_positions[first_opposite_vertex]),
+                           before_second_normal = normal(p_positions[edge_end], p_positions[edge_start],
+                                                         p_positions[second_opposite_vertex]);
+                const auto after_destination_normal =
+                               normal(p_positions[first_opposite_vertex], p_positions[second_opposite_vertex],
+                                      p_positions[edge_end]),
+                           after_origin_normal =
+                               normal(p_positions[second_opposite_vertex], p_positions[first_opposite_vertex],
+                                      p_positions[edge_start]);
+                if (std::inner_product(after_origin_normal.begin(), after_origin_normal.end(),
+                                       after_destination_normal.begin(), 0.) < .2)
                     continue;
-                const auto compatible = [&](Index edge, const Point3 &before, const Point3 &after) {
-                    const auto twin = mesh.twin(edge);
+                const auto compatible = [&](Index p_edge, const Point3 &p_before, const Point3 &p_after)
+                {
+                    const auto twin = p_mesh.twin(p_edge);
                     if (twin < 0)
                         return true;
-                    const auto &t = mesh.triangles()[twin / 3];
-                    const auto adjoining = normal(p[t[0]], p[t[1]], p[t[2]]);
+                    const auto &neighbor_triangle = p_mesh.triangles()[twin / 3];
+                    const auto adjoining =
+                        normal(p_positions[neighbor_triangle[0]], p_positions[neighbor_triangle[1]],
+                               p_positions[neighbor_triangle[2]]);
                     const auto previous =
-                        std::inner_product(before.begin(), before.end(), adjoining.begin(), 0.);
-                    const auto next = std::inner_product(after.begin(), after.end(), adjoining.begin(), 0.);
+                        std::inner_product(p_before.begin(), p_before.end(), adjoining.begin(), 0.);
+                    const auto next = std::inner_product(p_after.begin(), p_after.end(), adjoining.begin(), 0.);
                     return next >= .2 && next >= previous - .05;
                 };
-                if (!compatible(mesh.next(e), old_a, new_b) ||
-                    !compatible(mesh.next(mesh.next(e)), old_a, new_a) ||
-                    !compatible(mesh.next(opposite), old_b, new_a) ||
-                    !compatible(mesh.next(mesh.next(opposite)), old_b, new_b))
+                if (!compatible(p_mesh.next(half_edge_index), before_first_normal, after_destination_normal) ||
+                    !compatible(p_mesh.next(p_mesh.next(half_edge_index)), before_first_normal,
+                                after_origin_normal) ||
+                    !compatible(p_mesh.next(opposite), before_second_normal, after_origin_normal) ||
+                    !compatible(p_mesh.next(p_mesh.next(opposite)), before_second_normal, after_destination_normal))
                     continue;
-                if (std::min(quality(p[c], p[d], p[b]), quality(p[d], p[c], p[a])) >
-                    std::min(quality(p[a], p[b], p[c]), quality(p[b], p[a], p[d])) + 1e-6)
-                    changed |= mesh.flip_edge(e);
+                if (std::min(quality(p_positions[first_opposite_vertex], p_positions[second_opposite_vertex],
+                                     p_positions[edge_end]),
+                             quality(p_positions[second_opposite_vertex], p_positions[first_opposite_vertex],
+                                     p_positions[edge_start])) >
+                    std::min(
+                        quality(p_positions[edge_start], p_positions[edge_end], p_positions[first_opposite_vertex]),
+                        quality(p_positions[edge_end], p_positions[edge_start],
+                                p_positions[second_opposite_vertex])) +
+                        1e-6)
+                    changed |= p_mesh.flip_edge(half_edge_index);
             }
             if (!changed)
                 break;
         }
-        return mesh;
+        return p_mesh;
     }
 } // namespace cpgeo::utils

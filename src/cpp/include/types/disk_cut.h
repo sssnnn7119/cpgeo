@@ -9,7 +9,7 @@ namespace cpgeo::detail
 {
     struct DiskCut
     {
-        std::vector<std::uint8_t> inside;
-        std::vector<Index> boundary; // Ordered vertices of the common loop.
+        std::vector<std::uint8_t> m_inside;
+        std::vector<Index> m_boundary; // Ordered vertices of the common loop.
     };
 } // namespace cpgeo::detail

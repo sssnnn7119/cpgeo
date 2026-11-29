@@ -21,26 +21,26 @@ namespace cpgeo
     public:
         /// Builds the initial state and binds the reconstruction components to this instance.
         ///
-        /// @param[in] control_mesh Closed genus-zero control mesh in physical space, with faces
+        /// @param[in] p_control_mesh Closed genus-zero control mesh in physical space, with faces
         ///     indexing its vertices.
-        /// @param[in] options Control influence count.
-        Impl(MeshView control_mesh, const SurfaceOptions &options);
+        /// @param[in] p_options Control influence count.
+        Impl(MeshView p_control_mesh, const SurfaceOptions &p_options);
 
         /// Publishes the rebuilt candidate and its correspondence together. The caller must
         /// hold the writer lock.
         ///
-        /// @param[in] candidate Owned physical mesh and its control-point correspondence to
+        /// @param[in] p_candidate Owned physical mesh and its control-point correspondence to
         ///     publish.
-        void apply_symmetry(SymmetricMesh candidate);
+        void apply_symmetry(SymmetricMesh p_candidate);
 
     private:
         friend class Surface;
 
-        mutable std::shared_mutex state_mutex_;
-        const detail::SurfaceBuilder builder_;
-        const detail::SurfaceMapper mapper_;
-        const detail::SurfaceReconstructor reconstructor_;
-        const detail::SurfaceSymmetry symmetry_;
-        detail::SurfaceState state_;
+        mutable std::shared_mutex m_state_mutex;
+        const detail::SurfaceBuilder m_builder;
+        const detail::SurfaceMapper m_mapper;
+        const detail::SurfaceReconstructor m_reconstructor;
+        const detail::SurfaceSymmetry m_symmetry;
+        detail::SurfaceState m_state;
     };
 } // namespace cpgeo

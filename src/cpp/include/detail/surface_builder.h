@@ -22,77 +22,77 @@ namespace cpgeo::detail
         /// Parameterizes the control mesh, preserving its control-point indices and consistent
         /// physical winding.
         ///
-        /// @param[in] control_mesh Closed genus-zero control mesh in physical space, with faces
+        /// @param[in] p_control_mesh Closed genus-zero control mesh in physical space, with faces
         ///     indexing its vertices.
-        /// @param[in] options Control influence count.
-        /// @param[in] correspondence Symmetry groups indexed into control_mesh. An empty map
+        /// @param[in] p_options Control influence count.
+        /// @param[in] p_correspondence Symmetry groups indexed into p_control_mesh. An empty map
         ///     represents an ordinary build.
         /// @return An owned surface state with oriented knots, connectivity, support index, and
         ///     symmetry map.
-        [[nodiscard]] SurfaceState build(TriangleMesh control_mesh, const SurfaceOptions &options,
-                                         SymmetryMap correspondence = {}) const;
+        [[nodiscard]] SurfaceState build(TriangleMesh p_control_mesh, const SurfaceOptions &p_options,
+                                         SymmetryMap p_correspondence = {}) const;
 
     private:
         /// Checks that the supplied topology describes a connected, closed genus-zero mesh.
         ///
-        /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @throws std::invalid_argument The mesh fails the closed genus-zero topology checks.
-        static void validate_control_mesh(const HalfEdgeMesh &topology);
+        static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 
         /// Parameterizes the control topology using overlapping charts, with a polar disk
         /// fallback.
         ///
-        /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @return One unit-sphere knot per control point and the matching oriented faces.
-        [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &topology);
+        [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &p_topology);
 
         /// Finds a common boundary for a pair of disk charts.
         ///
-        /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @return Disk membership and an ordered boundary, or an empty optional if no suitable
         ///     cut exists.
-        [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &topology);
+        [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology);
 
         /// Embeds the two disk charts on the unit sphere.
         ///
-        /// @param[in] cut Disk membership and ordered boundary shared by the two charts.
-        /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_cut Disk membership and ordered boundary shared by the two charts.
+        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @return Unit-sphere knots in control-point order.
-        [[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &cut,
-                                                                          const HalfEdgeMesh &topology);
+        [[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &p_cut,
+                                                                          const HalfEdgeMesh &p_topology);
 
         /// Constructs the fallback embedding from a polar disk.
         ///
-        /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @return Unit-sphere knots in control-point order.
-        [[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &topology);
+        [[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &p_topology);
 
         /// Solves for the free UV coordinates with a fixed chart boundary.
         ///
-        /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.
-        /// @param[in] free_vertices Mask in vertex order. A nonzero entry selects a free chart
+        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_free_vertices Mask in vertex order. A nonzero entry selects a free chart
         ///     coordinate pair.
-        /// @param[in] initial_uv Starting chart coordinates for all vertices, including the
+        /// @param[in] p_initial_uv Starting chart coordinates for all vertices, including the
         ///     fixed boundary.
         /// @return UV coordinates in vertex order, preserving the fixed entries of initial_uv.
-        [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(const HalfEdgeMesh &topology, std::span<const std::uint8_t> free_vertices,
-                                                                      std::vector<Point2> initial_uv);
+        [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
+                                                                      std::vector<Point2> p_initial_uv);
 
         /// Checks single coverage and reconciles reference orientation with physical winding.
         ///
-        /// @param[in] knots Unit-sphere knots in control-point order.
-        /// @param[in] triangles Face connectivity as zero-based vertex triples.
+        /// @param[in] p_knots Unit-sphere knots in control-point order.
+        /// @param[in] p_triangles Face connectivity as zero-based vertex triples.
         /// @return Oriented knots and faces, or an empty optional if the coverage check fails.
         ///     A global chart reversal reflects the knots.
-        [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(std::vector<Point3> knots,
-                                                                               std::span<const Triangle> triangles);
+        [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(std::vector<Point3> p_knots,
+                                                                               std::span<const Triangle> p_triangles);
 
         /// Computes support radii from neighboring knots.
         ///
-        /// @param[in] knots Unit-sphere knots in control-point order.
-        /// @param[in] influence_count Neighbor rank, from 1 to the number of other knots.
-        /// @return One chord distance per knot to its influence_count-th nearest other knot.
-        [[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> knots,
-                                                                            std::size_t influence_count);
+        /// @param[in] p_knots Unit-sphere knots in control-point order.
+        /// @param[in] p_influence_count Neighbor rank, from 1 to the number of other knots.
+        /// @return One chord distance per knot to its p_influence_count-th nearest other knot.
+        [[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> p_knots,
+                                                                            std::size_t p_influence_count);
     };
 } // namespace cpgeo::detail

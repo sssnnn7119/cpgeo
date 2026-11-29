@@ -8,10 +8,10 @@ namespace cpgeo::detail
 {
     struct SupportIndexImpl
     {
-        std::vector<Point3> nodes;
-        std::vector<double> radii;
-        std::vector<double> squared_radii;
-        std::vector<SupportCell> cells;
-        std::vector<Index> leaf_indices;
+        std::vector<Point3> m_nodes;
+        std::vector<double> m_radii;
+        std::vector<double> m_squared_radii;
+        std::vector<SupportCell> m_cells;
+        std::vector<Index> m_leaf_indices;
     };
 } // namespace cpgeo::detail
