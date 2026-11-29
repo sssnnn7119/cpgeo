@@ -12,7 +12,7 @@ authors = [
     { name = "Song Zenan", email = "243919588@qq.com" }
 ]
 dependencies = ["numpy>=2.0.0"]
-
+ 
 [project.optional-dependencies]
 step = ["cadquery-ocp>=7.8"]
 
