@@ -1,4 +1,23 @@
-from . import capi
-from .cpgeomodel import CPGEO
-from . import utils
-__version__ = "1.0.0"
+"""Control-point geometry for closed surfaces."""
+
+from .surface import CPGEO
+from .capi import (
+    BasisValue,
+    SurfaceSnapshot,
+    get_max_threads,
+    set_max_threads,
+    triangulate_reference,
+    optimize_mesh_edges,
+)
+from .bspline import BSplinePatches
+
+__all__ = [
+    "CPGEO",
+    "BasisValue",
+    "BSplinePatches",
+    "get_max_threads",
+    "set_max_threads",
+    "SurfaceSnapshot",
+    "triangulate_reference",
+    "optimize_mesh_edges",
+]

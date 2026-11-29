@@ -1,209 +1,109 @@
-"""Clamped bicubic patches fitted to a spherical CPGEO domain."""
+"""Python owner of a fitted cpgeo_spline_fit result."""
 
-from dataclasses import dataclass
-from pathlib import Path
-from tempfile import TemporaryDirectory
+from functools import cached_property
+from threading import RLock
 
 import numpy as np
 
-
-def axial_chart(knots, thresholds):
-    """Locate two dense knot clusters for an elongated spherical parameterization."""
-    moment = knots.T @ knots / len(knots)
-    values, axes = np.linalg.eigh(moment)
-    # An isotropic parameter sphere has second moments near 1/3.
-    if values[-1] < 0.68:
-        return None
-    direction = knots @ axes[:, -1]
-    poles, radii = [], []
-    for mask in (direction >= 0, direction < 0):
-        if not np.any(mask):
-            return None
-        scales = thresholds[mask]
-        smallest = scales.min()
-        if smallest <= 0 or np.quantile(scales, 0.9) < 16 * smallest:
-            return None
-        # Inverse support area emphasizes each cap's most compressed region.
-        center = (smallest / scales)**2 @ knots[mask]
-        poles.append(center / np.linalg.norm(center))
-        radii.append(min(0.25, 2 * smallest))
-    north, south = poles
-    cosine = np.dot(north, south)
-    if cosine >= 0:
-        return None
-    tangent = south - cosine * north
-    if np.linalg.norm(tangent) < 1e-12:
-        tangent = np.eye(3)[np.argmin(np.abs(north))]
-        tangent -= np.dot(tangent, north) * north
-    tangent /= np.linalg.norm(tangent)
-    inv_pole = np.dot(south, tangent) / (1 - cosine)
-    # One side tile covers about a four-fold change in stereographic radius.
-    bands = int(np.clip(np.ceil(-sum(np.log(radii)) / np.log(4)), 1, 32))
-    return np.r_[north, tangent, np.cross(north, tangent), inv_pole, radii], bands
+from . import capi
 
 
-@dataclass
 class BSplinePatches:
-    """Poles in (patch, u, v, xyz) order on [0,1]².
+    """A native spline fit with independent NumPy copies of the public patch data."""
 
-    Root face IDs follow (+X,-X,+Y,-Y,+Z,-Z) in chart coordinates.
-    Adaptive results store individual pole grids, knot breaks and rectangles
-    within these root faces. A legacy banded chart orders four sides per band
-    from south to north followed by the north and south caps.
-    Each axis has simple interior knots and end multiplicity four.
-    Errors are measured at validation samples in model units. The seam-normal
-    angle is in degrees. Metrics describe the poles at fitting time.
-    """
+    def __init__(self, handle):
+        self._lock = RLock()
+        self._handle = handle
+        fit = handle.contents
+        self.max_error = fit.max_error
+        self.rms_error = fit.rms_error
+        self.max_seam_angle_deg = fit.max_seam_angle_deg
 
-    poles: np.ndarray | tuple[np.ndarray, ...]
-    max_error: float
-    rms_error: float
-    max_seam_angle_deg: float
-    # Unique, normalized knot breaks for each adaptive patch. End multiplicity is four.
-    breaks: list | None = None
-    domains: list | None = None  # (root face, [[u0,u1],[v0,v1]], assigned knot count)
-    frame: np.ndarray | None = None
+    @staticmethod
+    def _readonly(array):
+        array.flags.writeable = False
+        return array
 
-    def _breaks(self, index):
-        if self.breaks is not None:
-            return self.breaks[index]
-        return tuple(np.linspace(0, 1, n-2) for n in self.poles[index].shape[:2])
+    @cached_property
+    def poles(self):
+        """Copy pole grids on first access, with the v index varying fastest."""
+        with self._lock:
+            fit = self._handle.contents
+            return tuple(
+                self._readonly(capi.copy(p.poles, (p.nu + 2, p.nv + 2, 3)))
+                for p in fit.patches[: fit.count]
+            )
 
-    def to_bsp(self):
-        """Return the bspmap.BSP surfaces using the optional bspmap package."""
-        from bspmap import BSP
-        from bspmap.basis import BasisClamped
+    @cached_property
+    def breaks(self):
+        """Copy each patch's normalized u and v knot partitions."""
+        with self._lock:
+            fit = self._handle.contents
+            return tuple(
+                (
+                    self._readonly(capi.copy(p.u, (p.nu,))),
+                    self._readonly(capi.copy(p.v, (p.nv,))),
+                )
+                for p in fit.patches[: fit.count]
+            )
 
-        from bspmap import capi as bsp_capi
+    @cached_property
+    def domains(self):
+        """Copy root face, parameter bounds and source-node count for each patch."""
+        with self._lock:
+            fit = self._handle.contents
+            return tuple(
+                (p.face, self._readonly(np.array(p.bounds).reshape(2, 2)), p.nodes)
+                for p in fit.patches[: fit.count]
+            )
 
-        surfaces = []
-        for i, patch in enumerate(self.poles):
-            bases = []
-            for n, t in zip(patch.shape[:2], self._breaks(i)):
-                basis = BasisClamped(n, 3)
-                knots = np.r_[[0.]*3, t, [1.]*3]
-                if not np.array_equal(knots, basis.knots):
-                    basis.knots = knots
-                    basis.basis = bsp_capi.deboor_cox(knots, n, 3)
-                    basis.basis_d1 = bsp_capi.basis_derivative(basis.basis)
-                    basis.basis_d2 = bsp_capi.basis_derivative(basis.basis_d1)
-                bases.append(basis)
-            surfaces.append(BSP(bases, 3, patch.shape[:2], patch.reshape(-1, 3).copy()))
-        return surfaces
+    @cached_property
+    def frame(self):
+        """Copy the optional axial chart from the fitted surface."""
+        with self._lock:
+            chart = self._handle.contents.chart
+            if not chart:
+                return None
+            c = chart.contents
+            return self._readonly(
+                np.array(
+                    [
+                        *c.north,
+                        *c.tangent,
+                        *c.bitangent,
+                        c.inverse_pole,
+                        c.north_radius,
+                        c.south_radius,
+                    ]
+                )
+            )
 
     def write_step(self, path):
-        """Sew a single outward solid, write STEP in mm and check the imported topology.
+        """Write one millimetre STEP solid using the OCP Python bindings."""
+        with self._lock:
+            if not self._handle:
+                raise ValueError("Cannot export a closed spline fit")
+            try:
+                from ._step import write_step
+            except ModuleNotFoundError as error:
+                if error.name != "OCP":
+                    raise
+                raise ImportError("STEP export requires OCP. Install 'cpgeo[step]'.") from error
+            write_step(self.poles, self.breaks, path)
 
-        Requires the optional cadquery-ocp Python package. Coordinates are
-        interpreted in millimetres. Replace the destination only after validation.
-        """
-        from OCP.BOPAlgo import BOPAlgo_ArgumentAnalyzer
-        from OCP.BRep import BRep_Tool
-        from OCP.BRepBuilderAPI import (
-            BRepBuilderAPI_MakeFace,
-            BRepBuilderAPI_MakeSolid,
-            BRepBuilderAPI_Sewing,
-        )
-        from OCP.BRepCheck import BRepCheck_Analyzer
-        from OCP.BRepLib import BRepLib
-        from OCP.Geom import Geom_BSplineSurface
-        from OCP.gp import gp_Pnt
-        from OCP.IFSelect import IFSelect_RetDone
-        from OCP.STEPControl import (
-            STEPControl_ManifoldSolidBrep,
-            STEPControl_Reader,
-            STEPControl_Writer,
-        )
+    def close(self):
+        """Release the native fit. Previously copied arrays retain their data."""
+        with self._lock:
+            if self._handle:
+                capi.spline_fit_destroy(self._handle)
+                self._handle = capi.FitHandle()
 
-        try:
-            from OCP.collections import Array2_gp_Pnt, Array1_double, Array1_int
-        except ImportError:  # OCCT 7.x bindings
-            from OCP.TColgp import TColgp_Array2OfPnt as Array2_gp_Pnt
-            from OCP.TColStd import (
-                TColStd_Array1OfReal as Array1_double,
-                TColStd_Array1OfInteger as Array1_int,
-            )
-        from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
-        from OCP.TopExp import TopExp_Explorer
-        from OCP.TopoDS import TopoDS
+    def __enter__(self):
+        return self
 
-        sewing = BRepBuilderAPI_Sewing(1e-7)
-        for index, patch in enumerate(self.poles):
-            vectors, multiplicities = [], []
-            for t in self._breaks(index):
-                knots = Array1_double(1, len(t))
-                mults = Array1_int(1, len(t))
-                for i, value in enumerate(t, 1):
-                    knots.SetValue(i, value)
-                    mults.SetValue(i, 4 if i in (1, len(t)) else 1)
-                vectors.append(knots)
-                multiplicities.append(mults)
-            points = Array2_gp_Pnt(1, patch.shape[0], 1, patch.shape[1])
-            for i, row in enumerate(patch, 1):
-                for j, xyz in enumerate(row, 1):
-                    points.SetValue(i, j, gp_Pnt(*xyz))
-            surface = Geom_BSplineSurface(points, *vectors, *multiplicities, 3, 3)
-            face = BRepBuilderAPI_MakeFace(surface, 1e-7)
-            if not face.IsDone():
-                raise ValueError("Could not build a B-spline face")
-            sewing.Add(face.Face())
-        sewing.Perform()
-        shell = sewing.SewedShape()
-        if (
-            shell.IsNull()
-            or shell.ShapeType() != TopAbs_SHELL
-            or sewing.NbMultipleEdges()
-            or sewing.NbFreeEdges()
-            or not BRep_Tool.IsClosed_s(shell)
-        ):
-            raise ValueError("B-spline patches did not form a single closed shell")
-        as_shell = getattr(TopoDS, "Shell_s", None) or TopoDS.Shell
-        solid = BRepBuilderAPI_MakeSolid(as_shell(shell)).Solid()
-        if (
-            not BRepLib.OrientClosedSolid_s(solid)
-            or not BRepCheck_Analyzer(solid).IsValid()
-        ):
-            raise ValueError("Invalid B-spline solid")
+    def __exit__(self, *exc):
+        self.close()
 
-        path = Path(path)
-        with TemporaryDirectory(dir=path.parent) as directory:
-            temporary = Path(directory) / "surface.stp"
-            writer = STEPControl_Writer()
-            writer.Model().SetLocalLengthUnit(1.0)
-            writer.Model().SetWriteLengthUnit(1.0)
-            if (
-                writer.Transfer(solid, STEPControl_ManifoldSolidBrep)
-                != IFSelect_RetDone
-                or writer.Write(str(temporary)) != IFSelect_RetDone
-            ):
-                raise OSError("STEP export failed")
-            reader = STEPControl_Reader()
-            if reader.ReadFile(str(temporary)) != IFSelect_RetDone:
-                raise ValueError("STEP round-trip failed to read the file")
-            reader.SetSystemLengthUnit(1.0)
-            if reader.TransferRoots() != 1:
-                raise ValueError("STEP round-trip failed")
-            imported = reader.OneShape()
-            if (
-                imported.ShapeType() != TopAbs_SOLID
-                or not BRepCheck_Analyzer(imported).IsValid()
-            ):
-                raise ValueError("STEP round-trip did not return a valid solid")
-            shells = TopExp_Explorer(imported, TopAbs_SHELL)
-            if not shells.More() or not BRep_Tool.IsClosed_s(shells.Current()):
-                raise ValueError("STEP round-trip returned an open shell")
-            shells.Next()
-            faces = TopExp_Explorer(imported, TopAbs_FACE)
-            count = 0
-            while faces.More():
-                count += 1
-                faces.Next()
-            if shells.More() or count != len(self.poles):
-                raise ValueError("STEP round-trip changed the fitted shell topology")
-            check = BOPAlgo_ArgumentAnalyzer()
-            check.SetShape1(imported)
-            check.SelfInterMode = True
-            check.Perform()
-            if check.HasErrors() or check.HasFaulty():
-                raise ValueError("STEP solid failed the OCCT self-intersection check")
-            temporary.replace(path)
+    def __del__(self):
+        if getattr(self, "_handle", None):
+            self.close()

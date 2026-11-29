@@ -1,0 +1,22 @@
+#pragma once
+
+#include <cstddef>
+
+namespace cpgeo
+{
+    /// Sets the process-wide thread limit used by subsequent operations on all surfaces.
+    ///
+    /// @param[in] max_threads Zero selects the runtime default, one selects serial execution,
+    ///     and larger values cap the number of workers per operation, including the caller.
+    void set_max_threads(std::size_t max_threads) noexcept;
+
+    /// Reads the configured process-wide thread limit.
+    ///
+    /// @return The configured value, including zero for the runtime default.
+    [[nodiscard]] std::size_t get_max_threads() noexcept;
+
+    /// Resolves the thread budget once at the start of a parallel operation.
+    ///
+    /// @return A positive worker count to share among the operation and its nested tasks.
+    [[nodiscard]] std::size_t thread_budget() noexcept;
+}

@@ -1,0 +1,5 @@
+include CMakeLists.txt
+recursive-include cmake *.cmake
+recursive-include include *.h
+recursive-include src/cpp *.cpp *.h
+include src/cpgeo.cpp
