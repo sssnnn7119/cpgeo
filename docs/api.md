@@ -2,6 +2,8 @@
 
 本手册对应 C ABI 第 1 版。C 和 C++ 调用方通过 `#include <cpgeo.h>` 引入公开声明。当前版本处于接口定义阶段。[公共头文件](../include/cpgeo.h)
 
+曲面类、内部组件和数值算法的声明与参数约定见 [C++ 内核参考](cpp_kernel.md)。
+
 <a id="types"></a>
 
 ## 公共 C 类型
@@ -12,7 +14,7 @@
 | --- | --- |
 | 曲面基础类型 | [`cpgeo_mesh`](#type-mesh)、[`cpgeo_surface`](#type-surface)、[`cpgeo_status`](#type-status)、[`cpgeo_surface_options`](#type-surface_options)、[`cpgeo_snapshot`](#type-snapshot) |
 | 对称处理 | [`cpgeo_symmetry_mirror_options`](#type-symmetry_mirror_options)、[`cpgeo_symmetry_rotational_options`](#type-symmetry_rotational_options)、[`cpgeo_symmetry_map`](#type-symmetry_map)、[`cpgeo_symmetric_mesh`](#type-symmetric_mesh) |
-| 曲面求值与基函数权重 | [`cpgeo_evaluation_output`](#type-evaluation_output)、[`cpgeo_basis_value`](#type-basis_value) |
+| 曲面求值与基函数权重 | [`cpgeo_evaluation_result`](#type-evaluation_result)、[`cpgeo_basis_order`](#type-basis_order)、[`cpgeo_basis_value`](#type-basis_value) |
 | 网格采样与曲面重建 | [`cpgeo_sampling_options`](#type-sampling_options)、[`cpgeo_reconstruction_options`](#type-reconstruction_options) |
 | B 样条拟合 | [`cpgeo_fit_options`](#type-fit_options)、[`cpgeo_spline_patch`](#type-spline_patch)、[`cpgeo_axial_chart`](#type-axial_chart)、[`cpgeo_spline_fit`](#type-spline_fit) |
 
@@ -92,17 +94,15 @@ typedef enum cpgeo_status {
 ```c
 typedef struct cpgeo_surface_options {
     size_t influence_count; /* 1 <= count < number of control points */
-    size_t max_threads;     /* 0 runtime default, 1 serial, else per-call cap */
 } cpgeo_surface_options;
-#define CPGEO_SURFACE_OPTIONS_INIT {20, 0}
+#define CPGEO_SURFACE_OPTIONS_INIT {20}
 ```
 
-控制参考球节点的影响邻域和单次操作的线程数。
+规定参考球节点的影响邻域。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
 | `influence_count` | `size_t` | 参考球节点影响邻域的大小，默认 20。范围为 `1 <= influence_count < V`，V 为控制点数。 |
-| `max_threads` | `size_t` | 单次操作的线程数上限。0 表示采用运行时配置，1 表示串行，大于 1 的值指定上限。 |
 
 <a id="type-snapshot"></a>
 
@@ -211,25 +211,47 @@ typedef struct cpgeo_symmetric_mesh {
 
 ### 曲面求值与基函数权重
 
-<a id="type-evaluation_output"></a>
+<a id="type-evaluation_result"></a>
 
-#### `cpgeo_evaluation_output`　求值缓冲区
+#### `cpgeo_evaluation_result`　求值结果缓冲区
 
 ```c
-typedef struct cpgeo_evaluation_output {
+typedef struct cpgeo_evaluation_result {
     double* positions; /* [point_count,3] */
     double* first;     /* [point_count,3,2] */
     double* second;    /* [point_count,3,2,2] */
-} cpgeo_evaluation_output;
+} cpgeo_evaluation_result;
 ```
 
-按值传入的输出描述符。三个成员均指向调用方提供的独立缓冲区。N 为查询点数。
+按值传入的结果描述符。N 为查询点数，调用方按所需最高阶分配互相独立的缓冲区。三个字段依次表示零阶、一阶、二阶。
 
-| 字段 | C 类型 | 含义与约定 |
+| 字段 | C 类型 | 形状与作用 |
 | --- | --- | --- |
-| `positions` | `double*` | `[N,3]`，N 大于 0 时必填。`cpgeo_uv_to_reference` 写入参考球坐标。 |
-| `first` | `double*` | `[N,3,2]`，三个坐标分量对 u、v 的一阶导数。例如 `first[i,2,0]` 表示第 i 个输出点的 Z 分量对 u 的导数。可传 `NULL`。 |
-| `second` | `double*` | `[N,3,2,2]`，三个坐标分量对 u、v 的二阶导数。可传 `NULL`。 |
+| `positions` | `double*` | `[N,3]`。曲面求值写入物理位置，`cpgeo_uv_to_reference` 写入参考球坐标。 |
+| `first` | `double*` | `[N,3,2]`，每个坐标分量对 u、v 的一阶导数。 |
+| `second` | `double*` | `[N,3,2,2]`，每个坐标分量的二阶导数按 uu、uv、vu、vv 排列。 |
+
+| 最高阶数 | `positions` | `first` | `second` |
+| --- | --- | --- | --- |
+| 0 | 位置缓冲区 | `NULL` | `NULL` |
+| 1 | 位置缓冲区 | 一阶缓冲区 | `NULL` |
+| 2 | 位置缓冲区 | 一阶缓冲区 | 二阶缓冲区 |
+
+空批次允许三个字段均为 `NULL`。非空批次缺少位置缓冲区，或提供二阶缓冲区而缺少一阶缓冲区，返回 `CPGEO_INVALID_ARGUMENT`。
+
+<a id="type-basis_order"></a>
+
+#### `cpgeo_basis_order`　权重查询最高阶数
+
+```c
+typedef enum cpgeo_basis_order {
+    CPGEO_BASIS_VALUE = 0,
+    CPGEO_BASIS_FIRST = 1,
+    CPGEO_BASIS_SECOND = 2
+} cpgeo_basis_order;
+```
+
+零阶返回权重，一阶返回权重和一阶导，二阶返回权重、一阶导和二阶导。
 
 <a id="type-basis_value"></a>
 
@@ -241,11 +263,13 @@ typedef struct cpgeo_basis_value {
     size_t nonzero_count;
     const size_t* query_point_offsets; /* [query_count+1] */
     const int32_t* control_indices;    /* [nonzero_count] */
-    const double* value;               /* K = nonzero_count: [K], [K,2] or [K,2,2] */
+    const double* value;               /* [K] */
+    const double* first;               /* [K,2] */
+    const double* second;              /* [K,2,2] */
 } cpgeo_basis_value;
 ```
 
-参考球和 UV 坐标下的基函数查询均返回此类型。调用的函数决定 `value` 的阶数与形状。结果通过 `cpgeo_basis_value_destroy` 释放。
+参考球和 UV 坐标下的基函数查询均返回此类型。每个结果拥有一套 CSR 索引。权重与导数均按同一稀疏条目顺序存放，高于请求阶数的指针为 `NULL`。空批次的偏移序列为 `{0}`。位于全部支撑域外的查询点对应空行，其位置及导数按空和取零。结果通过 `cpgeo_basis_value_destroy` 释放。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
@@ -253,13 +277,9 @@ typedef struct cpgeo_basis_value {
 | `nonzero_count` | `size_t` | 稀疏条目总数 K。 |
 | `query_point_offsets` | `const size_t*` | `[N+1]`，首项为 0，末项为 K。下标 i 是查询点编号。该点的稀疏条目从 `query_point_offsets[i]` 开始，到 `query_point_offsets[i+1]` 之前结束。 |
 | `control_indices` | `const int32_t*` | `[K]`，各条目对应的控制点索引。 |
-| `value` | `const double*` | 按 CSR 条目顺序连续存放的数值。下表中的 j 为稀疏条目索引。 |
-
-| 查询阶数 | 数组形状 | 条目 j 对应的数值 |
-| --- | --- | --- |
-| 零阶 | `[K]` | `value[j]` 为基函数权重。对一个查询点的全部条目求和 `value[j] * control_points[control_indices[j]]`，得到其物理位置。 |
-| 一阶 | `[K,2]` | 从 `value[2*j]` 起依次为 u、v 偏导数。 |
-| 二阶 | `[K,2,2]` | 从 `value[4*j]` 起依次为 uu、uv、vu、vv 偏导数。 |
+| `value` | `const double*` | `[K]`。条目 j 的归一化权重为 `value[j]`。 |
+| `first` | `const double*` | `[K,2]`。从 `first[2*j]` 起依次为 u、v 偏导数。 |
+| `second` | `const double*` | `[K,2,2]`。从 `second[4*j]` 起依次为 uu、uv、vu、vv 偏导数。 |
 
 例如，`query_point_offsets = {0, 2, 5}` 表示查询点 0 使用条目 0、1，查询点 1 使用条目 2、3、4。每个条目 j 对应的控制点编号为 `control_indices[j]`。
 
@@ -414,7 +434,7 @@ typedef struct cpgeo_spline_fit {
 
 ## 接口索引
 
-- [版本与曲面管理](#surface)
+- [版本、线程配置与曲面管理](#surface)
 - [坐标变换与曲面求值](#evaluation)
 - [基函数权重](#basis)
 - [网格采样与曲面重建](#sampling)
@@ -425,7 +445,7 @@ typedef struct cpgeo_spline_fit {
 
 <a id="surface"></a>
 
-## 版本与曲面管理
+## 版本、线程配置与曲面管理
 
 ### `cpgeo_abi_version`
 
@@ -439,6 +459,34 @@ CPGEO_API uint32_t cpgeo_abi_version(void);
 
 **返回值**　`uint32_t`，当前声明对应 ABI 第 1 版。
 
+### `cpgeo_set_max_threads`
+
+```c
+CPGEO_API cpgeo_status cpgeo_set_max_threads(size_t max_threads);
+```
+
+**功能**　设置当前进程内所有 CPGEO 曲面共享的线程数上限。每次并行操作在入口读取配置，子任务共享本次预算。设置对已有曲面和新建曲面的后续操作生效。并发的独立操作各自使用该上限。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `max_threads` | 输入 | `size_t` | 0 表示运行时默认值（初始设置），1 表示串行，大于 1 表示单次操作的线程数上限，含调用线程。 |
+
+**返回值**　`cpgeo_status`。返回 `CPGEO_OK`。
+
+### `cpgeo_get_max_threads`
+
+```c
+CPGEO_API cpgeo_status cpgeo_get_max_threads(size_t *out_max_threads);
+```
+
+**功能**　读取当前进程的 CPGEO 线程配置值。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `out_max_threads` | 输出 | `size_t *` | 调用方提供的结果地址。值 0 表示采用运行时默认值。 |
+
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，输出地址为 `NULL` 时返回 `CPGEO_INVALID_ARGUMENT`。
+
 ### `cpgeo_surface_create`
 
 ```c
@@ -451,7 +499,7 @@ CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* control_mesh,
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
 | `control_mesh` | 输入 | `const cpgeo_mesh*` | 物理空间的控制网格。`vertices` 为控制点坐标 `[V,3]`，`triangles` 为控制点索引 `[F,3]`。数组在调用期间有效。 |
-| `options` | 输入 | `const cpgeo_surface_options*` | 构建选项，包括影响邻域大小和单次操作的线程上限。传 `NULL` 表示采用 `CPGEO_SURFACE_OPTIONS_INIT` 的默认值。 |
+| `options` | 输入 | `const cpgeo_surface_options*` | 参考球节点的影响邻域大小。传 `NULL` 表示采用 `CPGEO_SURFACE_OPTIONS_INIT` 的默认值。 |
 | `out_surface` | 输出 | `cpgeo_surface**` | 接收新建的曲面句柄。使用 `cpgeo_surface_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
@@ -558,7 +606,7 @@ CPGEO_API cpgeo_status cpgeo_reference_to_uv(const double* reference_points, siz
 
 ```c
 CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double* uv_points, size_t point_count,
-    cpgeo_evaluation_output reference_output);
+    cpgeo_evaluation_result reference_output);
 ```
 
 **功能**　将 UV 查询点映射到单位参考球，可同时计算参考球坐标对 u、v 的导数。
@@ -567,229 +615,89 @@ CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double* uv_points, size_t poi
 | --- | --- | --- | --- |
 | `uv_points` | 输入 | `const double*` | UV 查询点坐标，形状为 `[point_count,2]`，每行按 u、v 排列。 |
 | `point_count` | 输入 | `size_t` | 查询点数，同时决定各输出数组的首维长度。 |
-| `reference_output` | 输出 | `cpgeo_evaluation_output` | 按值传入缓冲区描述符。`positions` 接收参考球坐标 `[point_count,3]`，`first`、`second` 分别接收可选的一阶、二阶 UV 导数。 |
+| `reference_output` | 输出 | `cpgeo_evaluation_result` | 按值传入缓冲区描述符。`positions` 接收参考球坐标 `[point_count,3]`，`first`、`second` 按最高阶连续提供，分别接收一阶、二阶 UV 导数。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
-### `cpgeo_surface_evaluate_reference_position`
+### `cpgeo_surface_evaluate_reference`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_position(const cpgeo_surface* surface,
-    const double* reference_points, size_t point_count, double* out_positions);
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference(const cpgeo_surface *surface,
+    const double *reference_points, size_t point_count, cpgeo_evaluation_result result);
 ```
 
-**功能**　按参考球坐标计算曲面上的物理位置，支持北极 `(0,0,1)` 的位置求值。
+**功能**　在单位球上查询物理位置及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 参考球查询点坐标，形状为 `[point_count,3]`，每行是单位向量。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即输出数组的首维长度。 |
-| `out_positions` | 输出 | `double*` | 调用方分配的物理坐标数组 `[point_count,3]`，每行按 X、Y、Z 排列。 |
+| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `reference_points` | 输入 | `const double*` | 单位球查询点 `[point_count,3]`。 |
+| `point_count` | 输入 | `size_t` | 查询点数，即结果数组的行数。 |
+| `result` | 输出 | `cpgeo_evaluation_result` | 调用方按最高阶连续提供结果缓冲区。[字段约定](#type-evaluation_result) |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，缓冲区组合错误返回 `CPGEO_INVALID_ARGUMENT`。北极支持零阶位置查询，包含北极的导数查询返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_evaluate_reference_first_derivative`
+### `cpgeo_surface_evaluate_uv`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_first_derivative(const cpgeo_surface* surface,
-    const double* reference_points, size_t point_count, double* out_first);
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *surface,
+    const double *uv_points, size_t point_count, cpgeo_evaluation_result result);
 ```
 
-**功能**　按参考球坐标查询曲面物理位置对固定 UV 参数的一阶导数，得到沿 u、v 方向的两个切向量。
+**功能**　在固定 UV 参数图上查询物理位置及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 参考球查询点坐标，形状为 `[point_count,3]`，每行是单位向量。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即输出数组的首维长度。 |
-| `out_first` | 输出 | `double*` | 调用方分配的一阶导数数组 `[point_count,3,2]`，后两维依次为物理坐标分量和参数方向 `(u,v)`。 |
+| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `uv_points` | 输入 | `const double*` | 固定 UV 参数图查询点 `[point_count,2]`。 |
+| `point_count` | 输入 | `size_t` | 查询点数，即结果数组的行数。 |
+| `result` | 输出 | `cpgeo_evaluation_result` | 调用方按最高阶连续提供结果缓冲区。[字段约定](#type-evaluation_result) |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。输入包含北极 `(0,0,1)` 时返回 `CPGEO_INVALID_ARGUMENT`。
-
-### `cpgeo_surface_evaluate_reference_second_derivative`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_second_derivative(const cpgeo_surface* surface,
-    const double* reference_points, size_t point_count, double* out_second);
-```
-
-**功能**　按参考球坐标查询曲面物理位置对固定 UV 参数的二阶导数。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 参考球查询点坐标，形状为 `[point_count,3]`，每行是单位向量。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即输出数组的首维长度。 |
-| `out_second` | 输出 | `double*` | 调用方分配的二阶导数数组 `[point_count,3,2,2]`。每个物理坐标分量的四项依次为 `uu`、`uv`、`vu`、`vv`。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。输入包含北极 `(0,0,1)` 时返回 `CPGEO_INVALID_ARGUMENT`。
-
-### `cpgeo_surface_evaluate_uv_position`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_position(const cpgeo_surface* surface,
-    const double* uv_points, size_t point_count, double* out_positions);
-```
-
-**功能**　按 UV 坐标计算曲面上的物理位置。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | UV 查询点坐标，形状为 `[point_count,2]`，每行按 u、v 排列。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即输出数组的首维长度。 |
-| `out_positions` | 输出 | `double*` | 调用方分配的物理坐标数组 `[point_count,3]`，每行按 X、Y、Z 排列。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
-
-### `cpgeo_surface_evaluate_uv_first_derivative`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_first_derivative(const cpgeo_surface* surface,
-    const double* uv_points, size_t point_count, double* out_first);
-```
-
-**功能**　计算指定 UV 坐标处曲面物理位置对 u、v 的一阶导数，得到沿 u、v 方向的两个切向量。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | UV 查询点坐标，形状为 `[point_count,2]`，每行按 u、v 排列。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即输出数组的首维长度。 |
-| `out_first` | 输出 | `double*` | 调用方分配的一阶导数数组 `[point_count,3,2]`，后两维依次为物理坐标分量和参数方向 `(u,v)`。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
-
-### `cpgeo_surface_evaluate_uv_second_derivative`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_second_derivative(const cpgeo_surface* surface,
-    const double* uv_points, size_t point_count, double* out_second);
-```
-
-**功能**　计算指定 UV 坐标处曲面物理位置对 u、v 的二阶导数。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | UV 查询点坐标，形状为 `[point_count,2]`，每行按 u、v 排列。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即输出数组的首维长度。 |
-| `out_second` | 输出 | `double*` | 调用方分配的二阶导数数组 `[point_count,3,2,2]`。每个物理坐标分量的四项依次为 `uu`、`uv`、`vu`、`vv`。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，缓冲区组合错误返回 `CPGEO_INVALID_ARGUMENT`。
 
 <a id="basis"></a>
 
 ## 基函数权重
 
-### `cpgeo_surface_basis_reference_value`
+### `cpgeo_surface_basis_reference`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_reference_value(const cpgeo_surface* surface,
-    const double* reference_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_reference(const cpgeo_surface *surface,
+    const double *reference_points, size_t point_count, cpgeo_basis_order order,
+    const cpgeo_basis_value **out_basis);
 ```
 
-**功能**　按参考球坐标查询各控制点对应的基函数值（零阶权重）。北极支持零阶权重查询。
+**功能**　按参考球单位向量计算归一化权重及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 参考球查询点坐标 `[point_count,3]`，每行是单位向量。 |
-| `point_count` | 输入 | `size_t` | 查询点数，等于 CSR 行数。 |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收只读 CSR 结果。`value` 的形状为 `[K]`，K 为该结果的 `nonzero_count`。使用 `cpgeo_basis_value_destroy` 释放。 |
+| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `reference_points` | 输入 | `const double*` | 参考球单位向量数组 `[point_count,3]`，空批次可传 `NULL`。 |
+| `point_count` | 输入 | `size_t` | 查询点数，即结果的 CSR 行数。 |
+| `order` | 输入 | `cpgeo_basis_order` | 请求的最高阶数。[枚举值](#type-basis_order) |
+| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收库分配的只读结果。所有阶次由 `cpgeo_basis_value_destroy` 一次释放。[字段约定](#type-basis_value) |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，无效阶数返回 `CPGEO_INVALID_ARGUMENT`。北极支持零阶权重查询，在北极请求导数返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_basis_reference_first_derivative`
+### `cpgeo_surface_basis_uv`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_reference_first_derivative(const cpgeo_surface* surface,
-    const double* reference_points, size_t point_count, const cpgeo_basis_value** out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_uv(const cpgeo_surface *surface,
+    const double *uv_points, size_t point_count, cpgeo_basis_order order,
+    const cpgeo_basis_value **out_basis);
 ```
 
-**功能**　按参考球坐标查询各控制点对应的基函数对 u、v 的一阶偏导数。
+**功能**　按固定参数图 UV 坐标计算归一化权重及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 参考球查询点坐标 `[point_count,3]`，每行是单位向量。 |
-| `point_count` | 输入 | `size_t` | 查询点数，等于 CSR 行数。 |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收只读 CSR 结果。`value` 的形状为 `[K,2]`，K 为该结果的 `nonzero_count`。使用 `cpgeo_basis_value_destroy` 释放。 |
+| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `uv_points` | 输入 | `const double*` | 固定参数图 UV 坐标数组 `[point_count,2]`，空批次可传 `NULL`。 |
+| `point_count` | 输入 | `size_t` | 查询点数，即结果的 CSR 行数。 |
+| `order` | 输入 | `cpgeo_basis_order` | 请求的最高阶数。[枚举值](#type-basis_order) |
+| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收库分配的只读结果。所有阶次由 `cpgeo_basis_value_destroy` 一次释放。[字段约定](#type-basis_value) |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。输入包含北极 `(0,0,1)` 时返回 `CPGEO_INVALID_ARGUMENT`。
-
-### `cpgeo_surface_basis_reference_second_derivative`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_reference_second_derivative(const cpgeo_surface* surface,
-    const double* reference_points, size_t point_count, const cpgeo_basis_value** out_basis);
-```
-
-**功能**　按参考球坐标查询各控制点对应的基函数对 u、v 的二阶偏导数，按 uu、uv、vu、vv 排列。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 参考球查询点坐标 `[point_count,3]`，每行是单位向量。 |
-| `point_count` | 输入 | `size_t` | 查询点数，等于 CSR 行数。 |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收只读 CSR 结果。`value` 的形状为 `[K,2,2]`，K 为该结果的 `nonzero_count`。使用 `cpgeo_basis_value_destroy` 释放。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。输入包含北极 `(0,0,1)` 时返回 `CPGEO_INVALID_ARGUMENT`。
-
-### `cpgeo_surface_basis_uv_value`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_uv_value(const cpgeo_surface* surface,
-    const double* uv_points, size_t point_count, const cpgeo_basis_value** out_basis);
-```
-
-**功能**　按 UV 坐标查询各控制点对应的基函数值（零阶权重）。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | UV 查询点坐标 `[point_count,2]`，每行按 u、v 排列。 |
-| `point_count` | 输入 | `size_t` | 查询点数，等于 CSR 行数。 |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收只读 CSR 结果。`value` 的形状为 `[K]`，K 为该结果的 `nonzero_count`。使用 `cpgeo_basis_value_destroy` 释放。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
-
-### `cpgeo_surface_basis_uv_first_derivative`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_uv_first_derivative(const cpgeo_surface* surface,
-    const double* uv_points, size_t point_count, const cpgeo_basis_value** out_basis);
-```
-
-**功能**　按 UV 坐标查询各控制点对应的基函数对 u、v 的一阶偏导数。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | UV 查询点坐标 `[point_count,2]`，每行按 u、v 排列。 |
-| `point_count` | 输入 | `size_t` | 查询点数，等于 CSR 行数。 |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收只读 CSR 结果。`value` 的形状为 `[K,2]`，K 为该结果的 `nonzero_count`。使用 `cpgeo_basis_value_destroy` 释放。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
-
-### `cpgeo_surface_basis_uv_second_derivative`
-
-```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_uv_second_derivative(const cpgeo_surface* surface,
-    const double* uv_points, size_t point_count, const cpgeo_basis_value** out_basis);
-```
-
-**功能**　按 UV 坐标查询各控制点对应的基函数对 u、v 的二阶偏导数，按 uu、uv、vu、vv 排列。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | UV 查询点坐标 `[point_count,2]`，每行按 u、v 排列。 |
-| `point_count` | 输入 | `size_t` | 查询点数，等于 CSR 行数。 |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收只读 CSR 结果。`value` 的形状为 `[K,2,2]`，K 为该结果的 `nonzero_count`。使用 `cpgeo_basis_value_destroy` 释放。 |
-
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。错误类别见[状态码](#status)。
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，无效阶数返回 `CPGEO_INVALID_ARGUMENT`。
 
 ### `cpgeo_basis_value_destroy`
 

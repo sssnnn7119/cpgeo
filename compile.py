@@ -3,13 +3,22 @@ import os
 
 
 def _get_build_dir(build_root: Path, suffix: str = "") -> Path:
-    """Get a platform-specific build directory path."""
+    """Returns build_root with suffix appended to the final directory name."""
     if suffix:
         return build_root.parent / f"{build_root.name}{suffix}"
     return build_root
 
 
 def _run_cmd(cmd, cwd: Path):
+    """Runs a command in cwd.
+
+    Args:
+        cmd: Sequence containing the executable and its arguments.
+        cwd: Working directory for the child process.
+
+    Raises:
+        RuntimeError: The child process exits with a nonzero status.
+    """
     import subprocess
 
     result = subprocess.run(cmd, cwd=cwd, check=False)
@@ -18,7 +27,16 @@ def _run_cmd(cmd, cwd: Path):
 
 
 def copy_lib(build_dir: Path, target_dir: Path, is_windows: bool) -> bool:
-    """Copy library files from build_dir to target_dir. Returns True if found."""
+    """Copies matching CPGEO libraries into an existing target directory.
+
+    Args:
+        build_dir: Directory containing the compiled libraries.
+        target_dir: Destination for the copied files.
+        is_windows: Selects the Windows DLL filename.
+
+    Returns:
+        True if at least one library was copied.
+    """
     import shutil
 
     if not build_dir.exists():
@@ -43,6 +61,7 @@ def copy_lib(build_dir: Path, target_dir: Path, is_windows: bool) -> bool:
 
 
 def get_pe_imports(dll_path: Path) -> list[str]:
+    """Returns imported DLL names, or an empty list if inspection yields none."""
     import subprocess
 
     commands = [
@@ -68,6 +87,15 @@ def get_pe_imports(dll_path: Path) -> list[str]:
 
 
 def copy_mingw_dependencies(dll_path: Path, target_dir: Path) -> bool:
+    """Copies available MinGW runtime DLLs into the package directory.
+
+    Args:
+        dll_path: Compiled Windows library whose imports select dependencies.
+        target_dir: Existing destination directory for runtime DLLs.
+
+    Returns:
+        True if at least one dependency was copied.
+    """
     import shutil
 
     mingw_bin = Path(os.environ.get("MINGW_ROOT", "/usr/x86_64-w64-mingw32")) / "bin"
@@ -122,6 +150,7 @@ def copy_mingw_dependencies(dll_path: Path, target_dir: Path) -> bool:
     ]
 
     def find_dep_path(dep_name: str) -> Path | None:
+        """Returns the first matching DLL in toolchain search order, or None."""
         for root in search_dirs:
             if not root.exists():
                 continue
@@ -149,6 +178,12 @@ def copy_mingw_dependencies(dll_path: Path, target_dir: Path) -> bool:
 
 
 def copy_all_libs(compile_mode: str = "Release"):
+    """Copies available builds and runtime DLLs into the Python package.
+
+    Args:
+        compile_mode: Accepted for compatibility. All build modes use the
+            same library search paths.
+    """
     import sys
 
     ROOT = Path(__file__).parent
@@ -195,6 +230,14 @@ def copy_all_libs(compile_mode: str = "Release"):
 
 
 def compile_native(compile_mode: str):
+    """Configures and builds the native library.
+
+    Args:
+        compile_mode: CMake configuration, such as Release or Debug.
+
+    Raises:
+        RuntimeError: A CMake configure or build command fails.
+    """
     import sys
 
     ROOT = Path(__file__).parent
@@ -223,6 +266,14 @@ def compile_native(compile_mode: str):
 
 
 def compile_mingw64(compile_mode: str):
+    """Cross-compiles the Windows library on Linux.
+
+    Args:
+        compile_mode: CMake configuration, such as Release or Debug.
+
+    Raises:
+        RuntimeError: The host or toolchain is unavailable, or CMake fails.
+    """
     ROOT = Path(__file__).parent
     BUILD_DIR = _get_build_dir(ROOT / "build", "-mingw")
     BUILD_DIR.mkdir(parents=True, exist_ok=True)

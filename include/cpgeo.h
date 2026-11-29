@@ -59,13 +59,25 @@ extern "C"
         CPGEO_INTERNAL_ERROR = 6
     } cpgeo_status;
 
+    /// Sets the process-wide thread limit for subsequent operations on all surfaces.
+    ///
+    /// @param[in] max_threads Zero selects the runtime default, one selects serial execution,
+    ///     and larger values cap workers per operation, including the caller.
+    /// @return CPGEO_OK.
+    CPGEO_API cpgeo_status cpgeo_set_max_threads(size_t max_threads);
+
+    /// Reads the configured process-wide thread limit.
+    ///
+    /// @param[out] out_max_threads Required result slot. Zero denotes the runtime default.
+    /// @return CPGEO_OK on success, or CPGEO_INVALID_ARGUMENT for a null result slot.
+    CPGEO_API cpgeo_status cpgeo_get_max_threads(size_t *out_max_threads);
+
     /* Passing NULL for an options pointer selects its default initializer. */
     typedef struct cpgeo_surface_options
     {
         size_t influence_count; /* 1 <= count < number of control points */
-        size_t max_threads;     /* 0 runtime default, 1 serial, else per-call cap */
     } cpgeo_surface_options;
-#define CPGEO_SURFACE_OPTIONS_INIT {20, 0}
+#define CPGEO_SURFACE_OPTIONS_INIT {20}
 
     typedef struct cpgeo_sampling_options
     {
@@ -139,7 +151,7 @@ extern "C"
     ///
     /// @param[in] control_mesh Required physical control mesh. Its vertex and triangle arrays
     ///     are borrowed for this call.
-    /// @param[in] options Control influence count and per-call thread limit. NULL selects
+    /// @param[in] options Control influence count. NULL selects
     ///     CPGEO_SURFACE_OPTIONS_INIT.
     /// @param[out] out_surface Receives a new handle. Release it with cpgeo_surface_destroy.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
@@ -187,15 +199,17 @@ extern "C"
                                                               const cpgeo_mesh *control_mesh);
 
     /* Caller supplies disjoint buffers of exactly these shapes. positions is
-     * required for nonempty input. Either derivative buffer may be NULL.
+     * required for nonempty input. Supply buffers through the highest requested
+     * order and set higher orders to NULL. A nonempty batch with second but no
+     * first buffer returns CPGEO_INVALID_ARGUMENT. At count zero all may be NULL.
      * All derivatives refer to the fixed UV chart.
      */
-    typedef struct cpgeo_evaluation_output
+    typedef struct cpgeo_evaluation_result
     {
         double *positions; /* [point_count,3] */
         double *first;     /* [point_count,3,2] */
         double *second;    /* [point_count,3,2,2] */
-    } cpgeo_evaluation_output;
+    } cpgeo_evaluation_result;
 
     /// Projects each unit vector (x,y,z) to (2x,2y)/(1-z) in the fixed UV chart.
     ///
@@ -213,176 +227,85 @@ extern "C"
     /// @param[in] point_count Number of query points and output rows. At zero, the point
     ///     arrays may be NULL.
     /// @param[out] reference_output Caller-owned, disjoint buffers. positions [point_count,3]
-    ///     is required for a nonempty batch. first [point_count,3,2] and second
-    ///     [point_count,3,2,2] may each be NULL.
+    ///     is required for a nonempty batch. Supply first [point_count,3,2] through order one
+    ///     or both first and second [point_count,3,2,2] through order two.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
     CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double *uv_points, size_t point_count,
-                                                 cpgeo_evaluation_output reference_output);
+                                                 cpgeo_evaluation_result reference_output);
 
-    /// Evaluates physical positions at unit-sphere query points.
+    /// Evaluates physical positions and their UV derivatives at unit-sphere query points.
     ///
     /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Unit vectors [point_count,3] in query order. Includes the
-    ///     north pole.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_positions Caller-owned buffer [point_count,3] for physical coordinates
-    ///     in input order.
+    /// @param[in] reference_points Query coordinates [point_count,3] in input order.
+    /// @param[in] point_count Number of queries. At zero the point buffers may be NULL.
+    /// @param[out] result Caller-owned, disjoint buffers through the highest requested order.
+    ///     positions [N,3] is required for nonempty input; second [N,3,2,2] requires first [N,3,2].
+    /// @return CPGEO_OK on success, or a cpgeo_status error code. A derivative query at the north pole returns CPGEO_INVALID_ARGUMENT.
+    CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference(const cpgeo_surface *surface,
+        const double *reference_points, size_t point_count, cpgeo_evaluation_result result);
+
+    /// Evaluates physical positions and their UV derivatives at fixed-chart UV query points.
+    ///
+    /// @param[in] surface Required surface to query.
+    /// @param[in] uv_points Query coordinates [point_count,2] in input order.
+    /// @param[in] point_count Number of queries. At zero the point buffers may be NULL.
+    /// @param[out] result Caller-owned, disjoint buffers through the highest requested order.
+    ///     positions [N,3] is required for nonempty input; second [N,3,2,2] requires first [N,3,2].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_position(const cpgeo_surface *surface,
-                                                                     const double *reference_points, size_t point_count, double *out_positions);
+    CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *surface,
+        const double *uv_points, size_t point_count, cpgeo_evaluation_result result);
 
-    /// Evaluates first UV derivatives of physical position at unit-sphere query points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Unit vectors [point_count,3] in query order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_first Caller-owned buffer [point_count,3,2] indexed by query, Cartesian
-    ///     component, then u or v.
-    /// @return CPGEO_OK on success. A north-pole query returns CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_first_derivative(const cpgeo_surface *surface,
-                                                                             const double *reference_points, size_t point_count, double *out_first);
+    typedef enum cpgeo_basis_order
+#ifdef __cplusplus
+        : uint32_t /* Keep every 32-bit C argument representable for order validation. */
+#endif
+    {
+        CPGEO_BASIS_VALUE = 0,
+        CPGEO_BASIS_FIRST = 1,
+        CPGEO_BASIS_SECOND = 2
+    } cpgeo_basis_order;
 
-    /// Evaluates second UV derivatives of physical position at unit-sphere query points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Unit vectors [point_count,3] in query order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_second Caller-owned buffer [point_count,3,2,2] with entries
-    ///     (uu,uv,vu,vv) for each Cartesian component.
-    /// @return CPGEO_OK on success. A north-pole query returns CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference_second_derivative(const cpgeo_surface *surface,
-                                                                              const double *reference_points, size_t point_count, double *out_second);
-
-    /// Evaluates physical positions at fixed-chart UV query points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Fixed-chart coordinates [point_count,2] in (u,v) order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_positions Caller-owned buffer [point_count,3] for physical coordinates
-    ///     in input order.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_position(const cpgeo_surface *surface,
-                                                              const double *uv_points, size_t point_count, double *out_positions);
-
-    /// Evaluates first UV derivatives of physical position at fixed-chart UV query points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Fixed-chart coordinates [point_count,2] in (u,v) order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_first Caller-owned buffer [point_count,3,2] indexed by query, Cartesian
-    ///     component, then u or v.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_first_derivative(const cpgeo_surface *surface,
-                                                                      const double *uv_points, size_t point_count, double *out_first);
-
-    /// Evaluates second UV derivatives of physical position at fixed-chart UV query points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Fixed-chart coordinates [point_count,2] in (u,v) order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_second Caller-owned buffer [point_count,3,2,2] with entries
-    ///     (uu,uv,vu,vv) for each Cartesian component.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv_second_derivative(const cpgeo_surface *surface,
-                                                                       const double *uv_points, size_t point_count, double *out_second);
-
-    /* Each result owns its CSR layout and numeric array. Entries for query point i
-     * span [query_point_offsets[i], query_point_offsets[i+1]). The first offset
-     * is zero and the last is nonzero_count. For either input space the derivative
-     * axes are the fixed chart coordinates (u,v), stored in row-major order. */
+    /* One CSR row per query; offsets start at zero and end at K = nonzero_count.
+     * All fields use the same control indices. UV axes use fixed-chart row-major order.
+     * Unrequested derivative pointers are NULL. Empty batches have offsets[0] = 0. */
     typedef struct cpgeo_basis_value
     {
         size_t query_count;
         size_t nonzero_count;
         const size_t *query_point_offsets; /* [query_count+1] */
         const int32_t *control_indices;    /* [nonzero_count] */
-        const double *value;               /* K = nonzero_count: [K], [K,2] or [K,2,2] */
+        const double *value;               /* [K] */
+        const double *first;               /* [K,2] from order one */
+        const double *second;              /* [K,2,2] at order two */
     } cpgeo_basis_value;
 
-    /// Computes normalized control-point weights at unit-sphere query points.
+    /// Computes sparse weights and their fixed-chart UV derivatives through order.
     ///
     /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Unit vectors [point_count,3] in query order. Includes the
-    ///     north pole.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_basis Receives a CSR result with one row per query and values [K],
-    ///     where K is nonzero_count. Release it with cpgeo_basis_value_destroy.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_reference_value(const cpgeo_surface *surface,
-                                                               const double *reference_points, size_t point_count, const cpgeo_basis_value **out_basis);
+    /// @param[in] reference_points Unit-sphere coordinates [point_count,3]. May be NULL at zero count.
+    /// @param[in] point_count Number of queries and CSR rows.
+    /// @param[in] order Highest derivative order, including all lower orders.
+    /// @param[out] out_basis Required result slot. Release the result with cpgeo_basis_value_destroy.
+    /// @return CPGEO_OK on success. Invalid arguments, including unknown orders, return
+    ///     CPGEO_INVALID_ARGUMENT. A derivative query at the north pole also returns CPGEO_INVALID_ARGUMENT.
+    CPGEO_API cpgeo_status cpgeo_surface_basis_reference(const cpgeo_surface *surface,
+        const double *reference_points, size_t point_count, cpgeo_basis_order order,
+        const cpgeo_basis_value **out_basis);
 
-    /// Computes first UV derivatives of the control-point weights at unit-sphere query
-    /// points.
+    /// Computes sparse weights and their fixed-chart UV derivatives through order.
     ///
     /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Unit vectors [point_count,3] in query order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_basis Receives a CSR result with one row per query and values [K,2],
-    ///     where K is nonzero_count. Release it with cpgeo_basis_value_destroy.
-    /// @return CPGEO_OK on success. A north-pole query returns CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_reference_first_derivative(const cpgeo_surface *surface,
-                                                                          const double *reference_points, size_t point_count, const cpgeo_basis_value **out_basis);
+    /// @param[in] uv_points Fixed-chart UV coordinates [point_count,2]. May be NULL at zero count.
+    /// @param[in] point_count Number of queries and CSR rows.
+    /// @param[in] order Highest derivative order, including all lower orders.
+    /// @param[out] out_basis Required result slot. Release the result with cpgeo_basis_value_destroy.
+    /// @return CPGEO_OK on success. Invalid arguments, including unknown orders, return
+    ///     CPGEO_INVALID_ARGUMENT.
+    CPGEO_API cpgeo_status cpgeo_surface_basis_uv(const cpgeo_surface *surface,
+        const double *uv_points, size_t point_count, cpgeo_basis_order order,
+        const cpgeo_basis_value **out_basis);
 
-    /// Computes second UV derivatives of the control-point weights at unit-sphere query
-    /// points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Unit vectors [point_count,3] in query order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_basis Receives a CSR result with one row per query and values [K,2,2],
-    ///     where K is nonzero_count. Release it with cpgeo_basis_value_destroy.
-    /// @return CPGEO_OK on success. A north-pole query returns CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_reference_second_derivative(const cpgeo_surface *surface,
-                                                                           const double *reference_points, size_t point_count, const cpgeo_basis_value **out_basis);
-
-    /// Computes normalized control-point weights at fixed-chart UV query points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Fixed-chart coordinates [point_count,2] in (u,v) order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_basis Receives a CSR result with one row per query and values [K],
-    ///     where K is nonzero_count. Release it with cpgeo_basis_value_destroy.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_uv_value(const cpgeo_surface *surface,
-                                                        const double *uv_points, size_t point_count, const cpgeo_basis_value **out_basis);
-
-    /// Computes first UV derivatives of the control-point weights at fixed-chart UV query
-    /// points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Fixed-chart coordinates [point_count,2] in (u,v) order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_basis Receives a CSR result with one row per query and values [K,2],
-    ///     where K is nonzero_count. Release it with cpgeo_basis_value_destroy.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_uv_first_derivative(const cpgeo_surface *surface,
-                                                                   const double *uv_points, size_t point_count, const cpgeo_basis_value **out_basis);
-
-    /// Computes second UV derivatives of the control-point weights at fixed-chart UV query
-    /// points.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Fixed-chart coordinates [point_count,2] in (u,v) order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
-    ///     arrays may be NULL.
-    /// @param[out] out_basis Receives a CSR result with one row per query and values [K,2,2],
-    ///     where K is nonzero_count. Release it with cpgeo_basis_value_destroy.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_uv_second_derivative(const cpgeo_surface *surface,
-                                                                    const double *uv_points, size_t point_count, const cpgeo_basis_value **out_basis);
-
-    /// Releases a sparse basis result, including its indices and values.
+    /// Releases a sparse basis result, including its shared indices, weights and derivatives.
     ///
     /// @param[in] basis Result returned by a surface basis query or NULL.
     CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value *basis);
