@@ -19,8 +19,6 @@ set_target_properties(cpgeo PROPERTIES CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET 
     ARCHIVE_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib" RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 install(TARGETS cpgeo)
 install(FILES include/cpgeo.h DESTINATION include)
-include(cmake/StepBackend.cmake)
-cpgeo_configure_step(cpgeo)
 if(WIN32)
     set_target_properties(cpgeo PROPERTIES PREFIX "")
 endif()

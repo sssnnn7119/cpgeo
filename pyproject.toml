@@ -13,6 +13,9 @@ authors = [
 ]
 dependencies = ["numpy>=2.0.0"]
 
+[project.optional-dependencies]
+step = ["cadquery-ocp>=7.8"]
+
 [tool.setuptools]
 include-package-data = true
 package-dir = {"" = "src/python"}

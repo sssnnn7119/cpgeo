@@ -24,7 +24,8 @@ namespace cpgeo::detail
         {
             const auto start = topology.outgoing(vertex);
             auto edge = start;
-            do {
+            do
+            {
                 visit(topology.origin(topology.next(edge)));
                 edge = topology.next(topology.twin(edge));
             } while (edge != start);
@@ -38,14 +39,15 @@ namespace cpgeo::detail
         {
             std::vector<Index> distances(topology.vertex_count(), -1), queue{seed};
             distances[seed] = 0;
-            for (std::size_t i = 0; i < queue.size(); ++i) {
+            for (std::size_t i = 0; i < queue.size(); ++i)
+            {
                 const Index v = queue[i];
-                for_neighbors(topology, v, [&](const Index w) {
+                for_neighbors(topology, v, [&](const Index w)
+                              {
                     if (distances[w] < 0) {
                         distances[w] = distances[v] + 1;
                         queue.push_back(w);
-                    }
-                });
+                    } });
             }
             return distances;
         }
@@ -59,13 +61,15 @@ namespace cpgeo::detail
             // The phase changes the subsequent overlapping-chart solves. Match the
             // legacy edge-key visitation solely to select its two chart anchors.
             std::unordered_map<std::uint64_t, Index> edges;
-            for (Index e = 0; std::size_t(e) < 3 * disk.triangles().size(); ++e) {
+            for (Index e = 0; std::size_t(e) < 3 * disk.triangles().size(); ++e)
+            {
                 const Index a = disk.origin(e), b = disk.origin(disk.next(e));
                 const auto key = (std::uint64_t(std::min(a, b)) << 32) | std::uint32_t(std::max(a, b));
                 edges.emplace(key, e);
             }
             std::unordered_map<Index, Index> first_neighbor;
-            for (const auto &[key, edge] : edges) {
+            for (const auto &[key, edge] : edges)
+            {
                 if (disk.twin(edge) != HalfEdgeMesh::invalid)
                     continue;
                 const auto a = Index(key >> 32), b = Index(std::uint32_t(key));
@@ -139,7 +143,8 @@ namespace cpgeo::detail
         auto sorted = distances;
         const auto middle = sorted.begin() + n / 2 + (n % 4 == 3);
         std::nth_element(sorted.begin(), middle, sorted.end());
-        for (Index t = *middle; t >= 2; t = Index(t / 1.5)) {
+        for (Index t = *middle; t >= 2; t = Index(t / 1.5))
+        {
             DiskCut cut;
             for (const auto d : distances)
                 cut.inside.push_back(d < t);
@@ -147,14 +152,16 @@ namespace cpgeo::detail
             for (const auto &face : topology.triangles())
                 if (cut.inside[face[0]] && cut.inside[face[1]] && cut.inside[face[2]])
                     patch.push_back(face);
-            try {
+            try
+            {
                 const HalfEdgeMesh disk(n, std::move(patch));
                 auto loops = disk.boundary_loops();
                 if (loops.size() != 1)
                     continue;
                 cut.boundary = chart_boundary(disk, std::move(loops.front()));
             }
-            catch (const std::invalid_argument &) {
+            catch (const std::invalid_argument &)
+            {
                 continue; // This distance level can pinch a disk at a vertex.
             }
             if (2 * std::count(cut.inside.begin(), cut.inside.end(), 1) < static_cast<std::ptrdiff_t>(n))
@@ -171,19 +178,22 @@ namespace cpgeo::detail
     {
         std::vector<Index> row_index(uv.size(), -1), vertices, columns;
         for (std::size_t i = 0; i < uv.size(); ++i)
-            if (free_vertices[i]) {
+            if (free_vertices[i])
+            {
                 row_index[i] = static_cast<Index>(vertices.size());
                 vertices.push_back(static_cast<Index>(i));
             }
         std::vector<std::size_t> offsets{0};
         std::vector<double> values;
         std::array<std::vector<double>, 2> rhs;
-        for (const Index i : vertices) {
+        for (const Index i : vertices)
+        {
             const auto diagonal = values.size();
             columns.push_back(row_index[i]);
             values.push_back(0);
             Point2 boundary{};
-            for_neighbors(topology, i, [&](const Index j) {
+            for_neighbors(topology, i, [&](const Index j)
+                          {
                 ++values[diagonal];
                 if (free_vertices[j]) {
                     columns.push_back(row_index[j]);
@@ -192,13 +202,13 @@ namespace cpgeo::detail
                 else {
                     for (int d = 0; d < 2; ++d)
                         boundary[d] += uv[j][d];
-                }
-            });
+                } });
             offsets.push_back(values.size());
             for (int d = 0; d < 2; ++d)
                 rhs[d].push_back(boundary[d]);
         }
-        const auto solve = [&](const int axis) {
+        const auto solve = [&](const int axis)
+        {
             const auto &b = rhs[axis];
             const double norm = std::sqrt(std::inner_product(b.begin(), b.end(), b.begin(), 0.));
             const CgOptions options{std::max<std::size_t>(100, 2 * b.size()), 1e-14 * std::max(norm, 1.), 0};
@@ -233,11 +243,13 @@ namespace cpgeo::detail
             uv[i].fill(-1. + i * (2. / (n - 1)));
         for (std::size_t i = 0; i < cut.boundary.size(); ++i)
             uv[cut.boundary[i]] = circle_point(i, cut.boundary.size(), radius);
-        const auto solve = [&]() {
+        const auto solve = [&]()
+        {
             uv = orient_chart(solve_harmonic_chart(topology, free, std::move(uv)), topology.triangles().front());
         };
         solve();
-        for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t i = 0; i < n; ++i)
+        {
             free[i] = !free[i] || std::hypot(uv[i][0], uv[i][1]) > 0.7 * radius;
             uv[i] = change_chart(uv[i], true, false);
         }
@@ -245,8 +257,10 @@ namespace cpgeo::detail
             return {};
         solve();
         std::vector<double> radii(n);
-        for (int pass = 0; pass < 4; ++pass) {
-            for (std::size_t i = 0; i < n; ++i) {
+        for (int pass = 0; pass < 4; ++pass)
+        {
+            for (std::size_t i = 0; i < n; ++i)
+            {
                 uv[i] = change_chart(uv[i], pass != 0, pass == 0 || pass == 2);
                 radii[i] = std::hypot(uv[i][0], uv[i][1]);
             }
@@ -259,7 +273,8 @@ namespace cpgeo::detail
         }
         std::vector<Point3> knots;
         knots.reserve(n);
-        for (const auto &p : uv) {
+        for (const auto &p : uv)
+        {
             const auto s = utils::lift_from_chart(p, {});
             knots.push_back({s[1], s[2], s[0]});
         }
@@ -278,18 +293,21 @@ namespace cpgeo::detail
         std::vector<std::uint8_t> free(topology.vertex_count(), 1);
         std::vector<Point2> uv(free.size());
         free[pole] = 0;
-        for (std::size_t i = 0; i < loop.size(); ++i) {
+        for (std::size_t i = 0; i < loop.size(); ++i)
+        {
             free[loop[i]] = 0;
             uv[loop[i]] = circle_point(i, loop.size(), 1.);
         }
         uv = orient_chart(solve_harmonic_chart(topology, free, std::move(uv)), topology.triangles().front());
         std::vector<Point3> knots;
         knots.reserve(uv.size());
-        for (const auto &[x, y] : uv) {
+        for (const auto &[x, y] : uv)
+        {
             const double norm = std::hypot(x, y, 1.);
-            knots.push_back({x / norm, y / norm, -1 / norm});
+            // Keep every control node away from the stereographic chart singularity at +Z.
+            knots.push_back({-1 / norm, y / norm, -x / norm});
         }
-        knots[pole] = {0, 0, 1};
+        knots[pole] = {1, 0, 0};
         return knots;
     }
 
@@ -300,10 +318,19 @@ namespace cpgeo::detail
             return {};
         double area = 0;
         int sign = 0;
-        for (const auto &t : triangles) {
+        for (const auto &t : triangles)
+        {
             const auto &a = knots[t[0]], &b = knots[t[1]], &c = knots[t[2]];
-            const double det = a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) +
-                               a[2] * (b[0] * c[1] - b[1] * c[0]);
+            // Local edge vectors retain the sign of small spherical triangles near a pole.
+            Point3 u{}, v{};
+            for (int k = 0; k < 3; ++k)
+            {
+                u[k] = b[k] - a[k];
+                v[k] = c[k] - a[k];
+            }
+            const double det = a[0] * (u[1] * v[2] - u[2] * v[1]) +
+                               a[1] * (u[2] * v[0] - u[0] * v[2]) +
+                               a[2] * (u[0] * v[1] - u[1] * v[0]);
             if (!std::isfinite(det) || det == 0 || sign * det < 0)
                 return {};
             sign = det > 0 ? 1 : -1;
@@ -322,13 +349,16 @@ namespace cpgeo::detail
 
     TriangleMesh SurfaceBuilder::initialize_knots(const HalfEdgeMesh &topology)
     {
-        if (const auto cut = split_into_disks(topology)) {
-            try {
+        if (const auto cut = split_into_disks(topology))
+        {
+            try
+            {
                 if (auto mesh =
                         orient_reference_mesh(embed_overlapping_charts(*cut, topology), topology.triangles()))
                     return std::move(*mesh);
             }
-            catch (const NumericalError &) {
+            catch (const NumericalError &)
+            {
                 // A singular overlapping chart can still admit a polar-disk embedding.
             }
         }
@@ -342,11 +372,13 @@ namespace cpgeo::detail
     {
         std::vector<Index> indices(knots.size());
         std::iota(indices.begin(), indices.end(), 0);
-        std::sort(indices.begin(), indices.end(), [&](Index a, Index b) { return knots[a][0] < knots[b][0]; });
+        std::sort(indices.begin(), indices.end(), [&](Index a, Index b)
+                  { return knots[a][0] < knots[b][0]; });
         std::vector<std::size_t> ranks(knots.size());
         for (std::size_t i = 0; i < indices.size(); ++i)
             ranks[indices[i]] = i;
-        return utils::map_rows(knots.size(), [&](const auto i) {
+        return utils::map_rows(knots.size(), [&](const auto i)
+                               {
             const auto &p = knots[i];
             std::priority_queue<double> nearest;
             for (const int step : {-1, 1}) {
@@ -368,8 +400,7 @@ namespace cpgeo::detail
             const double radius = std::sqrt(nearest.top());
             if (!(radius > 0))
                 throw NumericalError("Coincident reference knots");
-            return radius;
-        });
+            return radius; });
     }
 
     SurfaceState SurfaceBuilder::build(TriangleMesh mesh, const SurfaceOptions &options,

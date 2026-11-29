@@ -4,9 +4,7 @@
 
 namespace cpgeo
 {
-    // The C boundary translates these two kernel failures to NUMERICAL_FAILURE
-    // and BACKEND_UNAVAILABLE. Argument, allocation and file errors use the
-    // standard exception types; unexpected exceptions map to INTERNAL_ERROR.
+    // The C boundary reports numerical failures as CPGEO_NUMERICAL_FAILURE.
     class NumericalError : public std::runtime_error
     {
     public:

@@ -43,8 +43,6 @@ classDiagram
     - [公有接口](#symmetry-map-public)
   - [NumericalError](#type-numericalerror)
     - [公有接口](#numericalerror-public)
-  - [BackendUnavailableError](#type-backendunavailableerror)
-    - [公有接口](#backendunavailableerror-public)
 - [HalfEdgeMesh · 半边网格](#ref-half-edge-mesh)
   - [公有接口](#half-edge-mesh-public)
 - [Surface · 曲面入口](#section-surface)
@@ -89,7 +87,7 @@ classDiagram
 | 镜面与旋转对称 | [`MirrorPlane`](#type-mirrorplane)、[`SymmetryMirrorOptions`](#type-symmetrymirroroptions)、[`SymmetryRotationalOptions`](#type-symmetryrotationaloptions)、[`SymmetryMap`](#type-symmetrymap)、[`SymmetricMesh`](#type-symmetricmesh) |
 | B 样条拟合 | [`FitOptions`](#type-fitoptions)、[`SplinePatch`](#type-splinepatch)、[`AxialChart`](#type-axialchart)、[`SplineFit`](#type-splinefit) |
 | 共轭梯度求解 | [`CsrMatrixView`](#type-utils-csrmatrixview)、[`CgOptions`](#type-utils-cgoptions)、[`CgStop`](#type-utils-cgstop)、[`CgResult`](#type-utils-cgresult) |
-| 内核异常 | [`NumericalError`](#type-numericalerror)、[`BackendUnavailableError`](#type-backendunavailableerror) |
+| 内核异常 | [`NumericalError`](#type-numericalerror) |
 
 <a id="ref-types-coordinates"></a>
 
@@ -760,28 +758,6 @@ public:
 **功能**　表示几何或数值算法失败，通过 `using` 继承 `std::runtime_error` 的构造函数。C 边界将其转换为 `CPGEO_NUMERICAL_FAILURE`。
 
 <a id="numericalerror-public"></a>
-
-#### 公有接口
-
-**构造函数访问级别**　公有（`public`）。
-
-<a id="type-backendunavailableerror"></a>
-
-### `BackendUnavailableError`
-
-[头文件](../src/cpp/include/types/backend_unavailable_error.h)
-
-```cpp
-class BackendUnavailableError : public std::runtime_error
-{
-public:
-    using std::runtime_error::runtime_error;
-};
-```
-
-**功能**　表示当前构建缺少操作所需的可选后端，通过 `using` 继承 `std::runtime_error` 的构造函数。C 边界将其转换为 `CPGEO_BACKEND_UNAVAILABLE`。
-
-<a id="backendunavailableerror-public"></a>
 
 #### 公有接口
 
@@ -3000,7 +2976,7 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 <a id="section-coordinates"></a>
 
-### 固定 UV 坐标变换与 STEP 写出
+### 固定 UV 坐标变换
 
 [头文件](../src/cpp/include/utils/surface_functions.h)
 
@@ -3043,27 +3019,6 @@ void set_max_threads(std::size_t max_threads) noexcept;
 | `order` | 输入 | `EvaluationOrder` | 最高导数阶数，返回零阶至该阶的全部结果。 |
 
 **返回值**　`EvaluationResult`。参考球位置及截至指定阶数的导数。省略的导数对应空数组。
-
-<a id="fn-cpgeo-write-step"></a>
-
-#### `write_step`
-
-```cpp
-void write_step(const SplineFit &fit, const std::filesystem::path &path);
-```
-
-**功能**　将拟合面片按毫米写成单个闭合 STEP 实体。实体验证通过后替换目标文件。
-
-**作用域**　`cpgeo`，命名空间函数。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `fit` | 输入 | `const SplineFit &` | 含面片与参数图的拟合结果，控制点坐标按毫米解释。 |
-| `path` | 输入 | `const std::filesystem::path &` | STEP 目标文件路径。 |
-
-**返回值**　`void`。结果写入 path 指定的文件。
-
-**异常**　`BackendUnavailableError`。当前构建缺少 STEP 后端。
 
 <a id="ref-utils-conjugate-gradient"></a>
 

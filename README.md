@@ -21,7 +21,7 @@ The C++20 kernel exposes a C99 interface and a NumPy-based Python class.
 - **Mirror and rotational symmetry** with mesh previews and control-point
   correspondence between symmetric regions.
 - **CAD export** through bicubic B-spline patch fitting with a specified
-  geometric tolerance and an optional STEP backend.
+  geometric tolerance and STEP solid export through Python OCP.
 
 ## Quick Start
 
@@ -33,7 +33,8 @@ cmake --build build/native --parallel
 ```
 
 Install the Python package from the repository with `python -m pip install .`.
-The wheel build invokes CMake and includes the shared library. For development,
+For the STEP example below, install the export dependency with
+`python -m pip install ".[step]"`. The wheel build invokes CMake and includes the shared library. For development,
 `PYTHONPATH=src/python` uses the library built in `build/native`. Set
 `CPGEO_LIBRARY` to select a specific build.
 
@@ -59,11 +60,10 @@ Pass `apply=True` to rebuild the surface. `surface.snapshot()` copies the contro
 mesh, reference nodes, support radii, symmetry groups and construction options.
 
 The position tolerance uses model units. STEP export interprets coordinates as
-millimetres and requires the Open CASCADE development libraries at build time
-and their shared libraries at runtime. Configure with `-DCPGEO_WITH_STEP=OFF`
-to build the sampling, reconstruction, symmetry and spline-fitting modules on
-their own. The exporter sews the faces, writes a temporary file and checks the
-imported solid before replacing the destination.
+millimetres. The Python exporter loads `cadquery-ocp` on the first export,
+sews the fitted faces into a solid, and validates the temporary STEP file
+before replacing the destination. Native builds only require the geometry
+kernel's C++ toolchain.
 
 The Python acceptance suite uses pytest and SciPy for independent numerical checks.
 To run the C99, C++ and Python suites, use

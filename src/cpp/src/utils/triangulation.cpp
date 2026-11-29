@@ -181,7 +181,8 @@ namespace cpgeo::utils
     }
 
     HalfEdgeMesh optimize_edge_flips(const std::span<const Point3> p, HalfEdgeMesh mesh,
-                                     const std::size_t limit, const std::span<const Point3> ref)
+                                     const std::size_t limit, const std::span<const Point3> ref,
+                                     const std::size_t fixed)
     {
         if (p.size() != mesh.vertex_count() || (!ref.empty() && p.size() != ref.size()))
             throw std::invalid_argument("Edge flip geometry size mismatch");
@@ -194,6 +195,8 @@ namespace cpgeo::utils
                 if (opposite < e)
                     continue;
                 const Index a = mesh.origin(e), b = mesh.origin(opposite);
+                if (std::size_t(a) < fixed && std::size_t(b) < fixed)
+                    continue;
                 const Index c = mesh.origin(mesh.next(mesh.next(e))),
                             d = mesh.origin(mesh.next(mesh.next(opposite)));
                 if (!ref.empty() && (determinant(ref[c], ref[d], ref[b]) <= 1e-14 ||

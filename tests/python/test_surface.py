@@ -94,7 +94,7 @@ def test_sampling_reconstruction_and_preview(model):
         np.testing.assert_equal(expected, actual)
 
 
-def test_patches_and_step(model, tmp_path):
+def test_patches(model):
     fit = model.fit_spline_patches(.015, target_nodes=12)
     assert 0 <= fit.rms_error <= fit.max_error <= .015
     assert sum(count for _, _, count in fit.domains) == len(model.reference_nodes)
@@ -112,15 +112,33 @@ def test_patches_and_step(model, tmp_path):
                  for k, t in enumerate((u, v))]
         actual = np.einsum("ki,kj,ijd->kd", *basis, poles)
         assert np.linalg.norm(actual-target, axis=1).max() <= .015
-    path = tmp_path / "closed.stp"
-    try:
-        fit.write_step(path)
-    except NotImplementedError:
-        pytest.skip("Built without Open CASCADE")
-    content = path.read_bytes()
-    assert b"MANIFOLD_SOLID_BREP" in content
     with pytest.raises(ValueError):
         fit.poles[0][0, 0] = np.nan
+    fit.close()
+
+
+def test_step_export(model, tmp_path, monkeypatch):
+    """Check the STEP solid, units, and preservation of existing files on failure."""
+    pytest.importorskip("OCP")
+    from cpgeo import _step
+
+    fit = model.fit_spline_patches(.015, target_nodes=12)
+    path = tmp_path / "曲面.stp"
+    fit.write_step(path)
+    content = path.read_bytes()
+    assert b"MANIFOLD_SOLID_BREP" in content
+    assert b"SI_UNIT(.MILLI.,.METRE.)" in content
+
+    def reject_file(file, face_count):
+        """Simulate a failed validation after the temporary file has been written."""
+        assert file.is_file() and face_count == len(fit.poles)
+        raise ValueError("Round trip failed")
+
+    monkeypatch.setattr(_step, "_validate_step", reject_file)
+    with pytest.raises(ValueError, match="Round trip failed"):
+        fit.write_step(path)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == content
     fit.close()
     with pytest.raises(ValueError):
         fit.write_step(path)

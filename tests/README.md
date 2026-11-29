@@ -35,7 +35,8 @@ ctest --test-dir build/acceptance --output-on-failure
 ```sh
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native --parallel
+python -m pip install ".[step]" pytest scipy
 PYTHONPATH=src/python python -m pytest -q tests/python
 ```
 
-测试覆盖 快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。启用 Open CASCADE 的构建另行验证 STEP 实体和写出失败后的目标文件完整性。
+测试覆盖 快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。安装 Python 的 `step` 可选依赖后验证 STEP 实体和写出失败后的目标文件完整性。

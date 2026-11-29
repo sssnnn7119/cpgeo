@@ -242,7 +242,7 @@ extern "C"
     ///     positions [N,3] is required for nonempty input; second [N,3,2,2] requires first [N,3,2].
     /// @return CPGEO_OK on success, or a cpgeo_status error code. A derivative query at the north pole returns CPGEO_INVALID_ARGUMENT.
     CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference(const cpgeo_surface *surface,
-        const double *reference_points, size_t point_count, cpgeo_evaluation_result result);
+                                                            const double *reference_points, size_t point_count, cpgeo_evaluation_result result);
 
     /// Evaluates physical positions and their UV derivatives at fixed-chart UV query points.
     ///
@@ -253,7 +253,7 @@ extern "C"
     ///     positions [N,3] is required for nonempty input; second [N,3,2,2] requires first [N,3,2].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
     CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *surface,
-        const double *uv_points, size_t point_count, cpgeo_evaluation_result result);
+                                                     const double *uv_points, size_t point_count, cpgeo_evaluation_result result);
 
     typedef enum cpgeo_basis_order
 #ifdef __cplusplus
@@ -289,8 +289,8 @@ extern "C"
     /// @return CPGEO_OK on success. Invalid arguments, including unknown orders, return
     ///     CPGEO_INVALID_ARGUMENT. A derivative query at the north pole also returns CPGEO_INVALID_ARGUMENT.
     CPGEO_API cpgeo_status cpgeo_surface_basis_reference(const cpgeo_surface *surface,
-        const double *reference_points, size_t point_count, cpgeo_basis_order order,
-        const cpgeo_basis_value **out_basis);
+                                                         const double *reference_points, size_t point_count, cpgeo_basis_order order,
+                                                         const cpgeo_basis_value **out_basis);
 
     /// Computes sparse weights and their fixed-chart UV derivatives through order.
     ///
@@ -302,8 +302,8 @@ extern "C"
     /// @return CPGEO_OK on success. Invalid arguments, including unknown orders, return
     ///     CPGEO_INVALID_ARGUMENT.
     CPGEO_API cpgeo_status cpgeo_surface_basis_uv(const cpgeo_surface *surface,
-        const double *uv_points, size_t point_count, cpgeo_basis_order order,
-        const cpgeo_basis_value **out_basis);
+                                                  const double *uv_points, size_t point_count, cpgeo_basis_order order,
+                                                  const cpgeo_basis_value **out_basis);
 
     /// Releases a sparse basis result, including its shared indices, weights and derivatives.
     ///
@@ -484,14 +484,6 @@ extern "C"
     ///
     /// @param[in] fit Fit returned by cpgeo_surface_fit_spline_patches or NULL.
     CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit *fit);
-
-    /// Writes a closed STEP solid using millimeters as the length unit.
-    ///
-    /// @param[in] fit Required fitted patches, borrowed for this call.
-    /// @param[in] path Required NUL-terminated UTF-8 destination path.
-    /// @return CPGEO_OK on success. A build without STEP support returns
-    ///     CPGEO_BACKEND_UNAVAILABLE.
-    CPGEO_API cpgeo_status cpgeo_write_step(const cpgeo_spline_fit *fit, const char *path);
 
 #ifdef __cplusplus
 }

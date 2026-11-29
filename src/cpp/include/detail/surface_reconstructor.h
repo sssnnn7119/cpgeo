@@ -83,6 +83,10 @@ namespace cpgeo::detail
                                                  const ReconstructionOptions &options, std::span<const Index> fixed_control_indices) const;
 
     private:
+        /// Adapt an already triangulated reference mesh, preserving edges between fixed controls.
+        [[nodiscard]] TriangleMesh refine_reference_mesh(const SurfaceState &state, const SamplingOptions &options,
+                                                         TriangleMesh mesh, std::size_t fixed) const;
+
         /// Splits long edges and collapses short ones using their physical lengths.
         ///
         /// @param[in] source Source surface supplying the geometry and mapping for this

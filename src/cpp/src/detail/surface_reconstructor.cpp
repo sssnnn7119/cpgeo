@@ -51,7 +51,7 @@ namespace cpgeo::detail
         {
             const auto p = mapper_.evaluate_reference(state, mesh.vertices).positions;
             const auto topology =
-                utils::optimize_edge_flips(p, HalfEdgeMesh(p.size(), mesh.triangles), 100, mesh.vertices);
+                utils::optimize_edge_flips(p, HalfEdgeMesh(p.size(), mesh.triangles), 100, mesh.vertices, fixed);
             mesh.triangles.assign(topology.triangles().begin(), topology.triangles().end());
             if (splits == 10)
                 break;
@@ -492,7 +492,14 @@ namespace cpgeo::detail
             seeds = state.geometry.reference_nodes;
         if (!(options.seed_size > 0) || !std::isfinite(options.seed_size) || fixed > seeds.size())
             throw std::invalid_argument("Invalid sampling options or fixed prefix");
-        TriangleMesh mesh{{seeds.begin(), seeds.end()}, utils::triangulate_unit_sphere(seeds)};
+        return refine_reference_mesh(state, options,
+                                     {{seeds.begin(), seeds.end()}, utils::triangulate_unit_sphere(seeds)}, fixed);
+    }
+
+    TriangleMesh SurfaceReconstructor::refine_reference_mesh(const SurfaceState &state,
+                                                             const SamplingOptions &options,
+                                                             TriangleMesh mesh, std::size_t fixed) const
+    {
         mesh = adapt_seed_density(state, std::move(mesh), options.seed_size, fixed);
         for (std::size_t i = 0; i < options.smoothing_sweeps; ++i)
         {
@@ -500,7 +507,7 @@ namespace cpgeo::detail
             const auto patches = build_smoothing_patches(mesh.vertices, topology, fixed);
             mesh.vertices = run_patch_sweep(state, patches, std::move(mesh.vertices));
             const auto positions = mapper_.evaluate_reference(state, mesh.vertices).positions;
-            topology = utils::optimize_edge_flips(positions, std::move(topology), 10000, mesh.vertices);
+            topology = utils::optimize_edge_flips(positions, std::move(topology), 10000, mesh.vertices, fixed);
             mesh.triangles.assign(topology.triangles().begin(), topology.triangles().end());
         }
         return mesh;
@@ -587,19 +594,39 @@ namespace cpgeo::detail
         if (options.fit_controls && (!(options.matching_alpha >= 0) || !std::isfinite(options.matching_alpha)))
             throw std::invalid_argument("Invalid matching regularization");
         std::vector<bool> fixed(state.geometry.reference_nodes.size());
+        std::vector<Index> order(fixed.size());
         std::vector<Point3> seeds, anchors;
         for (Index v : fixed_indices)
         {
             if (v < 0 || std::size_t(v) >= fixed.size() || fixed[v])
                 throw std::invalid_argument("Invalid fixed index");
             fixed[v] = true;
+            order[v] = static_cast<Index>(seeds.size());
             seeds.push_back(state.geometry.reference_nodes[v]);
             anchors.push_back(state.geometry.control_mesh.vertices[v]);
         }
         for (std::size_t i = 0; i < fixed.size(); ++i)
             if (!fixed[i])
+            {
+                order[i] = static_cast<Index>(seeds.size());
                 seeds.push_back(state.geometry.reference_nodes[i]);
-        auto mesh = sample_mesh(state, options.sampling, seeds, anchors.size());
+            }
+        TriangleMesh mesh;
+        if (anchors.empty())
+            mesh = sample_mesh(state, options.sampling, seeds, 0);
+        else
+        {
+            if (!(options.sampling.seed_size > 0) || !std::isfinite(options.sampling.seed_size))
+                throw std::invalid_argument("Invalid sampling options");
+            // A spherical Delaunay diagonal may cut across a pinned planar triangle.
+            // Preserve its connectivity as well as its three physical control positions.
+            auto faces = state.geometry.control_mesh.triangles;
+            for (auto &face : faces)
+                for (auto &index : face)
+                    index = order[index];
+            mesh = refine_reference_mesh(state, options.sampling, {std::move(seeds), std::move(faces)}, anchors.size());
+            mesh.vertices = mapper_.evaluate_reference(state, mesh.vertices).positions;
+        }
         const auto targets = mesh.vertices;
         std::copy(anchors.begin(), anchors.end(), mesh.vertices.begin());
         auto candidate = builder_.build(std::move(mesh), state.geometry.options);

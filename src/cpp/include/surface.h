@@ -1,6 +1,5 @@
 #pragma once
 
-#include "types/backend_unavailable_error.h"
 #include "types/basis_value.h"
 #include "types/coordinates.h"
 #include "types/evaluation_order.h"

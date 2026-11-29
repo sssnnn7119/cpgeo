@@ -29,7 +29,7 @@
 | 采样网格 | 采样产生的三角网格。顶点所处空间由采样接口指定。 |
 | B 样条面片 | 拟合产生的双三次曲面片。面片控制点属于拟合结果，有独立的索引和排列。 |
 
-参数表中的方向表示数据流向。**输入**由调用方提供，**输出**由函数写入，**输入/输出**表示通过已有句柄更新曲面状态。缓冲区描述符按值传递时，“输出”指其成员指向的数组。形状采用行优先顺序，索引从零开始。模型的物理坐标和长度采用模型单位，STEP 导出采用毫米。
+参数表中的方向表示数据流向。**输入**由调用方提供，**输出**由函数写入，**输入/输出**表示通过已有句柄更新曲面状态。缓冲区描述符按值传递时，“输出”指其成员指向的数组。形状采用行优先顺序，索引从零开始。模型的物理坐标和长度采用模型单位。
 
 计数和查询点的条目偏移量采用 `size_t`，顶点索引采用 `int32_t`，坐标和权重采用 `double`。选项指针传 `NULL` 表示采用整组默认值。定制选项时可先使用对应的初始化宏，再设置字段。
 
@@ -439,7 +439,7 @@ typedef struct cpgeo_spline_fit {
 - [基函数权重](#basis)
 - [网格采样与曲面重建](#sampling)
 - [对称处理](#symmetry)
-- [B 样条拟合与 STEP 导出](#spline)
+- [B 样条拟合](#spline)
 - [状态码与并发约定](#status)
 - [STEP 导出示例](#example)
 
@@ -913,7 +913,7 @@ CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* mesh);
 
 <a id="spline"></a>
 
-## B 样条拟合与 STEP 导出
+## B 样条拟合
 
 ### `cpgeo_surface_fit_spline_patches`
 
@@ -928,24 +928,9 @@ CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface* sur
 | --- | --- | --- | --- |
 | `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
 | `options` | 输入 | `const cpgeo_fit_options*` | 拟合选项，包括位置误差容限、每轴分段上限和每片目标参考球节点数。传 `NULL` 表示采用 `CPGEO_FIT_OPTIONS_INIT` 的默认值。 |
-| `out_fit` | 输出 | `const cpgeo_spline_fit**` | 接收库分配的只读拟合结果，可直接传给 `cpgeo_write_step`。使用 `cpgeo_spline_fit_destroy` 释放。 |
+| `out_fit` | 输出 | `const cpgeo_spline_fit**` | 接收库分配的只读拟合结果。使用 `cpgeo_spline_fit_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
-
-### `cpgeo_write_step`
-
-```c
-CPGEO_API cpgeo_status cpgeo_write_step(const cpgeo_spline_fit* fit, const char* path);
-```
-
-**功能**　将 B 样条拟合结果写入 STEP 文件，坐标单位为毫米。
-
-| 参数 | 方向 | C 类型 | 说明 |
-| --- | --- | --- | --- |
-| `fit` | 输入 | `const cpgeo_spline_fit*` | 待导出的 B 样条拟合结果，在调用期间保持有效。 |
-| `path` | 输入 | `const char*` | 目标 STEP 文件路径。采用以零结尾的 UTF-8 字符串。 |
-
-**返回值**　`cpgeo_status`。成功写入返回 `CPGEO_OK`。仅含几何内核的构建调用此接口时返回 `CPGEO_BACKEND_UNAVAILABLE`。
 
 ### `cpgeo_spline_fit_destroy`
 
@@ -973,7 +958,7 @@ CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* fit);
 | `CPGEO_INVALID_ARGUMENT` | 参数校验错误 |
 | `CPGEO_NUMERICAL_FAILURE` | 数值计算失败 |
 | `CPGEO_OUT_OF_MEMORY` | 内存分配失败 |
-| `CPGEO_BACKEND_UNAVAILABLE` | 所需可选后端缺失，例如仅含几何内核的构建调用 STEP 导出 |
+| `CPGEO_BACKEND_UNAVAILABLE` | 保留的后端不可用状态码 |
 | `CPGEO_IO_ERROR` | 文件读写错误 |
 | `CPGEO_INTERNAL_ERROR` | 库内部错误 |
 
@@ -983,30 +968,14 @@ CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* fit);
 
 <a id="example"></a>
 
-## STEP 导出示例（C99）
+## STEP 导出示例（Python）
 
-输入为控制网格、影响邻域大小和输出路径。函数按曲面创建、分片拟合、文件写出的顺序执行，每一步检查状态码，在返回前统一释放资源。
+从仓库安装 `python -m pip install '.[step]'` 后，Python 接口通过 OCP 将拟合面片按毫米写成闭合实体。
 
-```c
-#include <cpgeo.h>
+```python
+from cpgeo import CPGEO
 
-cpgeo_status export_step(const cpgeo_mesh* mesh, size_t influence_count,
-                         const char* path)
-{
-    cpgeo_surface_options options = CPGEO_SURFACE_OPTIONS_INIT;
-    options.influence_count = influence_count;
-    cpgeo_surface* surface = NULL;
-    const cpgeo_spline_fit* fit = NULL;
-
-    cpgeo_status status = cpgeo_surface_create(mesh, &options, &surface);
-    if (status == CPGEO_OK) {
-        status = cpgeo_surface_fit_spline_patches(surface, NULL, &fit);
-    }
-    if (status == CPGEO_OK) {
-        status = cpgeo_write_step(fit, path);
-    }
-    cpgeo_spline_fit_destroy(fit);
-    cpgeo_surface_destroy(surface);
-    return status;
-}
+with CPGEO.load("surface.npz") as surface:
+    with surface.fit_spline_patches(tolerance=0.01) as fit:
+        fit.write_step("surface.stp")
 ```

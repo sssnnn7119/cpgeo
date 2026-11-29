@@ -29,7 +29,9 @@ namespace cpgeo::utils
     /// @param[in] max_iterations Maximum number of edge-flip iterations.
     /// @param[in] reference_points Optional unit-sphere positions with the same vertex indices,
     ///     used to guard face winding.
+    /// @param[in] fixed_count Protect edges joining vertices in this leading prefix.
     /// @return Updated connectivity using the original vertex indices.
     [[nodiscard]] HalfEdgeMesh optimize_edge_flips(std::span<const Point3> vertices, HalfEdgeMesh topology,
-                                                   std::size_t max_iterations, std::span<const Point3> reference_points = {});
+                                                   std::size_t max_iterations, std::span<const Point3> reference_points = {},
+                                                   std::size_t fixed_count = 0);
 } // namespace cpgeo::utils

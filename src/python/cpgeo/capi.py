@@ -169,7 +169,7 @@ def _check_status(status, function, arguments):
             1: (ValueError, "invalid argument"),
             2: (ValueError, "numerical failure"),
             3: (MemoryError, "out of memory"),
-            4: (NotImplementedError, "STEP backend unavailable"),
+            4: (NotImplementedError, "backend unavailable"),
             5: (OSError, "I/O error"),
         }.get(status, (RuntimeError, "internal error"))
         raise error(f"{function.__name__.removeprefix('cpgeo_')}: {reason}")
@@ -315,10 +315,6 @@ _lib.cpgeo_surface_fit_spline_patches.errcheck = _check_status
 
 _lib.cpgeo_spline_fit_destroy.argtypes = [FitHandle]
 _lib.cpgeo_spline_fit_destroy.restype = None
-
-_lib.cpgeo_write_step.argtypes = [FitHandle, C.c_char_p]
-_lib.cpgeo_write_step.restype = C.c_int
-_lib.cpgeo_write_step.errcheck = _check_status
 
 
 def size(value):
@@ -699,11 +695,3 @@ def surface_fit_spline_patches(
 def spline_fit_destroy(handle: FitHandle) -> None:
     """Release a native patch fit."""
     _lib.cpgeo_spline_fit_destroy(handle)
-
-
-def write_step(handle: FitHandle, path: str | Path) -> None:
-    """Write the fitted patches to a UTF-8 destination path."""
-    destination = str(Path(path)).encode("utf-8")
-    if b"\x00" in destination:
-        raise ValueError("STEP destination contains a NUL byte")
-    _lib.cpgeo_write_step(handle, destination)
