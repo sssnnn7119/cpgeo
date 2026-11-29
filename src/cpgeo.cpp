@@ -1,5 +1,9 @@
 #include <cpgeo.h>
 #include "runtime.h"
+#include "types/backend_unavailable_error.h"
+#include "utils/surface_functions.h"
+#include "utils/triangulation.h"
+#include <cmath>
 #include "surface.h"
 #include <algorithm>
 #include <limits>
@@ -62,6 +66,15 @@ namespace
         }
         catch (const cpgeo::NumericalError &) {
             return CPGEO_NUMERICAL_FAILURE;
+        }
+        catch (const cpgeo::BackendUnavailableError &) {
+            return CPGEO_BACKEND_UNAVAILABLE;
+        }
+        catch (const std::filesystem::filesystem_error &) {
+            return CPGEO_IO_ERROR;
+        }
+        catch (const std::ios_base::failure &) {
+            return CPGEO_IO_ERROR;
         }
         catch (const std::bad_alloc &) {
             return CPGEO_OUT_OF_MEMORY;
@@ -363,4 +376,237 @@ void cpgeo_spline_fit_destroy(const cpgeo_spline_fit *fit)
     delete[] fit->patches;
     delete fit->chart;
     delete fit;
+}
+
+namespace
+{
+    /// Copies a kernel vector to an independently owned ABI result array.
+    template <class T> std::unique_ptr<T[]> copy_array(const std::vector<T> &values)
+    {
+        auto result = std::make_unique<T[]>(values.size());
+        std::copy(values.begin(), values.end(), result.get());
+        return result;
+    }
+
+    /// Transfers mesh coordinates and indices to an owning C descriptor.
+    cpgeo_mesh owned_mesh(const cpgeo::TriangleMesh &mesh)
+    {
+        auto vertices = copy_array(flatten(mesh.vertices));
+        auto faces = copy_array(flatten(mesh.triangles));
+        return {mesh.vertices.size(), vertices.release(), mesh.triangles.size(), faces.release()};
+    }
+
+    cpgeo_status sample(const cpgeo_surface *surface, const cpgeo_sampling_options *options,
+                        const double *nodes, size_t count, size_t fixed, const cpgeo_mesh **out, bool physical)
+    {
+        return guarded([&] {
+            require(out);
+            *out = nullptr;
+            require(surface);
+            const cpgeo_sampling_options defaults = CPGEO_SAMPLING_OPTIONS_INIT;
+            const auto &o = options ? *options : defaults;
+            const auto seeds = read_rows<3>(nodes, count);
+            const cpgeo::SamplingOptions settings{o.seed_size, o.smoothing_sweeps};
+            const auto mesh = physical ? surface->model.sample_mesh(settings, seeds, fixed)
+                                       : surface->model.sample_reference_mesh(settings, seeds, fixed);
+            *out = new cpgeo_mesh(owned_mesh(mesh));
+        });
+    }
+
+    cpgeo::SymmetryMirrorOptions mirror_options(const cpgeo_symmetry_mirror_options *options)
+    {
+        if (!options)
+            return {};
+        if (options->plane < 0 || options->plane > 2 ||
+            (options->keep_positive != 0 && options->keep_positive != 1))
+            throw std::invalid_argument("Invalid mirror options");
+        return {static_cast<cpgeo::MirrorPlane>(options->plane), options->plane_offset,
+                options->keep_positive == 1};
+    }
+
+    cpgeo::SymmetryRotationalOptions rotation_options(const cpgeo_symmetry_rotational_options *options)
+    {
+        return options ? cpgeo::SymmetryRotationalOptions{options->periods}
+                       : cpgeo::SymmetryRotationalOptions{};
+    }
+
+    const cpgeo_symmetric_mesh *owned_preview(const cpgeo::SymmetricMesh &preview)
+    {
+        auto result = std::make_unique<cpgeo_symmetric_mesh>();
+        const auto &map = preview.correspondence;
+        auto indices = copy_array(map.control_point_indices);
+        result->mesh = owned_mesh(preview.mesh);
+        result->correspondence = {map.row_count(), map.column_count, indices.release()};
+        return result.release();
+    }
+} // namespace
+
+cpgeo_status cpgeo_surface_sample_mesh(const cpgeo_surface *surface, const cpgeo_sampling_options *options,
+                                       const double *nodes, size_t count, size_t fixed, const cpgeo_mesh **out)
+{
+    return sample(surface, options, nodes, count, fixed, out, true);
+}
+cpgeo_status cpgeo_surface_sample_reference_mesh(const cpgeo_surface *surface,
+                                                 const cpgeo_sampling_options *options, const double *nodes,
+                                                 size_t count, size_t fixed, const cpgeo_mesh **out)
+{
+    return sample(surface, options, nodes, count, fixed, out, false);
+}
+cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface *surface, const cpgeo_reconstruction_options *options,
+                                       const int32_t *fixed, size_t count, int32_t *out)
+{
+    return guarded([&] {
+        require(surface);
+        if (count)
+        {
+            require(out);
+            require(fixed);
+        }
+        const cpgeo_reconstruction_options defaults = CPGEO_RECONSTRUCTION_OPTIONS_INIT;
+        const auto &o = options ? *options : defaults;
+        if (o.fit_controls != 0 && o.fit_controls != 1)
+            throw std::invalid_argument("Invalid fitting switch");
+        const auto indices = surface->model.reconstruct(
+            {{o.sampling.seed_size, o.sampling.smoothing_sweeps}, o.fit_controls == 1, o.matching_alpha},
+            {fixed, count});
+        std::copy(indices.begin(), indices.end(), out);
+    });
+}
+cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface *s,
+                                                   const cpgeo_symmetry_mirror_options *o,
+                                                   const cpgeo_symmetric_mesh **out)
+{
+    return guarded([&] {
+        require(out);
+        *out = nullptr;
+        require(s);
+        *out = owned_preview(s->model.symmetry_mirror_preview(mirror_options(o)));
+    });
+}
+cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_surface *s,
+                                                       const cpgeo_symmetry_rotational_options *o,
+                                                       const cpgeo_symmetric_mesh **out)
+{
+    return guarded([&] {
+        require(out);
+        *out = nullptr;
+        require(s);
+        *out = owned_preview(s->model.symmetry_rotational_preview(rotation_options(o)));
+    });
+}
+cpgeo_status cpgeo_surface_symmetry_mirror_apply(cpgeo_surface *s, const cpgeo_symmetry_mirror_options *o)
+{
+    return guarded([&] {
+        require(s);
+        s->model.symmetry_mirror_apply(mirror_options(o));
+    });
+}
+cpgeo_status cpgeo_surface_symmetry_rotational_apply(cpgeo_surface *s,
+                                                     const cpgeo_symmetry_rotational_options *o)
+{
+    return guarded([&] {
+        require(s);
+        s->model.symmetry_rotational_apply(rotation_options(o));
+    });
+}
+cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *surface, const cpgeo_fit_options *options,
+                                              const cpgeo_spline_fit **out)
+{
+    return guarded([&] {
+        require(out);
+        *out = nullptr;
+        require(surface);
+        const cpgeo_fit_options defaults = CPGEO_FIT_OPTIONS_INIT;
+        const auto &o = options ? *options : defaults;
+        const auto fit = surface->model.fit_spline_patches({o.tolerance, o.max_spans, o.target_nodes});
+        std::unique_ptr<cpgeo_spline_fit, decltype(&cpgeo_spline_fit_destroy)> result(new cpgeo_spline_fit{},
+                                                                                      cpgeo_spline_fit_destroy);
+        auto patches = new cpgeo_spline_patch[fit.patches.size()]{};
+        result->patches = patches;
+        result->patch_count = fit.patches.size();
+        result->max_error = fit.max_error;
+        result->rms_error = fit.rms_error;
+        result->max_seam_angle_deg = fit.max_seam_angle_deg;
+        if (fit.chart)
+        {
+            const auto &f = *fit.chart;
+            auto chart = new cpgeo_axial_chart{};
+            result->chart = chart;
+            std::copy_n(f.north.begin(), 3, chart->north);
+            std::copy_n(f.tangent.begin(), 3, chart->tangent);
+            std::copy_n(f.bitangent.begin(), 3, chart->bitangent);
+            chart->inverse_pole = f.inverse_pole;
+            chart->north_radius = f.north_radius;
+            chart->south_radius = f.south_radius;
+        }
+        for (std::size_t i = 0; i < fit.patches.size(); ++i)
+        {
+            const auto &p = fit.patches[i];
+            auto &q = patches[i];
+            q.u_break_count = p.u_breaks.size();
+            q.v_break_count = p.v_breaks.size();
+            q.u_breaks = copy_array(p.u_breaks).release();
+            q.v_breaks = copy_array(p.v_breaks).release();
+            q.poles = copy_array(flatten(p.poles)).release();
+            q.root_face = p.root_face;
+            q.source_node_count = p.source_node_count;
+            std::copy_n(p.bounds.begin(), 4, q.bounds);
+        }
+        *out = result.release();
+    });
+}
+cpgeo_status cpgeo_write_step(const cpgeo_spline_fit *source, const char *path)
+{
+    return guarded([&] {
+        require(source);
+        require(path);
+        require(source->patches);
+        cpgeo::SplineFit fit;
+        fit.patches.reserve(source->patch_count);
+        const auto breaks = [](const double *values, std::size_t count) {
+            require(values);
+            if (count < 2 || count > 129 || values[0] != 0 || values[count - 1] != 1)
+                throw std::invalid_argument("Invalid spline breaks");
+            for (std::size_t i = 1; i < count; ++i)
+                if (!(values[i] > values[i - 1]))
+                    throw std::invalid_argument("Invalid knot sequence");
+            return std::vector<double>(values, values + count);
+        };
+        for (size_t i = 0; i < source->patch_count; ++i)
+        {
+            const auto &p = source->patches[i];
+            auto &patch = fit.patches.emplace_back();
+            patch.u_breaks = breaks(p.u_breaks, p.u_break_count);
+            patch.v_breaks = breaks(p.v_breaks, p.v_break_count);
+            patch.poles = read_rows<3>(p.poles, (p.u_break_count + 2) * (p.v_break_count + 2));
+            for (const auto &point : patch.poles)
+                for (auto x : point)
+                    if (!std::isfinite(x))
+                        throw std::invalid_argument("Nonfinite spline pole");
+        }
+        cpgeo::write_step(fit, std::filesystem::u8path(path));
+    });
+}
+
+cpgeo_status cpgeo_triangulate_reference(const double *nodes, size_t count, const cpgeo_mesh **out)
+{
+    return guarded([&] {
+        require(out);
+        *out = nullptr;
+        auto points = read_rows<3>(nodes, count);
+        auto faces = cpgeo::utils::triangulate_unit_sphere(points);
+        *out = new cpgeo_mesh(owned_mesh({std::move(points), std::move(faces)}));
+    });
+}
+cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *input, size_t iterations, const cpgeo_mesh **out)
+{
+    return guarded([&] {
+        require(out);
+        *out = nullptr;
+        auto mesh = read_mesh(input);
+        const auto topology = cpgeo::utils::optimize_edge_flips(
+            mesh.vertices, cpgeo::HalfEdgeMesh(mesh.vertices.size(), std::move(mesh.triangles)), iterations);
+        mesh.triangles.assign(topology.triangles().begin(), topology.triangles().end());
+        *out = new cpgeo_mesh(owned_mesh(mesh));
+    });
 }

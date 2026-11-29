@@ -310,6 +310,22 @@ extern "C"
     /// @param[in] basis Result returned by a surface basis query or NULL.
     CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value *basis);
 
+    /// Builds an outward triangulation for unit reference sites in input order.
+    /// @param[in] nodes Distinct unit directions [node_count,3] enclosing the origin.
+    /// @param[in] node_count Number of reference sites.
+    /// @param[out] out_mesh Owned result. Release with cpgeo_mesh_destroy.
+    /// @return CPGEO_OK on success or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_triangulate_reference(const double *nodes, size_t node_count,
+                                                       const cpgeo_mesh **out_mesh);
+
+    /// Reduces the largest local triangle angle by flipping interior edges.
+    /// @param[in] mesh Oriented physical triangle mesh.
+    /// @param[in] max_iterations Maximum number of sweeps over the edges.
+    /// @param[out] out_mesh Owned result with input vertex ordering. Release with cpgeo_mesh_destroy.
+    /// @return CPGEO_OK on success or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *mesh, size_t max_iterations,
+                                                     const cpgeo_mesh **out_mesh);
+
     /// Samples the surface in its unit-sphere reference domain.
     ///
     /// @param[in] surface Required surface to query.

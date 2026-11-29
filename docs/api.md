@@ -717,6 +717,40 @@ CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value* basis);
 
 ## 网格采样与曲面重建
 
+### `cpgeo_triangulate_reference`
+
+```c
+CPGEO_API cpgeo_status cpgeo_triangulate_reference(const double *nodes, size_t node_count,
+                                                   const cpgeo_mesh **out_mesh);
+```
+
+**功能**　在单位参考球上建立朝外的闭合三角网格，顶点沿用输入顺序。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `nodes` | 输入 | `const double *` | 球面节点坐标 `[node_count,3]`，节点互异，凸包包围球心。 |
+| `node_count` | 输入 | `size_t` | 球面节点数，最小值为 4。 |
+| `out_mesh` | 输出 | `const cpgeo_mesh **` | 闭合参考网格，使用 `cpgeo_mesh_destroy` 释放。 |
+
+**返回值**　成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+
+### `cpgeo_optimize_mesh_edges`
+
+```c
+CPGEO_API cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *mesh, size_t max_iterations,
+                                                 const cpgeo_mesh **out_mesh);
+```
+
+**功能**　通过内部边翻转减小相邻物理三角形的最大内角。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `mesh` | 输入 | `const cpgeo_mesh *` | 物理空间的有向三角网格。 |
+| `max_iterations` | 输入 | `size_t` | 翻边扫描轮数上限。 |
+| `out_mesh` | 输出 | `const cpgeo_mesh **` | 顶点顺序与输入相同的结果网格，使用 `cpgeo_mesh_destroy` 释放。 |
+
+**返回值**　成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+
 ### `cpgeo_surface_sample_reference_mesh`
 
 ```c

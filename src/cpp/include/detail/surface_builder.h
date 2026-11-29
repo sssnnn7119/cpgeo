@@ -33,7 +33,6 @@ namespace cpgeo::detail
                                          SymmetryMap correspondence = {}) const;
 
     private:
-
         /// Checks that the supplied topology describes a connected, closed genus-zero mesh.
         ///
         /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.

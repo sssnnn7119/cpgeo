@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "detail/serial_region.h"
 
 #include <atomic>
 #ifdef _OPENMP
@@ -26,6 +27,7 @@ namespace cpgeo
 
     std::size_t thread_budget() noexcept
     {
+        if (detail::SerialRegion::active()) return 1;
         const auto limit = get_max_threads();
         if (limit != 0)
             return limit;

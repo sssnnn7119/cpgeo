@@ -1,0 +1,101 @@
+"""Python owner of a fitted cpgeo_spline_fit result."""
+
+from functools import cached_property
+from threading import RLock
+
+import numpy as np
+
+from . import capi
+
+
+class BSplinePatches:
+    """A native spline fit with independent NumPy copies of the public patch data."""
+
+    def __init__(self, handle):
+        self._lock = RLock()
+        self._handle = handle
+        fit = handle.contents
+        self.max_error = fit.max_error
+        self.rms_error = fit.rms_error
+        self.max_seam_angle_deg = fit.max_seam_angle_deg
+
+    @staticmethod
+    def _readonly(array):
+        array.flags.writeable = False
+        return array
+
+    @cached_property
+    def poles(self):
+        """Copy pole grids on first access, with the v index varying fastest."""
+        with self._lock:
+            fit = self._handle.contents
+            return tuple(
+                self._readonly(capi.copy(p.poles, (p.nu + 2, p.nv + 2, 3)))
+                for p in fit.patches[: fit.count]
+            )
+
+    @cached_property
+    def breaks(self):
+        """Copy each patch's normalized u and v knot partitions."""
+        with self._lock:
+            fit = self._handle.contents
+            return tuple(
+                (
+                    self._readonly(capi.copy(p.u, (p.nu,))),
+                    self._readonly(capi.copy(p.v, (p.nv,))),
+                )
+                for p in fit.patches[: fit.count]
+            )
+
+    @cached_property
+    def domains(self):
+        """Copy root face, parameter bounds and source-node count for each patch."""
+        with self._lock:
+            fit = self._handle.contents
+            return tuple(
+                (p.face, self._readonly(np.array(p.bounds).reshape(2, 2)), p.nodes)
+                for p in fit.patches[: fit.count]
+            )
+
+    @cached_property
+    def frame(self):
+        """Copy the optional axial chart from the fitted surface."""
+        with self._lock:
+            chart = self._handle.contents.chart
+            if not chart:
+                return None
+            c = chart.contents
+            return self._readonly(
+                np.array(
+                    [
+                        *c.north,
+                        *c.tangent,
+                        *c.bitangent,
+                        c.inverse_pole,
+                        c.north_radius,
+                        c.south_radius,
+                    ]
+                )
+            )
+
+    def write_step(self, path):
+        """Write the native fit as a millimetre STEP solid."""
+        with self._lock:
+            capi.write_step(self._handle, path)
+
+    def close(self):
+        """Release the native fit. Previously copied arrays retain their data."""
+        with self._lock:
+            if self._handle:
+                capi.spline_fit_destroy(self._handle)
+                self._handle = capi.FitHandle()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        if getattr(self, "_handle", None):
+            self.close()

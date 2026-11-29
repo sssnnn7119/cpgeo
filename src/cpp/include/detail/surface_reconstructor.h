@@ -83,7 +83,6 @@ namespace cpgeo::detail
                                                  const ReconstructionOptions &options, std::span<const Index> fixed_control_indices) const;
 
     private:
-
         /// Splits long edges and collapses short ones using their physical lengths.
         ///
         /// @param[in] source Source surface supplying the geometry and mapping for this

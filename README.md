@@ -10,8 +10,7 @@ to optimize the outer walls and internal cavities of pneumatic soft actuators.
 
 ## Features
 
-The C++20 kernel is being rebuilt around a C99 interface. The interface covers
-the following operations.
+The C++20 kernel exposes a C99 interface and a NumPy-based Python class.
 
 - **Surface construction** from a closed control mesh, including spherical
   parameterization and control-point updates.
@@ -26,25 +25,59 @@ the following operations.
 
 ## Quick Start
 
-To build the shared library with the construction and mapping C API, run
+To build the shared library, run
 
 ```bash
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native --parallel
 ```
 
-To build the acceptance tests and run the baseline checks, use CMake, CTest,
-and compilers with C99 and C++20 support. From the repository root, run
+Install the Python package from the repository with `python -m pip install .`.
+The wheel build invokes CMake and includes the shared library. For development,
+`PYTHONPATH=src/python` uses the library built in `build/native`. Set
+`CPGEO_LIBRARY` to select a specific build.
+
+```python
+from cpgeo import CPGEO, set_max_threads
+
+set_max_threads(4)
+with CPGEO.load("surface.npz") as surface:
+    vertices, faces = surface.sample_mesh(seed_size=1.0, smoothing_sweeps=2)
+    fit = surface.fit_spline_patches(tolerance=0.01, target_nodes=64)
+    fit.write_step("surface.stp")
+```
+
+`surface.save("surface.npz")` writes a compressed archive containing
+`control_points`, `cp_faces`, and `knot_influence_num`. `CPGEO.save` and
+`CPGEO.load` support paths and binary streams. Loading also accepts legacy
+CPGEO and MorphOpt geometry archives and rebuilds the reference parameterization.
+
+Python uses NumPy for C buffer layout and result ownership. Geometry operations
+run in the shared library. Use `surface.symmetry_mirror(plane="xz")` or
+`surface.symmetry_rotational(periods=4)` to preview the mesh and correspondence.
+Pass `apply=True` to rebuild the surface. `surface.snapshot()` copies the control
+mesh, reference nodes, support radii, symmetry groups and construction options.
+
+The position tolerance uses model units. STEP export interprets coordinates as
+millimetres and requires the Open CASCADE development libraries at build time
+and their shared libraries at runtime. Configure with `-DCPGEO_WITH_STEP=OFF`
+to build the sampling, reconstruction, symmetry and spline-fitting modules on
+their own. The exporter sews the faces, writes a temporary file and checks the
+imported solid before replacing the destination.
+
+The Python acceptance suite uses pytest and SciPy for independent numerical checks.
+To run the C99, C++ and Python suites, use
 
 ```bash
 cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
 cmake --build build/acceptance --parallel
-ctest --test-dir build/acceptance -L baseline --output-on-failure
+ctest --test-dir build/acceptance --output-on-failure
+PYTHONPATH=src/python python -m pytest -q tests/python
 ```
 
-The baseline checks cover the shared types, C ABI defaults, and test meshes.
-The full suite defines the numerical and geometric acceptance criteria for
-each kernel module as its implementation lands. [Acceptance test guide (Chinese)](tests/README.md)
+The suites check winding, fixed controls, serial and parallel sampling, symmetry
+correspondence, independent spline evaluation and STEP round trips.
+[Acceptance test guide (Chinese)](tests/README.md)
 
 ## Repository Layout
 
@@ -55,8 +88,9 @@ each kernel module as its implementation lands. [Acceptance test guide (Chinese)
 | [`src/cpp/include/`](src/cpp/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |
 | [`src/cpp/include/types/`](src/cpp/include/types/) | All kernel structs, including internal stage data, with one header per type |
 | [`src/cpp/src/`](src/cpp/src/) | C++ translation units mirroring the kernel header tree |
+| [`src/python/cpgeo/`](src/python/cpgeo/) | NumPy surface class and typed C ABI bindings |
 | [`tests/cpp/`](tests/cpp/) | C++ kernel tests, C99 interface tests, and geometric fixtures |
-| [`tests/python/`](tests/python/) | Reserved for Python binding tests |
+| [`tests/python/`](tests/python/) | Python binding and STEP round-trip tests |
 | [`docs/api.md`](docs/api.md) | C API reference with parameter types, array layouts, and ownership rules (Chinese) |
 | [`docs/cpp_kernel.md`](docs/cpp_kernel.md) | Complete C++ kernel reference with per-type sections and a dedicated half-edge mesh chapter (Chinese) |
 

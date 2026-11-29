@@ -76,7 +76,6 @@ namespace cpgeo::detail
                                                          EvaluationOrder order = EvaluationOrder::position) const;
 
     private:
-
         /// Assembles the sparse basis for a batch of chart queries.
         ///
         /// @param[in] state Surface geometry and its matching reference-domain support index.

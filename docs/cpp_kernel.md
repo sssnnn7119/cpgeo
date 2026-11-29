@@ -2438,10 +2438,18 @@ struct Reconstruction
 [头文件](../src/cpp/include/types/smoothing_patch.h)
 
 ```cpp
-struct SmoothingPatch;
+struct SmoothingPatch
+{
+    std::vector<Index> ids;
+    std::size_t active_count{};
+    std::vector<std::array<Index, 2>> edges;
+    std::vector<Triangle> faces;
+    std::vector<Index> source_faces;
+    double volume_budget6{};
+};
 ```
 
-**功能**　重建器的内部前置声明。表示分片的可移动种子、只读邻点、边、关联三角面和体积额度。
+**功能**　记录分片的可移动种子、只读邻点、边、关联三角面和体积额度。
 
 <a id="type-detail-surfacereconstructor-splinetile"></a>
 
@@ -2450,10 +2458,15 @@ struct SmoothingPatch;
 [头文件](../src/cpp/include/types/spline_tile.h)
 
 ```cpp
-struct SplineTile;
+struct SplineTile
+{
+    Index face{};
+    std::array<double, 4> bounds{};
+    std::vector<Point2> nodes;
+};
 ```
 
-**功能**　重建器的内部前置声明。表示根面上的 UV 子区及分配给它的参考球节点。
+**功能**　记录根面上的 UV 子区及分配给它的参考球节点。
 
 <a id="section-symmetry"></a>
 
@@ -3204,3 +3217,54 @@ void write_step(const SplineFit &fit, const std::filesystem::path &path);
 | `reference_points` | 输入 | `std::span<const Point3>` | 与物理顶点逐一对应的可选参考球坐标，用于校验新面绕序。 |
 
 **返回值**　`HalfEdgeMesh`。完成翻边的拓扑，保留原顶点索引。
+
+## 分片工作线程与样条参数域
+
+### `detail::SerialRegion`
+
+[头文件](../src/cpp/include/detail/serial_region.h)
+
+| 公有成员 | 功能 |
+| --- | --- |
+| `SerialRegion() noexcept` | 进入当前线程的串行区。分片线程池拥有外层并行额度。 |
+| `~SerialRegion()` | 恢复当前线程进入前的并行状态。 |
+| `static bool active() noexcept` | 返回当前线程的串行区状态；`thread_budget()` 在区内返回 1。 |
+
+### 样条参数域函数
+
+[头文件](../src/cpp/include/detail/spline_atlas.h)
+
+| 函数 | 输入 | 返回值与作用 |
+| --- | --- | --- |
+| `select_axial_chart` | 曲面快照 | 可选轴向参数图，球面节点的二阶矩与两端支撑半径决定参数图类型。 |
+| `to_cube`、`from_cube` | 坐标与可选轴向参数图 | 参考球与立方体表面间的坐标变换。 |
+| `face_axes`、`cube_site` | 根面编号、根面参数 | 正向的面内坐标轴与立方体表面位置。 |
+| `spline_sites` | 单轴互异节点 | 三次夹持 B 样条的 Greville 配点。 |
+| `interpolate_grid` | 两轴的互异节点与物理采样点阵 | 沿两个参数方向分别求解带状配点方程，形成双三次控制点阵。 |
+| `evaluate_patch` | 面片与局部 UV 坐标 | 物理位置与两个切向量，供位置误差与接缝角度检查。 |
+
+### `detail::CubicBasis`
+
+```cpp
+struct CubicBasis
+{
+    Index first;
+    std::array<double, 4> value;
+    std::array<double, 4> derivative;
+};
+```
+
+**功能**　记录查询参数所在区间的首个活动基函数索引及四个三次基函数的值和一阶导数。
+
+### `detail::PatchEvaluation`
+
+```cpp
+struct PatchEvaluation
+{
+    Point3 position;
+    Point3 tangent_u;
+    Point3 tangent_v;
+};
+```
+
+**功能**　记录单个面片参数点的位置与沿 U、V 方向的切向量。

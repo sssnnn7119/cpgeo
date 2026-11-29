@@ -33,7 +33,7 @@ namespace cpgeo::utils
                 product[i] = sum;
                 curvature += sum * direction[i];
             }
-            if (!std::isfinite(curvature) || curvature <= options.curvature_floor)
+            if (!std::isfinite(curvature) || curvature == 0 || std::abs(curvature) < options.curvature_floor)
                 return {CgStop::breakdown, std::move(x)};
             const double alpha = squared / curvature;
             double next_squared = 0;

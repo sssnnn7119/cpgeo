@@ -1,6 +1,6 @@
-# CPGEO 第一阶段验收
+# CPGEO 验收测试
 
-[`cpp/`](cpp/) 存放 C++ 内核和 C99 接口的验收用例及几何夹具。[`python/`](python/) 为新版 Python 封装的测试预留。
+[`cpp/`](cpp/) 存放 C++ 内核和 C99 接口的验收用例及几何夹具。[`python/`](python/) 存放 Python 绑定、独立样条求值和 STEP 往返测试。
 
 在仓库根目录运行以下命令，通过 CMake 和 CTest 编译和执行 C/C++ 验收用例。
 
@@ -28,3 +28,14 @@ ctest --test-dir build/acceptance --output-on-failure
 | `symmetry` | 镜面和四重旋转预览保留原曲面状态。逐组校验物理坐标的对称关系，并对照提交后的控制点、对应表及网格定向。 |
 | `spline_fit` | 六个根面均有面片，节点区间严格递增，控制点阵尺寸正确且坐标有限，拟合器报告的最大采样误差满足指定公差。 |
 | `c_abi` | 用 C99 调用版本查询、创建、更新、投影和销毁接口。错误点数返回参数错误并保留原几何；两个快照在曲面销毁后仍分别持有更新前后的数据。 |
+
+
+## Python 绑定
+
+```sh
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native --parallel
+PYTHONPATH=src/python python -m pytest -q tests/python
+```
+
+测试覆盖 快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。启用 Open CASCADE 的构建另行验证 STEP 实体和写出失败后的目标文件完整性。

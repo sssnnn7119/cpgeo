@@ -32,7 +32,6 @@ namespace cpgeo::detail
                                                const SymmetryRotationalOptions &options) const;
 
     private:
-
         /// Cuts the physical mesh at the selected mirror plane.
         ///
         /// @param[in] mesh Triangle mesh in physical space.
