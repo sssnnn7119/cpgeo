@@ -2452,7 +2452,7 @@ struct SplineTile
 
 [头文件](../src/cpp/include/detail/surface_symmetry.h)
 
-对称组件从曲面快照读取物理控制网格。镜面操作保留半网格并沿镜面拼合，旋转操作复制单周期扇区并闭合接缝。两条路径均返回 [`SymmetricMesh`](#type-symmetricmesh)，供 `Surface` 预览或提交。
+对称组件从曲面快照读取物理控制网格。切割以完整三角形为单位，保留侧使用原控制点。镜面操作反射半网格，沿两条边界环补三角带。旋转操作绕物理 Z 轴复制扇区，逐段缝合相邻边界链并封闭极区。两条路径均返回 [`SymmetricMesh`](#type-symmetricmesh)，供 `Surface` 预览或提交。
 
 
 <details>
@@ -2567,7 +2567,7 @@ private:
 [[nodiscard]] static MirrorHalf extract_mirror_half(MeshView mesh, const SymmetryMirrorOptions &options);
 ```
 
-**功能**　按镜面裁切物理网格。
+**功能**　以平均边长的 0.1 倍为初始切割间距，选取三个顶点均位于保留侧且超过间距的原始面。逐步缩小间距，直至保留网格具有一条简单边界环。
 
 **所属类**　`cpgeo::detail::SurfaceSymmetry`。
 
@@ -2589,7 +2589,7 @@ private:
                                                       const SymmetryMirrorOptions &options);
 ```
 
-**功能**　将保留侧与镜像侧沿接缝拼合，保持物理面绕序一致。
+**功能**　按原顶点顺序复制半网格并反射坐标，反转副本的三角形绕序。每条边界边与镜像边之间补两个三角形，随后优化翻边。
 
 **所属类**　`cpgeo::detail::SurfaceSymmetry`。
 
@@ -2613,7 +2613,7 @@ private:
                                                             const SymmetryRotationalOptions &options);
 ```
 
-**功能**　提取一个基本旋转扇区。
+**功能**　按平均物理边长设置角度余量，比较多个起始角下由完整源三角形组成的连通扇区。优先考虑内部孔数量、两条边界链的节点数差及保留面积，利用旋转轴与源网格的交点确定两条链的端点。
 
 **所属类**　`cpgeo::detail::SurfaceSymmetry`。
 
@@ -2635,7 +2635,7 @@ private:
                                                      const SymmetryRotationalOptions &options);
 ```
 
-**功能**　沿 Z 轴复制扇区并拼合相邻接缝，包括最后一个扇区与首扇区的接缝。
+**功能**　按周期连续排列扇区副本，在每条右边界链与下一副本的左边界链之间添加三角带。缝合按相邻三角形的二面角与最小内角选择推进顺序，最后封闭极区并优化翻边。
 
 **所属类**　`cpgeo::detail::SurfaceSymmetry`。
 
@@ -2647,6 +2647,27 @@ private:
 | `options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
 
 **返回值**　`SymmetricMesh`。闭合的周期物理网格及控制点对应表。
+
+### `detail::MeshCut`
+
+[头文件](../src/cpp/include/types/mesh_cut.h)
+
+```cpp
+struct MeshCut
+{
+    TriangleMesh mesh;
+    std::vector<Index> source_indices;
+    std::vector<Index> local_indices;
+};
+```
+
+**功能**　保存由选定源三角形组成的紧凑网格及双向控制点索引。
+
+| 字段 | C++ 类型 | 含义与约定 |
+| --- | --- | --- |
+| `mesh` | `TriangleMesh` | 使用局部顶点编号的切割结果。 |
+| `source_indices` | `std::vector<Index>` | 按局部编号查询源控制点编号。 |
+| `local_indices` | `std::vector<Index>` | 按源编号查询局部编号，切割范围外取 `-1`。 |
 
 <a id="type-detail-surfacesymmetry-mirrorhalf"></a>
 
@@ -2681,6 +2702,7 @@ struct RotationSector
     TriangleMesh mesh;
     std::vector<Index> left_seam;
     std::vector<Index> right_seam;
+    double mean_edge_length = 0;
 };
 ```
 
@@ -2691,6 +2713,7 @@ struct RotationSector
 | `mesh` | `TriangleMesh` | 本结果拥有的物理三角网格。 |
 | `left_seam` | `std::vector<Index>` | 扇区左接缝顶点的有序局部索引。 |
 | `right_seam` | `std::vector<Index>` | 扇区右接缝顶点的有序局部索引。 |
+| `mean_edge_length` | `double` | 完整源网格的平均物理边长，用于极区封口。 |
 
 <a id="section-search"></a>
 

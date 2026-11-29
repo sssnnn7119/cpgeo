@@ -838,7 +838,7 @@ CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface
     const cpgeo_symmetry_mirror_options* options, const cpgeo_symmetric_mesh** out_mesh);
 ```
 
-**功能**　沿指定镜面生成独立的对称预览网格和对称对应表。预览为只读操作。
+**功能**　沿指定镜面生成独立的对称预览网格和对称对应表。按指定侧保留完整控制三角形，复制并反射保留侧控制点，沿两条边界环补三角带。对应表的两列依次为保留侧和反射侧的控制点索引。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -871,7 +871,7 @@ CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_sur
     const cpgeo_symmetry_rotational_options* options, const cpgeo_symmetric_mesh** out_mesh);
 ```
 
-**功能**　绕物理 Z 轴按指定周期数生成独立的对称预览网格和对称对应表。预览为只读操作。
+**功能**　绕物理 Z 轴按指定周期数生成独立的对称预览网格和对称对应表。选取完整控制三角形组成的基本扇区，按周期顺序旋转复制，通过三角带缝合相邻扇区并封闭极区。对应表的每行给出同一控制点在各周期的索引。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |

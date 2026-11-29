@@ -158,8 +158,45 @@ def test_cluster_connectivity_and_winding():
     assert np.all(np.einsum("ij,ij->i", a, np.cross(b-a, c-a)) > 0)
 
 
+@pytest.mark.parametrize("plane,axis,positive", [("yz", 0, True), ("xz", 1, False), ("xy", 2, True)])
+def test_mirror_copies_whole_faces_and_bridges_the_cut(model, plane, axis, positive):
+    source, faces = model.control_points, model.triangles
+    offset = .03
+    edges = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    margin = .1 * np.linalg.norm(source[edges[:, 0]] - source[edges[:, 1]], axis=1).mean()
+    distance = (source[:, axis] - offset) * (1 if positive else -1)
+    retained = np.unique(faces[np.all(distance[faces] > margin, axis=1)])
+    points, triangles, pairs = model.symmetry_mirror(plane, offset, positive, apply=True)
+    n = len(retained)
+    np.testing.assert_array_equal(pairs, np.column_stack((np.arange(n), n + np.arange(n))))
+    np.testing.assert_array_equal(points[:n], source[retained])
+    reflected = source[retained].copy()
+    reflected[:, axis] = 2 * offset - reflected[:, axis]
+    np.testing.assert_array_equal(points[n:], reflected)
+    assert np.any((triangles.min(axis=1) < n) & (triangles.max(axis=1) >= n))
+    assert len(triangles) == 2 * len(points) - 4
+
+
+def test_mirror_retries_clearance_without_splitting_faces():
+    points = np.array([[.01, 0, 0], [.01, 1, 0], [.01, 0, 1], [-1, 0, 0]])
+    faces = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]
+    with CPGEO(points, faces, influence_count=3) as surface:
+        mirrored, triangles, pairs = surface.symmetry_mirror()
+        np.testing.assert_array_equal(mirrored[:3], points[:3])
+        np.testing.assert_array_equal(pairs, [[0, 3], [1, 4], [2, 5]])
+        assert len(triangles) == 8
+        with pytest.raises(ValueError):
+            surface.symmetry_mirror(plane_offset=2., apply=True)
+        np.testing.assert_array_equal(surface.control_points, points)
+
+
 def test_rotational_preview_and_commit(model):
     mesh = model.symmetry_rotational(4)
+    # Original open-sector selection on this asymmetric 80-control fixture.
+    base = [6, 11, 14, 19, 27, 32, 35, 40, 45, 48, 53, 61, 66, 69, 74]
+    np.testing.assert_array_equal(mesh[0][:len(base)], model.control_points[base])
+    np.testing.assert_array_equal(mesh[2], np.arange(4 * len(base)).reshape(4, -1).T)
+    assert len(mesh[1]) == 2 * len(mesh[0]) - 4
     original = model.control_points.copy()
     with pytest.raises(ValueError):
         model.symmetry_rotational(1, apply=True)

@@ -32,14 +32,14 @@ namespace cpgeo::detail
                                                const SymmetryRotationalOptions &options) const;
 
     private:
-        /// Cuts the physical mesh at the selected mirror plane.
+        /// Retains complete source faces beyond the mirror clearance, reducing it to obtain one boundary.
         ///
         /// @param[in] mesh Triangle mesh in physical space.
         /// @param[in] options Mirror plane, offset in physical coordinates, and side to retain.
         /// @return The retained half and its boundary loop in local vertex indices.
         [[nodiscard]] static MirrorHalf extract_mirror_half(MeshView mesh, const SymmetryMirrorOptions &options);
 
-        /// Joins a half-mesh to its reflection with consistent winding.
+        /// Bridges the retained boundary and its reflected copy with an oriented strip of triangles.
         ///
         /// @param[in] half Retained physical half-mesh and its ordered boundary loop.
         /// @param[in] options Mirror plane, offset in physical coordinates, and side to retain.
@@ -47,7 +47,7 @@ namespace cpgeo::detail
         [[nodiscard]] static SymmetricMesh reflect_and_stitch(const MirrorHalf &half,
                                                               const SymmetryMirrorOptions &options);
 
-        /// Cuts out one fundamental rotation sector.
+        /// Selects a connected sector of complete source faces and locates both seam chains.
         ///
         /// @param[in] mesh Triangle mesh in physical space.
         /// @param[in] options Number of periods about the physical Z axis.
@@ -55,7 +55,7 @@ namespace cpgeo::detail
         [[nodiscard]] static RotationSector extract_rotation_sector(MeshView mesh,
                                                                     const SymmetryRotationalOptions &options);
 
-        /// Joins periodic copies of a sector, including the last-to-first seam.
+        /// Copies the sector in period order, zipper-stitches the seams, and closes the polar loops.
         ///
         /// @param[in] sector Fundamental sector with ordered vertices on its two seams.
         /// @param[in] options Number of periods about the physical Z axis.
