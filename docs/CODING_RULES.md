@@ -12,8 +12,9 @@
 
 ## 命名与数据
 
-- C++ 类、结构、类型别名使用 `PascalCase`，例如 `SurfaceMapper`、`Point3`。函数、参数、局部变量、结构体字段和枚举值使用 `snake_case`。成员变量统一以 `m_` 开头，例如 `m_state`、`m_reference_nodes`。该规则覆盖公有、私有、静态数据成员，以及 C 结构体、Python 数据字段和实例属性。文件使用 `snake_case.h` 或 `.cpp`。
-- 所有具名函数形参统一以 `p_` 开头，例如 `p_control_mesh`、`p_out_surface`。构造函数、lambda、Python 方法接收者和关键字参数采用相同规则，例如 `p_self`、`p_seed_size`。普通局部变量直接使用语义名称，例如 `vertex_index`。声明、实现、参数注释和接口文档使用对应的前缀。
+- C++ 类、结构、类型别名使用 `PascalCase`，例如 `SurfaceMapper`、`Point3`。函数、参数、局部变量、结构体字段和枚举值使用 `snake_case`。成员变量统一以 `m_` 开头，例如 `m_state`、`m_reference_nodes`。该规则覆盖公有、私有、静态数据成员，以及原生 C 接口的结构体字段。文件使用 `snake_case.h` 或 `.cpp`。
+- C++ 内核与原生 C 接口的具名函数形参统一以 `p_` 开头，例如 `p_control_mesh`、`p_out_surface`。C++ 构造函数和 lambda 采用相同规则。普通局部变量直接使用语义名称，例如 `vertex_index`。声明、实现、参数注释和接口文档使用对应的前缀。
+- Python 参数、关键字参数、结果字段和公开属性直接使用语义名称，例如 `seed_size`、`control_points` 和 `max_error`。实例方法和类方法分别使用 `self`、`cls`，私有属性使用单个前导下划线，例如 `_handle`。
 - C 类型和函数使用 `cpgeo_` 前缀。函数按对象和动作命名，例如 `cpgeo_surface_set_control_points`。C 常量、宏和头文件保护宏使用 `CPGEO_` 前缀。
 - C、C++、Python、构建脚本和测试使用能直接说明用途的名称。函数名写明动作和对象，例如 `project_to_chart`。变量和参数名写明所代表的量，按需注明坐标空间、单位或计数对象，例如 `reference_points`、`max_seam_angle_deg`、`triangle_count`。
 - 循环索引、lambda 参数、结构化绑定和公式中的中间量同样使用语义名称。遍历三角形角点用 `corner_index`，比较轴分量用 `p_first_axis_component` 和 `p_second_axis_component`，样条节点用 `u_knots` 和 `v_knots`。单字母及缺少语义的字母组合仅用于文档中的数学记号。

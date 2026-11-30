@@ -11,7 +11,9 @@ ctest --test-dir build/acceptance -L baseline --output-on-failure
 ctest --test-dir build/acceptance --output-on-failure
 ```
 
-普通构建检查全部测试代码与头文件的兼容性。CTest 为各组单独链接并执行测试。缺少函数定义会产生链接失败，断言失败会打印文件、行号和表达式。全部组通过即满足本阶段标准。单独运行一组可用 `ctest --test-dir build/acceptance -R '^sampling$' --output-on-failure`。多配置生成器使用 `--config Release` 构建，使用 `-C Release` 运行 CTest。
+普通构建编译并链接每组测试。CTest 直接启动对应的可执行文件，断言失败会打印文件、行号和表达式。全部组通过即满足本阶段标准。单独运行一组可用 `ctest --test-dir build/acceptance -R '^sampling$' --output-on-failure`。多配置生成器使用 `--config Release` 构建，使用 `-C Release` 运行 CTest。
+
+在 VS Code 中单步调试时，使用 Debug 配置构建，在测试源码或内核实现中设置断点，然后在 Testing 面板中点击对应测试旁的“调试测试”。
 
 | 测试组 | 验收条件 |
 | --- | --- |

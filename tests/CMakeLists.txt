@@ -31,16 +31,13 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 # Registers source from cpp/ as a CTest suite with the given name and label.
-# The default build compiles the tests. Each suite links independently on demand.
+# Register the executable itself so test explorers can launch it under a debugger.
 function(acceptance p_name p_source p_label)
-    add_library(${p_name}_cases OBJECT "cpp/${p_source}")
-    target_link_libraries(${p_name}_cases PRIVATE kernel_under_test)
-    add_executable(${p_name} EXCLUDE_FROM_ALL $<TARGET_OBJECTS:${p_name}_cases>)
+    add_executable(${p_name} "cpp/${p_source}")
     target_link_libraries(${p_name} PRIVATE kernel_under_test)
     add_custom_target(run_${p_name} COMMAND $<TARGET_FILE:${p_name}> DEPENDS ${p_name} VERBATIM)
-    add_test(NAME ${p_name} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}"
-             --config $<CONFIG> --target run_${p_name})
-    set_tests_properties(${p_name} PROPERTIES LABELS "${p_label}" RESOURCE_LOCK acceptance_build)
+    add_test(NAME ${p_name} COMMAND ${p_name})
+    set_tests_properties(${p_name} PROPERTIES LABELS "${p_label}")
 endfunction()
 
 acceptance(types test_types.cpp baseline)

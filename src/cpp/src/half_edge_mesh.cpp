@@ -18,20 +18,29 @@ namespace cpgeo
         std::vector<std::size_t> face_counts(p_vertex_count);
         std::unordered_map<std::uint64_t, Index> first_edge;
 
-        for (Index edge = 0; static_cast<std::size_t>(edge) < m_twins.size(); ++edge) {
+        for (Index edge = 0; static_cast<std::size_t>(edge) < m_twins.size(); ++edge)
+        {
+            // start point
             const Index origin_vertex = origin(edge);
+            // end point
             const Index destination_vertex = origin(next(edge));
+
             if (origin_vertex < 0 || destination_vertex < 0 ||
                 static_cast<std::size_t>(origin_vertex) >= p_vertex_count ||
                 static_cast<std::size_t>(destination_vertex) >= p_vertex_count ||
                 origin_vertex == destination_vertex)
                 throw std::invalid_argument("Invalid triangle vertex indices");
+
+            // using the lower and upper vertex indices as a key ensures that the edge is undirected
             const auto lower_vertex = static_cast<std::uint64_t>(
                 origin_vertex < destination_vertex ? origin_vertex : destination_vertex);
             const auto upper_vertex = static_cast<std::uint64_t>(
                 origin_vertex < destination_vertex ? destination_vertex : origin_vertex);
             const auto [entry, inserted] = first_edge.emplace((lower_vertex << 32) | upper_vertex, edge);
-            if (!inserted) {
+
+            // if the edge was already inserted, check for a nonmanifold edge or inconsistent winding
+            if (!inserted)
+            {
                 const Index other = entry->second;
                 if (m_twins[other] != m_invalid || origin(other) == origin_vertex)
                     throw std::invalid_argument("Nonmanifold edge or inconsistent winding");
@@ -44,16 +53,19 @@ namespace cpgeo
             ++face_counts[origin_vertex];
         }
 
+        // ensure that each vertex fan is connected, starting from the outgoing boundary edge if present
         for (Index edge = 0; static_cast<std::size_t>(edge) < m_twins.size(); ++edge)
             if (m_twins[edge] == m_invalid)
                 m_outgoing[origin(edge)] = edge;
 
         // Starting on the outgoing boundary visits the complete open fan in face order.
-        for (std::size_t vertex = 0; vertex < p_vertex_count; ++vertex) {
+        for (std::size_t vertex = 0; vertex < p_vertex_count; ++vertex)
+        {
             const Index start = m_outgoing[vertex];
             Index edge = start;
             std::size_t visited = 0;
-            while (edge != m_invalid) {
+            while (edge != m_invalid)
+            {
                 ++visited;
                 edge = m_twins[next(next(edge))];
                 if (edge == start)
@@ -75,13 +87,15 @@ namespace cpgeo
     {
         std::vector<std::vector<Index>> loops;
         std::vector<bool> visited(vertex_count());
-        for (std::size_t vertex = 0; vertex < vertex_count(); ++vertex) {
+        for (std::size_t vertex = 0; vertex < vertex_count(); ++vertex)
+        {
             const Index start = m_outgoing[vertex];
             if (visited[vertex] || start == m_invalid || twin(start) != m_invalid)
                 continue;
             auto &loop = loops.emplace_back();
             Index edge = start;
-            do {
+            do
+            {
                 const Index origin_vertex = origin(edge);
                 loop.push_back(origin_vertex);
                 visited[origin_vertex] = true;
@@ -106,7 +120,8 @@ namespace cpgeo
                     second_opposite_vertex = origin(second_opposite_to_destination);
         const Index start = m_outgoing[first_opposite_vertex];
         Index cursor = start;
-        do {
+        do
+        {
             if (origin(next(cursor)) == second_opposite_vertex ||
                 origin(next(next(cursor))) == second_opposite_vertex)
                 return false;
@@ -130,7 +145,8 @@ namespace cpgeo
              {origin_to_second_opposite, first_to_origin_twin},
              {second_opposite_to_destination, origin_to_second_twin},
              {destination_to_first_opposite, second_to_destination_twin}}};
-        for (const auto &[slot, opposite] : perimeter) {
+        for (const auto &[slot, opposite] : perimeter)
+        {
             m_twins[slot] = opposite;
             if (opposite != m_invalid)
                 m_twins[opposite] = slot;

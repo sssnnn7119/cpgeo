@@ -3,5 +3,7 @@
     "python-envs.defaultPackageManager": "ms-python.python:conda",
     "editor.formatOnSave": true,
     "cmake.sourceDirectory": "${workspaceFolder}/tests",
-    "cmake.buildDirectory": "${workspaceFolder}/build/acceptance"
+    "cmake.buildDirectory": "${workspaceFolder}/build/acceptance",
+    "cmake.ctest.debugLaunchTarget": "CPGEO: Debug selected CTest",
+    "cmake.ctest.neverDebugTestsWithLaunchConfiguration": false
 }

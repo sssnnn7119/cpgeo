@@ -3,64 +3,64 @@ import os
 import sys
 
 
-def _run_command(p_command, p_working_directory: Path):
+def _run_command(command, working_directory: Path):
     """Runs a command in the specified working directory.
 
     Args:
-        p_command: Sequence containing the executable and its arguments.
-        p_working_directory: Working directory for the child process.
+        command: Sequence containing the executable and its arguments.
+        working_directory: Working directory for the child process.
 
     Raises:
         RuntimeError: The child process exits with a nonzero status.
     """
     import subprocess
 
-    result = subprocess.run(p_command, cwd=p_working_directory, check=False)
+    result = subprocess.run(command, cwd=working_directory, check=False)
     if result.returncode != 0:
-        raise RuntimeError(f"命令执行失败：{' '.join(p_command)}")
+        raise RuntimeError(f"命令执行失败：{' '.join(command)}")
 
 
-def copy_library(p_build_dir: Path, p_target_dir: Path, p_is_windows: bool) -> bool:
+def copy_library(build_dir: Path, target_dir: Path, is_windows: bool) -> bool:
     """Copies matching CPGEO libraries into an existing target directory.
 
     Args:
-        p_build_dir: Directory containing the compiled libraries.
-        p_target_dir: Destination for the copied files.
-        p_is_windows: Selects the Windows DLL filename.
+        build_dir: Directory containing the compiled libraries.
+        target_dir: Destination for the copied files.
+        is_windows: Selects the Windows DLL filename.
 
     Returns:
         True if at least one library was copied.
     """
     import shutil
 
-    if not p_build_dir.exists():
+    if not build_dir.exists():
         return False
 
-    if p_is_windows:
+    if is_windows:
         names = ["cpgeo.dll"]
     else:
         names = ["cpgeo.dll", "libcpgeo.so", "libcpgeo.dylib"]
 
     found = False
     for name in names:
-        source_library = p_build_dir / name
+        source_library = build_dir / name
         if source_library.exists():
             if name.startswith("lib") and name.endswith(".dll"):
                 name = "cpgeo.dll"
-            destination_library = p_target_dir / name
+            destination_library = target_dir / name
             print(f"复制 \t{source_library} \n-> \t{destination_library}")
             shutil.copy2(source_library, destination_library)
             found = True
     return found
 
 
-def get_pe_imports(p_dll_path: Path) -> list[str]:
+def get_pe_imports(dll_path: Path) -> list[str]:
     """Returns imported DLL names, or an empty list if inspection yields none."""
     import subprocess
 
     commands = [
-        ["x86_64-w64-mingw32-objdump", "-p", str(p_dll_path)],
-        ["objdump", "-p", str(p_dll_path)],
+        ["x86_64-w64-mingw32-objdump", "-p", str(dll_path)],
+        ["objdump", "-p", str(dll_path)],
     ]
 
     for command in commands:
@@ -80,12 +80,12 @@ def get_pe_imports(p_dll_path: Path) -> list[str]:
     return dependencies
 
 
-def copy_mingw_dependencies(p_dll_path: Path, p_target_dir: Path) -> bool:
+def copy_mingw_dependencies(dll_path: Path, target_dir: Path) -> bool:
     """Copies available MinGW runtime DLLs into the package directory.
 
     Args:
-        p_dll_path: Compiled Windows library whose imports select dependencies.
-        p_target_dir: Existing destination directory for runtime DLLs.
+        dll_path: Compiled Windows library whose imports select dependencies.
+        target_dir: Existing destination directory for runtime DLLs.
 
     Returns:
         True if at least one dependency was copied.
@@ -99,7 +99,7 @@ def copy_mingw_dependencies(p_dll_path: Path, p_target_dir: Path) -> bool:
         print("警告：未找到 Mingw-w64 bin 目录。请确保已安装交叉编译工具链。")
         return False
 
-    dependencies = get_pe_imports(p_dll_path)
+    dependencies = get_pe_imports(dll_path)
     fallback_dependencies = [
         "libgomp-1.dll",
         "libwinpthread-1.dll",
@@ -143,15 +143,15 @@ def copy_mingw_dependencies(p_dll_path: Path, p_target_dir: Path) -> bool:
         Path("/usr/lib/gcc/x86_64-w64-mingw32/13-win32"),
     ]
 
-    def find_dependency_path(p_dependency_name: str) -> Path | None:
+    def find_dependency_path(dependency_name: str) -> Path | None:
         """Returns the first matching DLL in toolchain search order, or None."""
         for root in search_dirs:
             if not root.exists():
                 continue
-            candidate = root / p_dependency_name
+            candidate = root / dependency_name
             if candidate.exists():
                 return candidate
-            candidate = next(root.rglob(p_dependency_name), None)
+            candidate = next(root.rglob(dependency_name), None)
             if candidate and candidate.exists():
                 return candidate
         return None
@@ -162,7 +162,7 @@ def copy_mingw_dependencies(p_dll_path: Path, p_target_dir: Path) -> bool:
             continue
         source_library = find_dependency_path(dependency)
         if source_library:
-            destination_library = p_target_dir / dependency
+            destination_library = target_dir / dependency
             print(f"复制 Mingw 依赖 \t{source_library} \n-> \t{destination_library}")
             shutil.copy2(source_library, destination_library)
             copied = True
@@ -171,11 +171,11 @@ def copy_mingw_dependencies(p_dll_path: Path, p_target_dir: Path) -> bool:
     return copied
 
 
-def copy_all_libraries(p_compile_mode: str = "Release"):
+def copy_all_libraries(compile_mode: str = "Release"):
     """Copies available builds and runtime DLLs into the Python package.
 
     Args:
-        p_compile_mode: Accepted for compatibility. All build modes use the
+        compile_mode: Accepted for compatibility. All build modes use the
             same library search paths.
     """
     import sys
@@ -189,11 +189,11 @@ def copy_all_libraries(p_compile_mode: str = "Release"):
 
     if is_windows:
         windows_dirs = [
-            ROOT / "build/native/bin" / p_compile_mode.capitalize(),
+            ROOT / "build/native/bin" / compile_mode.capitalize(),
             ROOT / "build/native/bin",
         ]
         for build_directory in windows_dirs:
-            if copy_library(build_directory, TARGET_DIR, p_is_windows=True):
+            if copy_library(build_directory, TARGET_DIR, is_windows=True):
                 found_any = True
     else:
         native_dirs = [
@@ -201,7 +201,7 @@ def copy_all_libraries(p_compile_mode: str = "Release"):
             ROOT / "build/native/bin",
         ]
         for build_directory in native_dirs:
-            if copy_library(build_directory, TARGET_DIR, p_is_windows=False):
+            if copy_library(build_directory, TARGET_DIR, is_windows=False):
                 found_any = True
 
         mingw_dirs = [
@@ -209,7 +209,7 @@ def copy_all_libraries(p_compile_mode: str = "Release"):
             ROOT / "build/mingw" / "lib",
         ]
         for build_directory in mingw_dirs:
-            if copy_library(build_directory, TARGET_DIR, p_is_windows=False):
+            if copy_library(build_directory, TARGET_DIR, is_windows=False):
                 found_any = True
 
         mingw_dll = TARGET_DIR / "cpgeo.dll"
@@ -223,27 +223,27 @@ def copy_all_libraries(p_compile_mode: str = "Release"):
         print("库文件复制成功！")
 
 
-def compile_native(p_compile_mode: str):
+def compile_native(compile_mode: str):
     """Configures and builds the native library.
 
     Args:
-        p_compile_mode: CMake configuration, such as Release or Debug.
+        compile_mode: CMake configuration, such as Release or Debug.
 
     Raises:
         RuntimeError: A CMake configure or build command fails.
     """
     root = Path(__file__).resolve().parent
     build = root / "build/native"
-    mode = p_compile_mode.capitalize()
+    mode = compile_mode.capitalize()
     _run_command(["cmake", "-S", str(root), "-B", str(build), f"-DCMAKE_BUILD_TYPE={mode}"], root)
     _run_command(["cmake", "--build", str(build), "--config", mode, "--target", "cpgeo", "--parallel", "4"], root)
 
 
-def compile_mingw64(p_compile_mode: str):
+def compile_mingw64(compile_mode: str):
     """Cross-compiles the Windows library on Linux.
 
     Args:
-        p_compile_mode: CMake configuration, such as Release or Debug.
+        compile_mode: CMake configuration, such as Release or Debug.
 
     Raises:
         RuntimeError: The host or toolchain is unavailable, or CMake fails.
@@ -252,7 +252,7 @@ def compile_mingw64(p_compile_mode: str):
         raise RuntimeError("MinGW cross-compilation requires Linux")
     root = Path(__file__).resolve().parent
     build = root / "build/mingw"
-    mode = p_compile_mode.capitalize()
+    mode = compile_mode.capitalize()
     toolchain = root / "cmake/toolchain-mingw-w64.cmake"
     _run_command(["cmake", "-S", str(root), "-B", str(build), f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
               f"-DCMAKE_BUILD_TYPE={mode}"], root)

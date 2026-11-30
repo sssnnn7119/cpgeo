@@ -32,22 +32,22 @@ _tolerance = 1e-7
 _writer_lock = Lock()
 
 
-def _clamped_knots(p_breaks):
+def _clamped_knots(breaks):
     """Return distinct knots and multiplicities for a clamped cubic axis."""
-    knots = RealArray(1, len(p_breaks))
-    multiplicities = IntArray(1, len(p_breaks))
+    knots = RealArray(1, len(breaks))
+    multiplicities = IntArray(1, len(breaks))
     multiplicities.Init(1)
     multiplicities.SetValue(1, 4)
-    multiplicities.SetValue(len(p_breaks), 4)
-    for index, value in enumerate(p_breaks, 1):
+    multiplicities.SetValue(len(breaks), 4)
+    for index, value in enumerate(breaks, 1):
         knots.SetValue(index, value)
     return knots, multiplicities
 
 
-def _make_solid(p_poles, p_breaks):
+def _make_solid(poles, breaks):
     """Sew the bicubic faces into one closed, oriented solid."""
     sewing = BRepBuilderAPI_Sewing(_tolerance)
-    for grid, (u_breaks, v_breaks) in zip(p_poles, p_breaks, strict=True):
+    for grid, (u_breaks, v_breaks) in zip(poles, breaks, strict=True):
         points = PointGrid(1, grid.shape[0], 1, grid.shape[1])
         for u_pole_index, row in enumerate(grid, 1):
             for v_pole_index, point in enumerate(row, 1):
@@ -69,10 +69,10 @@ def _make_solid(p_poles, p_breaks):
     return solid
 
 
-def _validate_step(p_file, p_face_count):
+def _validate_step(file, face_count):
     """Read the file back and check the solid, self-intersections and face count."""
     reader = STEPControl_Reader()
-    if reader.ReadFile(str(p_file)) != IFSelect_RetDone:
+    if reader.ReadFile(str(file)) != IFSelect_RetDone:
         raise ValueError("STEP round trip failed to read the file")
     reader.SetSystemLengthUnit(1.0)
     if reader.TransferRoots() != 1:
@@ -92,17 +92,17 @@ def _validate_step(p_file, p_face_count):
     while faces.More():
         count += 1
         faces.Next()
-    if count != p_face_count:
+    if count != face_count:
         raise ValueError("STEP round trip changed the fitted face count")
 
 
-def write_step(p_poles, p_breaks, p_path):
+def write_step(poles, breaks, path):
     """Replace the destination only after the exported solid passes verification."""
-    p_path = Path(p_path)
-    if "\x00" in str(p_path):
+    path = Path(path)
+    if "\x00" in str(path):
         raise ValueError("STEP destination contains a NUL byte")
-    solid = _make_solid(p_poles, p_breaks)
-    with TemporaryDirectory(dir=p_path.parent, prefix=".cpgeo-step-") as directory:
+    solid = _make_solid(poles, breaks)
+    with TemporaryDirectory(dir=path.parent, prefix=".cpgeo-step-") as directory:
         file = Path(directory) / "solid.stp"
         # OCCT shares its STEP unit settings across writers in the same process.
         with _writer_lock:
@@ -115,7 +115,7 @@ def write_step(p_poles, p_breaks, p_path):
                     raise ValueError("STEP transfer failed")
                 if writer.Write(str(file)) != IFSelect_RetDone:
                     raise OSError("STEP write failed")
-                _validate_step(file, len(p_poles))
+                _validate_step(file, len(poles))
             finally:
                 Interface_Static.SetCVal_s("write.step.unit", previous_unit)
-        file.replace(p_path)
+        file.replace(path)
