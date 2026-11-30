@@ -547,12 +547,17 @@ namespace cpgeo::detail
                                                              std::span<const Point3> p_seeds,
                                                              std::size_t p_fixed) const
     {
-        if (p_seeds.empty())
+        const bool use_control_mesh = p_seeds.empty();
+        if (use_control_mesh)
             p_seeds = p_state.m_geometry.m_reference_nodes;
         if (!(p_options.m_seed_size > 0) || !std::isfinite(p_options.m_seed_size) || p_fixed > p_seeds.size())
             throw std::invalid_argument("Invalid sampling options or fixed prefix");
+        // The control knots already have a valid spherical triangulation. Reuse it
+        // to avoid projecting clustered knots to an ill-conditioned planar mesh.
+        auto faces = use_control_mesh ? p_state.m_geometry.m_control_mesh.m_triangles
+                                      : utils::triangulate_unit_sphere(p_seeds);
         return refine_reference_mesh(p_state, p_options,
-                                     {{p_seeds.begin(), p_seeds.end()}, utils::triangulate_unit_sphere(p_seeds)}, p_fixed);
+                                     {{p_seeds.begin(), p_seeds.end()}, std::move(faces)}, p_fixed);
     }
 
     TriangleMesh SurfaceReconstructor::refine_reference_mesh(const SurfaceState &p_state,

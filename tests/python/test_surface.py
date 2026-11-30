@@ -450,3 +450,13 @@ def test_symmetry_generator_invalid_geometry(function, options):
     helper = symmetry_mirror if function == "mirror" else symmetry_rotation
     with pytest.raises(ValueError):
         helper(**options)
+
+
+def test_default_sampling_preserves_existing_reference_topology(model):
+    """Default seeds retain their existing triangles when every seed is fixed."""
+    state = model.snapshot()
+    points, triangles = model.sample_reference_mesh(
+        seed_size=1., smoothing_sweeps=0, fixed_count=len(state.reference_nodes)
+    )
+    numpy.testing.assert_array_equal(points, state.reference_nodes)
+    numpy.testing.assert_array_equal(triangles, state.triangles)
