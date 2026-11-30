@@ -14,5 +14,7 @@ namespace cpgeo
         std::vector<Index> m_fixed_control_indices;
         bool m_replicate_primary = false;
         Point3 m_primary_direction{1., .3535533905932738, .24743582965269675};
+        double m_min_triangle_angle_degrees = .1;
+        double m_max_normal_angle_degrees = 150.;
     };
 } // namespace cpgeo

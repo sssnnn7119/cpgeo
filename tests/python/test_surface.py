@@ -346,14 +346,27 @@ def test_insufficient_patch_resolution(model):
         model.fit_spline_patches(tolerance=1e-12, max_spans=1)
 
 
-def test_coarse_half_keeps_the_last_complete_face():
+def test_sharp_seam_relaxes_normal_target_and_preserves_preview():
+    """An unmet normal target still yields a valid closed mesh and an atomic preview."""
     points = numpy.array([[.01, 0, 0], [.01, 1, 0], [.01, 0, 1], [-1, 0, 0]])
     faces = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]
     with CPGEO(points, faces, influence_count=3) as surface:
-        result = surface.symmetry([mirror(0)])
-        check_orbits(result, 2)
-        assert len(result.control_points) == 6
-        numpy.testing.assert_array_equal(result.control_points[:3], points[:3])
+        before = surface.snapshot()
+        options = dict(min_triangle_angle_degrees=0., max_normal_angle_degrees=90.)
+        preview = surface.symmetry([mirror(0)], **options)
+        numpy.testing.assert_array_equal(surface.control_points, before.control_points)
+        numpy.testing.assert_array_equal(surface.triangles, before.triangles)
+        result = surface.symmetry([mirror(0)], apply=True, **options)
+        numpy.testing.assert_array_equal(result.control_points, preview.control_points)
+        numpy.testing.assert_array_equal(result.triangles, preview.triangles)
+    check_orbits(result, 2)
+    vertices, triangles = result.control_points, result.triangles
+    normals = numpy.cross(vertices[triangles[:, 1]] - vertices[triangles[:, 0]],
+                          vertices[triangles[:, 2]] - vertices[triangles[:, 0]])
+    normals /= numpy.linalg.norm(normals, axis=1)[:, None]
+    edges = numpy.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    pairs = numpy.repeat(numpy.arange(len(triangles)), 3)[numpy.lexsort(edges.T)].reshape(-1, 2)
+    assert (normals[pairs[:, 0]] * normals[pairs[:, 1]]).sum(axis=1).min() < 0.
 
 
 def test_combined_cylinder_preserves_primary_faces_and_seam_spacing():
@@ -460,3 +473,182 @@ def test_default_sampling_preserves_existing_reference_topology(model):
     )
     numpy.testing.assert_array_equal(points, state.reference_nodes)
     numpy.testing.assert_array_equal(triangles, state.triangles)
+
+
+@pytest.mark.parametrize("fixture_name,normal_limit,minimum_angle", [
+    ("twisted_cavity_reconstruction.npz", 90., 1.),
+    ("twisted_cavity_reconstruction.npz", 150., 1.),
+    ("twisted_outer_first_reconstruction.npz", 150., .1),
+    ("twisted_outer_step11_reconstruction.npz", 150., .1),
+])
+def test_twisted_actuator_reconstruction_stitches_with_quality_bounds(fixture_name, normal_limit, minimum_angle):
+    """Replay first-step and step-11 outer seams and the cavity preceding step 19."""
+    from pathlib import Path
+    from cpgeo import symmetry_rotation
+
+    fixture = Path(__file__).parent / "data" / fixture_name
+    with numpy.load(fixture) as archive, CPGEO.load(fixture) as surface:
+        fixed_indices = archive.get("cap_indices", numpy.empty(0, dtype=int))
+        before = surface.snapshot()
+        result = surface.symmetry([symmetry_rotation("z", 3)], seed_size=1., apply=True,
+                                  fixed_control_indices=fixed_indices, replicate_primary=True,
+                                  min_triangle_angle_degrees=minimum_angle, max_normal_angle_degrees=normal_limit)
+    check_orbits(result, 3)
+    points, triangles = result.control_points, result.triangles
+    vectors = numpy.cross(points[triangles[:, 1]] - points[triangles[:, 0]],
+                          points[triangles[:, 2]] - points[triangles[:, 0]])
+    areas = numpy.linalg.norm(vectors, axis=1)
+    assert areas.min() > 1e-10
+    normals = vectors / areas[:, None]
+    edges = numpy.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    order = numpy.lexsort(edges.T)
+    pairs = numpy.repeat(numpy.arange(len(triangles)), 3)[order].reshape(-1, 2)
+    cosines = (normals[pairs[:, 0]] * normals[pairs[:, 1]]).sum(axis=1)
+    primary = result.relations[::3, 0]
+    from scipy.spatial import cKDTree
+    errors, source_indices = cKDTree(before.control_points).query(points[primary])
+    assert errors.max() < 1e-9
+    lookup = numpy.full(len(before.control_points), -1, dtype=int)
+    lookup[source_indices] = numpy.arange(len(primary))
+    preserved = before.triangles[(lookup[before.triangles] >= 0).all(axis=1)]
+    images = result.relations.reshape(-1, 3, 3)[:, :, 1]
+    actual = set(map(tuple, numpy.sort(triangles, axis=1)))
+    reused = set()
+    for tile in range(3):
+        source_faces = set(map(tuple, numpy.sort(images[lookup[preserved], tile], axis=1)))
+        assert source_faces <= actual
+        reused.update(source_faces)
+    # Prescribed input faces may cross chambers and are retained as source constraints.
+    distances, output_indices = cKDTree(points).query(before.control_points)
+    source_faces = before.triangles[(distances[before.triangles] < 1e-9).all(axis=1)]
+    reused.update(map(tuple, numpy.sort(output_indices[source_faces], axis=1)))
+    new_faces = numpy.array([tuple(face) not in reused for face in numpy.sort(triangles, axis=1)])
+    new_pairs = new_faces[pairs].any(axis=1)
+    assert cosines[new_pairs].min() >= numpy.cos(numpy.deg2rad(normal_limit)) - 1e-9
+    sides = numpy.sort(numpy.linalg.norm(points[triangles] - points[numpy.roll(triangles, 1, axis=1)], axis=2), axis=1)
+    shortest, middle, longest = sides.T
+    angles = numpy.rad2deg(numpy.arccos(numpy.clip(
+        (middle**2 + longest**2 - shortest**2) / (2*middle*longest), -1., 1.)))
+    assert angles[new_faces].min() > minimum_angle
+    if fixture_name == "twisted_outer_first_reconstruction.npz":
+        double_areas = numpy.linalg.norm(vectors, axis=1)
+        distortion = (numpy.square(sides).sum(axis=1) / (2*numpy.sqrt(3)*double_areas))**2
+        assert distortion[new_faces].mean() < 5.
+        assert numpy.percentile(longest[new_faces], 95) < 3.
+        assert numpy.percentile(angles[new_faces], 5) > 15.
+    if len(fixed_indices):
+        errors = cKDTree(points[:result.fixed_count]).query(before.control_points[fixed_indices])[0]
+        assert errors.max() < 1e-9
+
+
+
+@pytest.mark.parametrize("normal_limit", [150., 180.])
+def test_relaxed_normal_limit_keeps_topology_hard(normal_limit):
+    """A sharp triangular prism is feasible with a relaxed angle and zero quality floor."""
+    from cpgeo import symmetry_mirror
+
+    points = numpy.array([[.01, 0, 0], [.01, 1, 0], [.01, 0, 1], [-1, 0, 0]])
+    faces = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]
+    with CPGEO(points, faces, influence_count=3) as surface:
+        result = surface.symmetry([symmetry_mirror()], apply=True,
+                                  min_triangle_angle_degrees=0., max_normal_angle_degrees=normal_limit)
+    check_orbits(result, 2)
+    assert len(result.control_points) == 6
+
+
+@pytest.mark.parametrize("limits", [
+    {"min_triangle_angle_degrees": -1.}, {"min_triangle_angle_degrees": 60.},
+    {"min_triangle_angle_degrees": numpy.nan}, {"max_normal_angle_degrees": -1.},
+    {"max_normal_angle_degrees": 181.}, {"max_normal_angle_degrees": numpy.inf},
+])
+def test_invalid_stitching_angle_limits_are_atomic(model, limits):
+    """Validate angle domains before modifying the surface."""
+    before = model.snapshot()
+    with pytest.raises(ValueError):
+        model.symmetry([mirror(0)], apply=True, **limits)
+    numpy.testing.assert_array_equal(model.control_points, before.control_points)
+    numpy.testing.assert_array_equal(model.triangles, before.triangles)
+
+
+def test_unattainable_minimum_angle_remains_a_quality_target(model):
+    """A high requested quality remains a preference and permits a manifold result."""
+    result = model.symmetry([mirror(0)], apply=True, min_triangle_angle_degrees=59.)
+    check_orbits(result, 2)
+    numpy.testing.assert_array_equal(model.control_points, result.control_points)
+
+
+def test_combined_symmetry_quality_threshold_preserves_fixed_controls():
+    """Accept a valid fixed-control seam despite an unmet minimum-angle target."""
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "data" / "combined_symmetry_reconstruction.npz"
+    with numpy.load(fixture) as data, CPGEO.load(fixture) as surface:
+        before = surface.snapshot()
+        options = dict(seed_size=1., fixed_control_indices=data["fixed_control_indices"],
+                       replicate_primary=True, apply=True)
+        result = surface.symmetry(data["generators"], min_triangle_angle_degrees=1., **options)
+        check_orbits(result, 24)
+        assert result.fixed_count == len(data["fixed_control_indices"])
+        from scipy.spatial import cKDTree
+        errors = cKDTree(result.control_points[:result.fixed_count]).query(
+            before.control_points[data["fixed_control_indices"]])[0]
+        assert errors.max() < 1e-9
+
+
+@pytest.mark.parametrize("fixture_name", [
+    "bending_cavity_sparse_reference.npz", "bending_cavity_before_reconstruction.npz",
+    "bending_outer_before_reconstruction.npz",
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_reference_hemisphere_harmonic_covers_bending_surfaces(reverse, fixture_name):
+    """Keep the bending cavity covered with near-equilateral harmonic reference faces."""
+    from pathlib import Path
+
+    fixture = Path(__file__).parent / "data" / fixture_name
+    with numpy.load(fixture) as archive:
+        points = archive["control_points"]
+        triangles = archive["cp_faces"][:, ::-1] if reverse else archive["cp_faces"]
+        influence_count = int(archive["knot_influence_num"])
+    with CPGEO(points, triangles, influence_count) as surface:
+        state = surface.snapshot()
+        numpy.testing.assert_array_equal(state.control_points, points)
+        numpy.testing.assert_array_equal(state.triangles, triangles)
+        nodes = state.reference_nodes
+        numpy.testing.assert_allclose(numpy.linalg.norm(nodes, axis=1), 1., atol=1e-12)
+        corners = nodes[triangles]
+        determinants = numpy.einsum("ij,ij->i", corners[:, 0], numpy.cross(
+            corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0]))
+        denominator = 1 + (corners[:, 0]*corners[:, 1]).sum(axis=1) + (
+            corners[:, 1]*corners[:, 2]).sum(axis=1) + (corners[:, 2]*corners[:, 0]).sum(axis=1)
+        areas = 2*numpy.arctan2(determinants, denominator)
+        assert areas.min() > 0
+        assert areas.max() < .1
+        sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2)
+        double_areas = numpy.linalg.norm(numpy.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0]), axis=1)
+        shape = numpy.square(sides).sum(axis=1) / (2*numpy.sqrt(3)*double_areas)
+        assert shape.mean() < (1.2 if fixture_name == "bending_cavity_sparse_reference.npz" else 1.5)
+        assert numpy.percentile(shape, 95) < (1.5 if fixture_name == "bending_cavity_sparse_reference.npz" else 2.)
+        assert abs(areas.sum() - 4*numpy.pi) < 1e-8
+
+        random_generator = numpy.random.default_rng(1713)
+        global_queries = random_generator.normal(size=(32768, 3))
+        global_queries /= numpy.linalg.norm(global_queries, axis=1)[:, None]
+        barycentric = numpy.array([[2/3, 1/6, 1/6], [1/6, 2/3, 1/6], [1/6, 1/6, 2/3]])
+        quadrature = numpy.einsum("qv,tvi->tqi", barycentric, corners).reshape(-1, 3)
+        quadrature /= numpy.linalg.norm(quadrature, axis=1)[:, None]
+        queries = numpy.vstack([global_queries, quadrature])
+        basis = surface.basis_reference(queries)
+        assert numpy.diff(basis.query_point_offsets).min() >= 3
+        effective = numpy.add.reduceat((basis.value > 1e-8).astype(int), basis.query_point_offsets[:-1].astype(numpy.intp))
+        assert effective.min() >= 3
+        position, first, second = surface.evaluate_reference(queries, 2)
+        assert numpy.isfinite(position).all() and numpy.isfinite(first).all() and numpy.isfinite(second).all()
+        normals = numpy.cross(first[:, :, 0], first[:, :, 1])
+        double_areas = numpy.linalg.norm(normals, axis=1)
+        assert (double_areas > 0).all()
+        normals /= double_areas[:, None]
+        metric = numpy.einsum("pim,pin->pmn", first, first)
+        curvature = numpy.einsum("pi,pijk->pjk", normals, second)
+        mean_curvature = (metric[:, 0, 0]*curvature[:, 1, 1] - 2*metric[:, 0, 1]*curvature[:, 0, 1] +
+                          metric[:, 1, 1]*curvature[:, 0, 0]) / (2*double_areas**2)
+        assert numpy.isfinite(mean_curvature).all()

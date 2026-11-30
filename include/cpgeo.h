@@ -121,8 +121,10 @@ extern "C"
         size_t m_fixed_count;
         bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
         double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
+        double m_min_triangle_angle_degrees; ///< Preferred minimum new-triangle angle in [0,60); relaxed for a valid seam.
+        double m_max_normal_angle_degrees; ///< Preferred adjacent normal-angle ceiling in [0,180]; relaxed for a valid seam.
     } cpgeo_symmetry_group;
-#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, false, {1.0, 0.3535533905932738, 0.24743582965269675}}
+#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, false, {1.0, 0.3535533905932738, 0.24743582965269675}, 0.1, 150.0}
 
     typedef struct cpgeo_mesh
     {
@@ -428,6 +430,8 @@ extern "C"
                                                   size_t p_periods, double *p_out_generator);
 
     /// Computes a stitched mesh for the specified mirror and rotation generators.
+    /// Dynamic programming enforces edge incidence, winding and normal compatibility.
+    /// Infeasible seams report CPGEO_NUMERICAL_FAILURE.
     /// @param[in] p_surface Source surface.
     /// @param[in] p_group Finite group generators, spacing, primary direction and fixed controls.
     /// @param[out] p_out_mesh Owned mesh and map. Release with cpgeo_symmetric_mesh_destroy.

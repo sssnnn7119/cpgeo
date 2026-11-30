@@ -65,7 +65,9 @@ def get_pe_imports(dll_path: Path) -> list[str]:
 
     for command in commands:
         try:
-            output = subprocess.check_output(command, stderr=subprocess.DEVNULL, text=True)
+            output = subprocess.check_output(
+                command, stderr=subprocess.DEVNULL, text=True
+            )
             break
         except (FileNotFoundError, subprocess.CalledProcessError):
             output = None
@@ -235,8 +237,23 @@ def compile_native(compile_mode: str):
     root = Path(__file__).resolve().parent
     build = root / "build/native"
     mode = compile_mode.capitalize()
-    _run_command(["cmake", "-S", str(root), "-B", str(build), f"-DCMAKE_BUILD_TYPE={mode}"], root)
-    _run_command(["cmake", "--build", str(build), "--config", mode, "--target", "cpgeo", "--parallel", "4"], root)
+    _run_command(
+        ["cmake", "-S", str(root), "-B", str(build), f"-DCMAKE_BUILD_TYPE={mode}"], root
+    )
+    _run_command(
+        [
+            "cmake",
+            "--build",
+            str(build),
+            "--config",
+            mode,
+            "--target",
+            "cpgeo",
+            "--parallel",
+            "4",
+        ],
+        root,
+    )
 
 
 def compile_mingw64(compile_mode: str):
@@ -254,9 +271,21 @@ def compile_mingw64(compile_mode: str):
     build = root / "build/mingw"
     mode = compile_mode.capitalize()
     toolchain = root / "cmake/toolchain-mingw-w64.cmake"
-    _run_command(["cmake", "-S", str(root), "-B", str(build), f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
-              f"-DCMAKE_BUILD_TYPE={mode}"], root)
-    _run_command(["cmake", "--build", str(build), "--target", "cpgeo", "--parallel", "4"], root)
+    _run_command(
+        [
+            "cmake",
+            "-S",
+            str(root),
+            "-B",
+            str(build),
+            f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
+            f"-DCMAKE_BUILD_TYPE={mode}",
+        ],
+        root,
+    )
+    _run_command(
+        ["cmake", "--build", str(build), "--target", "cpgeo", "--parallel", "4"], root
+    )
 
 
 if __name__ == "__main__":

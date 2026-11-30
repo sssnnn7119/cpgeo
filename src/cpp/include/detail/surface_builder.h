@@ -18,7 +18,7 @@ namespace cpgeo::detail
 {
     class SurfaceBuilder
     {
-    public:
+      public:
         /// Parameterizes the control mesh, preserving its control-point indices and consistent
         /// physical winding.
         ///
@@ -32,28 +32,28 @@ namespace cpgeo::detail
         [[nodiscard]] SurfaceState build(TriangleMesh p_control_mesh, const SurfaceOptions &p_options,
                                          SymmetryMap p_correspondence = {}) const;
 
-    private:
+      private:
         /// Checks that the supplied topology describes a connected, closed genus-zero mesh.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @throws std::invalid_argument The mesh fails the closed genus-zero topology checks.
         static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 
-        /// Parameterizes the control topology using overlapping charts, with a polar disk
-        /// fallback.
+        /// Parameterizes the topology using equatorial disk boundaries and overlapping harmonic charts.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @return One unit-sphere knot per control point and the matching oriented faces.
         [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &p_topology);
 
-        /// Finds a common boundary for a pair of disk charts.
+        /// Finds a near-half disk cut with a valid common equatorial boundary.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_seed Source vertex for the graph-distance partition.
         /// @return Disk membership and an ordered boundary, or an empty optional if no suitable
         ///     cut exists.
-        [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology);
+        [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology, Index p_seed);
 
-        /// Embeds the two disk charts on the unit sphere.
+        /// Places the shared boundary on the equator and solves the two hemisphere charts.
         ///
         /// @param[in] p_cut Disk membership and ordered boundary shared by the two charts.
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
@@ -75,8 +75,9 @@ namespace cpgeo::detail
         /// @param[in] p_initial_uv Starting chart coordinates for all vertices, including the
         ///     fixed boundary.
         /// @return UV coordinates in vertex order, preserving the fixed entries of initial_uv.
-        [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
-                                                                      std::vector<Point2> p_initial_uv);
+        [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(
+            const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
+            std::vector<Point2> p_initial_uv);
 
         /// Checks single coverage and reconciles reference orientation with physical winding.
         ///
@@ -84,8 +85,19 @@ namespace cpgeo::detail
         /// @param[in] p_triangles Face connectivity as zero-based vertex triples.
         /// @return Oriented knots and faces, or an empty optional if the coverage check fails.
         ///     A global chart reversal reflects the knots.
-        [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(std::vector<Point3> p_knots,
-                                                                               std::span<const Triangle> p_triangles);
+        [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(
+            std::vector<Point3> p_knots, std::span<const Triangle> p_triangles);
+
+        /// Alternates overlapping south and north harmonic solves using the sphere Z threshold.
+        /// The free sets are z < 0.7 and z > -0.7. Each CG solve converges independently.
+        /// Sweeps stop at relative shape-energy change 1e-4 or coordinate change 1e-8,
+        /// with a limit of 16 sweeps and the best harmonic shape retained.
+        ///
+        /// @param[in] p_nodes Valid initial unit-sphere embedding.
+        /// @param[in] p_topology Original oriented control connectivity.
+        /// @return Reference nodes after overlapping harmonic sweeps, with the original indexing.
+        [[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
+                                                                         const HalfEdgeMesh &p_topology);
 
         /// Computes support radii from neighboring knots.
         ///

@@ -33,7 +33,8 @@ class FitOptions(ctypes.Structure):
 class SymmetryGroup(ctypes.Structure):
     _fields_ = [("generators", Doubles), ("generator_count", Size), ("spacing", Double),
                 ("fixed_control_indices", Indices), ("fixed_count", Size), ("replicate_primary", ctypes.c_bool),
-                ("primary_direction", Double * 3)]
+                ("primary_direction", Double * 3), ("min_triangle_angle_degrees", Double),
+                ("max_normal_angle_degrees", Double)]
 
 
 class Mesh(ctypes.Structure):
@@ -689,7 +690,8 @@ def symmetry_rotation(axis="z", periods=2, point=None) -> numpy.ndarray:
     return result
 
 
-def surface_symmetry(handle, generators, spacing, fixed_indices, replicate_primary, primary_direction, apply):
+def surface_symmetry(handle, generators, spacing, fixed_indices, replicate_primary, primary_direction, apply,
+                     min_triangle_angle_degrees, max_normal_angle_degrees):
     """Call the native group preview or commit and copy the resulting mesh and shared map."""
     generators = array(generators)
     if generators.ndim != 3 or generators.shape[1:] != (4, 4) or len(generators) == 0:
@@ -701,7 +703,8 @@ def surface_symmetry(handle, generators, spacing, fixed_indices, replicate_prima
     if direction.shape != (3,):
         raise ValueError("Expected a three-component primary direction")
     group = SymmetryGroup(array_data_pointer(generators), len(generators), spacing,
-                          array_data_pointer(fixed), len(fixed), bool(replicate_primary), (Double * 3)(*direction))
+                          array_data_pointer(fixed), len(fixed), bool(replicate_primary), (Double * 3)(*direction),
+                          min_triangle_angle_degrees, max_normal_angle_degrees)
     if apply:
         _native_library.cpgeo_surface_symmetry_apply(handle, ctypes.byref(group))
         state = snapshot_create(handle)

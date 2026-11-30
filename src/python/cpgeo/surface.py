@@ -167,7 +167,8 @@ class CPGEO:
             )
 
     def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None, replicate_primary=False,
-                 primary_direction=(1., .3535533905932738, .24743582965269675), apply=False) -> capi.SymmetryProjection:
+                 primary_direction=(1., .3535533905932738, .24743582965269675), apply=False,
+                 min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.) -> capi.SymmetryProjection:
         """Preview or commit the stitched control mesh of a finite symmetry group.
 
         Args:
@@ -178,15 +179,21 @@ class CPGEO:
             replicate_primary: Copy primary fixed labels. The default validates the input fixed orbits.
             primary_direction: Interior ray selecting the retained side of each reflecting plane.
             apply: Publish the mesh, reference parameterization and correspondence on this surface.
+            min_triangle_angle_degrees: Preferred minimum new triangle angle, in [0, 60); relaxed for a valid seam.
+            max_normal_angle_degrees: Preferred adjacent normal angle, in [0, 180]; relaxed for a valid seam.
 
         Returns:
             Control points, triangles, (primary, image, transform) rows, shared homogeneous
             matrices and the number of leading fixed controls. Each output control occurs
             exactly once as an image.
+
+        Raises:
+            ValueError: The cut has no feasible manifold, normal-compatible seam.
         """
         with self._lock:
             return capi.surface_symmetry(self._handle, generators, seed_size, fixed_control_indices,
-                                         replicate_primary, primary_direction, apply)
+                                         replicate_primary, primary_direction, apply,
+                                         min_triangle_angle_degrees, max_normal_angle_degrees)
 
     def fit_spline_patches(self, tolerance=0.01, *, max_spans=64, target_nodes=64):
         from .bspline import BSplinePatches

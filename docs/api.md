@@ -159,6 +159,8 @@ typedef struct cpgeo_symmetry_group
     size_t m_fixed_count;
     bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
     double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
+    double m_min_triangle_angle_degrees; ///< Preferred minimum new-triangle angle in [0,60); relaxed for a valid seam.
+    double m_max_normal_angle_degrees; ///< Preferred adjacent normal-angle ceiling in [0,180]; relaxed for a valid seam.
 } cpgeo_symmetry_group;
 ```
 
@@ -173,6 +175,8 @@ typedef struct cpgeo_symmetry_group
 | `m_fixed_count` | `size_t` | 输入固定顶点数。 |
 | `m_replicate_primary` | `bool` | `false`（默认）校验固定点的完整对称轨道；`true` 从主区域复制固定标记。 |
 | `m_primary_direction` | `double[3]` | 相对群公共中心的内部方向，选择镜面的保留侧及基本区域。方向与其余群像须可区分。 |
+| `m_min_triangle_angle_degrees` | `double` | 新增缝合三角形的最小内角目标，默认 0.1°，取值 [0,60)。搜索优先满足目标，随后分级放宽以获取有效网格。 |
+| `m_max_normal_angle_degrees` | `double` | 新增接缝两侧相邻面的法向夹角目标上限，默认 150°，取值 [0,180]。搜索按平滑偏好和有效性分级选择候选。 |
 
 <a id="type-symmetry_map"></a>
 
@@ -505,7 +509,7 @@ CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* p_control_mesh,
     const cpgeo_surface_options* p_options, cpgeo_surface** p_out_surface);
 ```
 
-**功能**　从闭合、可球面参数化的控制网格建立曲面及其参考球参数化。
+**功能**　从闭合、可球面参数化的控制网格建立曲面及其参考球参数化。内核通过赤道公共边界和南北重叠调和图构建参考节点，随后计算近邻支撑半径与搜索索引。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -842,7 +846,7 @@ CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface* p_surface,
 
 ## 对称处理
 
-给定生成元后，内核枚举有限群，选取主区域的原控制点与完整原三角形。复制控制点时直接记录主点编号、目标点编号和变换编号。切割后的开放边界通过镜面三角带或周期边界链缝合，保留区域的原三角形连接在各副本中逐项保留。接缝带采用原控制点及其对称像补面。接缝带的标称单侧宽度为控制点间距的 0.18 倍，切缝两侧的控制点通过三角面相连。切缝判定距离为 `1e-8 × m_spacing`，覆盖镜面、扇区边界及旋转轴。位于切缝的输入点连同固定标记一起移除，严格模式校验其余固定点的轨道。预览和提交采用相同的曲面构造与对应表。
+给定生成元后，内核枚举有限群，选取主区域的原控制点与完整原三角形。复制控制点时直接记录主点编号、目标点编号和变换编号。切割后的开放边界通过镜面三角带或周期边界链缝合，保留区域的原三角形连接在各副本中逐项保留。接缝带采用原控制点及其对称像补面。接缝带的标称单侧宽度为控制点间距的 0.18 倍。搜索先尝试原宽度及其逐次减半值，再尝试 0.36、0.54、0.72 倍间距，适应重建后的曲折边界。主区域提取与缝合共同参与候选重试，切缝两侧的控制点通过三角面相连。切缝判定距离为 `1e-8 × m_spacing`，覆盖镜面、扇区边界及旋转轴。位于切缝的输入点连同固定标记一起移除，严格模式校验其余固定点的轨道。预览和提交采用相同的曲面构造与对应表。
 
 ### `cpgeo_symmetry_mirror_axis`
 
@@ -942,13 +946,18 @@ generators = [
     symmetry_mirror("xy", offset=40.),
     symmetry_rotation("z", periods=6),
 ]
-result = surface.symmetry(generators, seed_size=1., apply=True)
+result = surface.symmetry(
+    generators, seed_size=1., apply=True,
+    min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.,
+)
 
 oblique_plane = symmetry_mirror([1., 1., 0.], offset=2.)
 shifted_axis = symmetry_rotation([1., 2., 3.], periods=4, point=[2., -1., 0.])
 ```
 
 `symmetry_mirror` 的 `plane` 参数接受坐标平面名称或三分量法向，`offset` 始终采用沿单位法向的模型长度。`symmetry_rotation` 的 `axis` 参数接受轴名称或三分量方向，`point` 默认为原点。主区域由 `m_primary_direction` 指定。
+
+闭合流形、面绕序、正面积与新增接缝自交检查构成网格有效性条件。最小内角与相邻法向夹角采用度数单位，作为质量目标指导候选搜索。搜索先保留原端盖锐边并优先满足角度目标，随后分级放宽最小角和法向偏好，动态规划最小化所有新增三角形的累计畸变代价。单个三角形的形状质量为 `q = 4√3 A / (l₁²+l₂²+l₃²)`，累计代价为 `Σ(1/q²)`，其中 `A` 为面积、`lᵢ` 为边长。每个三角形都参与评分，长瘦面产生较大代价。条带同时记录边界位置与上一片三角形，评估相邻法向和闭环首尾关系；端盖共面段及交汇孔洞采用区间动态规划。候选生成阶段利用局部包围盒筛选并检查与已有面的相交，闭环相位逐一求解并按累计代价择优。固定控制点坐标逐值保留，跨切口的旧固定端盖连接优先复用，随后通过重缝候选处理其与新条带的相容性。主区域内部完整原面在各副本中逐项保留。条带与端部联合求解采用完整开放边界的区间动态规划回退。各阶段候选均通过拓扑、退化面和非相邻三角形相交检查。角度目标允许随搜索放宽，最终返回满足有效性条件的可行候选。原控制网格保留面的质量沿用输入。所有搜索阶段均缺少有效候选时返回 `CPGEO_NUMERICAL_FAILURE`，曲面保留调用前状态。
 
 ### `cpgeo_surface_symmetry_preview`
 

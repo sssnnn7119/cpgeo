@@ -444,10 +444,12 @@ struct SymmetryGroup
     std::vector<Index> m_fixed_control_indices;
     bool m_replicate_primary = false;
     Point3 m_primary_direction{1., .3535533905932738, .24743582965269675};
+    double m_min_triangle_angle_degrees = .1;
+    double m_max_normal_angle_degrees = 150.;
 };
 ```
 
-**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、固定标记复制策略和选定主区域的内部方向。内核生成元 `AffineTransform` 保存齐次矩阵的前三行。
+**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、固定标记复制策略、主区域内部方向以及新增接缝的质量目标。`m_min_triangle_angle_degrees` 为最小内角目标，默认 0.1°。`m_max_normal_angle_degrees` 为相邻法向夹角目标上限，默认 150°。角度目标用于分级优选，最终候选通过网格有效性条件验收。内核生成元 `AffineTransform` 保存齐次矩阵的前三行。
 
 <a id="type-symmetrymap"></a>
 
@@ -1330,7 +1332,7 @@ private:
 
     [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &p_topology);
 
-    [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology);
+    [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology, Index p_seed);
 
     [[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &p_cut,
                                                                       const HalfEdgeMesh &p_topology);
@@ -1342,6 +1344,9 @@ private:
 
     [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(std::vector<Point3> p_knots,
                                                                            std::span<const Triangle> p_triangles);
+
+    [[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
+                                                                   const HalfEdgeMesh &p_topology);
 
     [[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> p_knots,
                                                                         std::size_t p_influence_count);
@@ -1396,6 +1401,7 @@ private:
 | [`embed_polar_disk`](#fn-cpgeo-detail-surfacebuilder-embed-polar-disk) | 私有（`private`），静态（`static`） | 利用极区盘形参数图构造备用球面嵌入。 |
 | [`solve_harmonic_chart`](#fn-cpgeo-detail-surfacebuilder-solve-harmonic-chart) | 私有（`private`），静态（`static`） | 固定边界条件，求解自由顶点的调和 UV 坐标。 |
 | [`orient_reference_mesh`](#fn-cpgeo-detail-surfacebuilder-orient-reference-mesh) | 私有（`private`），静态（`static`） | 检查单次球面覆盖，协调参考域定向与物理绕序。 |
+| [`relax_hemisphere_charts`](#fn-cpgeo-detail-surfacebuilder-relax-hemisphere-charts) | 私有（`private`），静态（`static`） | 以球面 Z 坐标阈值交替求解南北重叠 harmonic 参数图。 |
 | [`compute_support_thresholds`](#fn-cpgeo-detail-surfacebuilder-compute-support-thresholds) | 私有（`private`），静态（`static`） | 以第 k 个最近邻确定每个控制节点的支撑半径。 |
 
 #### 网格校验与参考节点初始化
@@ -1430,7 +1436,18 @@ static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &p_topology);
 ```
 
-**功能**　用重叠调和参数图构建参考节点。参数图退化时采用极区盘形参数化。
+**功能**　通过赤道公共边界与南北重叠 harmonic 参数图建立参考节点。
+
+**流程**
+
+1. 闭合半边拓扑校验与 BFS 图距离分区。距离层按区域点数接近一半排序，必要时更换 BFS 起点。
+2. 单一闭环切口校验与实际盘形顶点集合重建。赤道上的三顶点面对应退化球面三角形，此类切口进入后续候选重试。
+3. 公共边界等角排列在赤道上；球极投影中的圆半径为 2，球面 Z 坐标为 0。
+4. 固定公共边界，分别求解南、北两张 harmonic 参数图。UV 方程采用无权图 Laplacian，对应边长平方弹簧能量；两半球独立求解并提升到对应半球。
+5. 按 `z < 0.7` 和 `z > -0.7` 交替选择自由点，固定另一端球冠，重新求解 harmonic 方程。重叠区参与两次求解。
+6. 逐轮评估参考三角形的平均形状畸变。形状相对变化阈值为 `1e-4`，坐标变化阈值为 `1e-8`，最多 16 轮，采用质量最好的有效 harmonic 结果。
+7. 逐面定向及总立体角 `4π` 验证。小规模特殊拓扑采用 harmonic 极区盘形备用嵌入。
+8. 按最终参考节点计算第 k 近邻弦长支撑半径，构建支撑域搜索索引。
 
 **所属类**　`cpgeo::detail::SurfaceBuilder`。
 
@@ -1451,7 +1468,7 @@ static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 ##### `split_into_disks`
 
 ```cpp
-[[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology);
+[[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology, Index p_seed);
 ```
 
 **功能**　在控制拓扑上寻找两个盘形参数区的公共边界。
@@ -1463,6 +1480,7 @@ static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_seed` | 输入 | `Index` | 图距离分区的 BFS 起点编号。 |
 
 **返回值**　`std::optional<DiskCut>`。分区及有序边界。划分失败返回空值。
 
@@ -1554,6 +1572,30 @@ static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 | `p_triangles` | 输入 | `std::span<const Triangle>` | 由三个零基顶点索引组成的三角面序列。 |
 
 **返回值**　`std::optional<TriangleMesh>`。定向后的节点和三角面。覆盖检查失败返回空值。
+
+<a id="fn-cpgeo-detail-surfacebuilder-relax-hemisphere-charts"></a>
+
+##### `relax_hemisphere_charts`
+
+```cpp
+[[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
+                                                               const HalfEdgeMesh &p_topology);
+```
+
+**功能**　南北交替进行重叠 harmonic 松弛。南侧自由集为 `z < 0.7`，北侧自由集为 `z > -0.7`，另一侧球冠提供固定边界。参数图使用相反球极，投影奇点位于求解边界上时采用轻微倾斜的球极。
+
+**所属类**　`cpgeo::detail::SurfaceBuilder`。
+
+**访问级别**　私有（`private`），静态（`static`）。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_nodes` | 输入 | `std::vector<Point3>` | 已通过定向及单覆盖校验的初始参考节点。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 原控制点索引及有向三角面连接。 |
+
+**迭代**　每次 harmonic 方程由 CG 求解到残差收敛。UV 步长回退用于保持参考面的方向及球面单覆盖。每轮按 `mean(1/q²)` 评估三角形形状，其中 `q = 4√3 A / Σl²`，`A` 为参考三角形弦平面面积、`l` 为弦边长。轮次终止使用形状变化或坐标变化，质量最好的 harmonic 结果作为输出。全部节点更新均来自 harmonic 方程。
+
+**返回值**　`std::vector<Point3>`。按原控制点索引排列的参考球节点。
 
 <a id="fn-cpgeo-detail-surfacebuilder-compute-support-thresholds"></a>
 
@@ -2400,7 +2442,7 @@ struct CuttingPlane
 | `p_center` | `const Point3 &` | 群的公共中心。 |
 | `p_direction` | `const Point3 &` | 主区域的内部方向。 |
 | `p_spacing` | `double` | 标称物理点间距。 |
-| `p_margin` | `double` | 保留边界距切缝的距离，失败重试可缩小。 |
+| `p_margin` | `double` | 保留边界距切缝的距离，失败重试先缩小，并追加有限次数的扩大带宽尝试。 |
 | `p_fixed_indices` | `std::span<const Index>` | 原网格的固定点编号，缝外固定点参与保留。 |
 
 **返回值**　`SymmetryPatch`，包含原控制点、完整原三角形、源编号及开放边界信息。
@@ -2409,17 +2451,77 @@ struct CuttingPlane
 
 ```cpp
 [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
-    std::span<const AffineTransform> p_group) const;
+    std::span<const AffineTransform> p_group, const StitchingLimits &p_limits) const;
 ```
 
-**功能**　复制 `p_patch` 的控制点及完整面。每个副本中顶点的编号由副本编号乘主区域点数加主点编号得到，对应关系在创建该顶点时写入。镜面补三角带，旋转缝合相邻有序边界，交汇孔洞采用已有边界点补面。连接关系完成后通过半边拓扑检验。
+**功能**　复制 `p_patch` 的控制点及完整面。每个副本中顶点的编号由副本编号乘主区域点数加主点编号得到，对应关系在创建该顶点时写入。镜面补三角带，旋转缝合相邻有序边界，交汇孔洞采用已有边界点补面。条带使用状态 `(第一条边界位置, 第二条边界位置, 上一片三角形)` 的动态规划，最小化所有新增三角形的累计畸变代价，同时校验面绕序、边的关联数和相邻法向。闭环分别枚举首片状态并校验末片与首片的法向，各可行边界配对及闭环相位逐一求解，以累计代价择优。共面端盖段及交汇孔洞采用区间动态规划。每个搜索阶段采用自己的角度偏好，最终验收依据闭合流形、面绕序、正面积及新增接缝自交检查。搜索首先保留原端盖的锐边特征，并限制光滑区域的新增法向反折，完成这一偏好下的边界宽度尝试后，再逐步放宽光滑区域的法向角度。目标阶段完成后，搜索依次放宽最小角和法向夹角偏好，持续通过拓扑与几何有效性检查。固定控制点坐标逐值保留，主区域内部原面逐项保留。跨切口的旧固定端盖连接优先复用，后续候选通过动态规划重缝该处。候选面利用 `StitchingContext` 的局部包围盒和已有面相交检查进行筛选。完整开放边界的区间动态规划处理条带与端部的联合连接。单个三角形质量为 `q = 4√3 A / (l₁²+l₂²+l₃²)`，累计代价为 `Σ(1/q²)`，每个候选面都参与评分。连接关系完成后通过半边拓扑、连通性、法向相容及非相邻三角形相交检验。可行路径为空时抛出 `NumericalError`，曲面保留提交前状态。
 
 | 参数 | C++ 类型 | 说明 |
 | --- | --- | --- |
 | `p_patch` | `const SymmetryPatch &` | 持有原网格连接的主区域。 |
 | `p_group` | `std::span<const AffineTransform>` | 各副本的变换，镜像副本调整面绕序。 |
+| `p_limits` | `const StitchingLimits &` | 本次缝合的角度阈值、平滑搜索偏好和原平面特征。 |
 
 **返回值**　`SymmetricMesh`，含闭合的候选网格与复制时生成的对应表。
+
+### `detail::StitchingLimits`
+
+[头文件](../src/cpp/include/types/stitching_limits.h)
+
+```cpp
+struct StitchingLimits
+{
+    double m_minimum_angle = 0.;
+    double m_normal_cosine = -1.;
+    bool m_prefer_smooth = false;
+    std::vector<PlanarSeamFeature> m_planar_features;
+    bool m_preserve_fixed_connectivity = true;
+};
+```
+
+**功能**　将用户角度选项转换为单次缝合所用的弧度和余弦值，供条带、孔洞及提交前校验共用。`m_minimum_angle` 为本阶段的内角偏好下限，`m_normal_cosine` 为本阶段的相邻法向余弦偏好。几何角度参数由 `SymmetryGroup` 提供。`m_prefer_smooth` 启用平滑优先搜索，`m_planar_features` 记录原端盖平面及已有锐边夹角。边界宽度包含标称值 0.18 倍间距、12 次减半值，以及 0.36、0.54、0.72 倍间距的扩大值。主区域提取和缝合共同参与候选重试。平滑搜索先完成全部边界宽度尝试，再进入全局法向阈值搜索，用户角度目标首先参与优选，随后分级放宽。`m_preserve_fixed_connectivity` 选择旧跨切口固定面连接的复用候选或重缝候选，固定点坐标由两类候选共同保持。最终阶段以正面积、有效拓扑和新增接缝自交检查进行验收。
+
+### `detail::StitchingContext`
+
+[头文件](../src/cpp/include/types/stitching_context.h)
+
+```cpp
+struct StitchingContext
+{
+    std::map<std::pair<Index, Index>, std::vector<Index>> m_incident_faces;
+    std::vector<Index> m_face_indices;
+    std::vector<std::array<double, 6>> m_face_bounds;
+};
+```
+
+**功能**　为单个条带或开放边界的动态规划保存已有网格的边关联表及局部碰撞候选。查询区域覆盖参与求解的全部边界顶点，各候选三角形复用相同的只读数据。
+
+| 字段 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `m_incident_faces` | `std::map<std::pair<Index, Index>, std::vector<Index>>` | 无向边的端点编号及已有相邻面编号。 |
+| `m_face_indices` | `std::vector<Index>` | 包围盒与当前缝合区域重叠的已有面编号。 |
+| `m_face_bounds` | `std::vector<std::array<double,6>>` | 与候选面编号一一对应的包围盒，每项依次保存最小 X/Y/Z 和最大 X/Y/Z。 |
+
+### `detail::PlanarSeamFeature`
+
+[头文件](../src/cpp/include/types/planar_seam_feature.h)
+
+```cpp
+struct PlanarSeamFeature
+{
+    Point3 m_normal{};
+    double m_offset = 0.;
+    double m_crease_cosine = 0.;
+};
+```
+
+**功能**　记录原控制网格的支撑平面及其相邻面的锐边特征，供缝合的平滑优先搜索使用。
+
+| 字段 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `m_normal` | `Point3` | 平面的有向单位法向。 |
+| `m_offset` | `double` | 平面方程 `dot(m_normal, point) = m_offset` 的常数项，单位沿用模型。 |
+| `m_crease_cosine` | `double` | 原平面与相邻面之间的最小法向余弦。平滑搜索据此保留已有锐边，参与用户法向目标的优先搜索。 |
 
 <a id="type-symmetrypatch"></a>
 
@@ -2432,6 +2534,7 @@ struct SymmetryPatch
 {
     TriangleMesh m_mesh;
     std::vector<Index> m_source_indices;
+    std::vector<Triangle> m_fixed_triangles;
     std::vector<std::array<Index, 3>> m_boundary_edges;
     std::vector<std::array<Index, 2>> m_corner_neighbors;
 };
@@ -2443,6 +2546,7 @@ struct SymmetryPatch
 | --- | --- | --- |
 | `m_mesh` | `TriangleMesh` | 主区域原控制点和完整原面。 |
 | `m_source_indices` | `std::vector<Index>` | 主区域顶点对应的源控制点编号。 |
+| `m_fixed_triangles` | `std::vector<Triangle>` | 已完整对称的输入固定面跨切缝时优先复用的连接，采用确定的副本编号。 |
 | `m_boundary_edges` | `std::vector<std::array<Index,3>>` | 有向边起点、终点、相邻群元素编号。 |
 | `m_corner_neighbors` | `std::vector<std::array<Index,2>>` | 原顶点邻域到达切割边界的记录，包含主顶点编号与相邻群元素编号。 |
 

@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "../types/surface_snapshot.h"
+#include "../types/stitching_limits.h"
 #include "../types/symmetric_mesh.h"
 #include "../types/symmetry_group.h"
 #include "../types/symmetry_patch.h"
@@ -67,8 +68,10 @@ namespace cpgeo::detail
         /// Copies source faces and records each primary/image relation during vertex creation.
         /// @param[in] p_patch Retained source topology and boundary edges.
         /// @param[in] p_group Group transformations for all copies.
+        /// @param[in] p_limits Angle bounds and source-feature search preference.
         /// @return Stitched mesh and correspondence in copy order.
         [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
-                                                    std::span<const AffineTransform> p_group) const;
+                                                    std::span<const AffineTransform> p_group,
+                                                    const StitchingLimits &p_limits) const;
     };
 } // namespace cpgeo::detail
