@@ -652,3 +652,17 @@ def test_reference_hemisphere_harmonic_covers_bending_surfaces(reverse, fixture_
         mean_curvature = (metric[:, 0, 0]*curvature[:, 1, 1] - 2*metric[:, 0, 1]*curvature[:, 0, 1] +
                           metric[:, 1, 1]*curvature[:, 0, 0]) / (2*double_areas**2)
         assert numpy.isfinite(mean_curvature).all()
+
+
+def test_bending_iteration18_symmetry_preserves_selected_mesh():
+    """Keep the saved solution while pruning duplicate and disconnected fallback candidates."""
+    from pathlib import Path
+    from cpgeo import symmetry_mirror
+
+    fixture = Path(__file__).parent / "data" / "bending_cavity_iteration18_symmetry.npz"
+    with numpy.load(fixture) as archive, CPGEO.load(fixture) as surface:
+        result = surface.symmetry([symmetry_mirror("xz"), symmetry_mirror("xy", 40.)],
+                                  seed_size=1., replicate_primary=True, apply=True)
+        numpy.testing.assert_array_equal(result.control_points, archive["expected_control_points"])
+        numpy.testing.assert_array_equal(result.triangles, archive["expected_triangles"])
+    check_orbits(result, 4)

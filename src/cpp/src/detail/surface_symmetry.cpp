@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -1465,6 +1466,9 @@ namespace cpgeo::detail
         {
             if (limits.m_minimum_angle != 0. || limits.m_normal_cosine > -1. + 1e-12 || limits.m_prefer_smooth)
                 throw;
+            // Closing each source boundary with a disk cannot join separate symmetry copies.
+            if (p_group.size() > 1 && (!limits.m_preserve_fixed_connectivity || p_patch.m_fixed_triangles.empty()))
+                throw;
             mesh = source_mesh;
             const auto loops = HalfEdgeMesh(mesh.m_vertices.size(), mesh.m_triangles).boundary_loops();
             for (const auto &loop : loops)
@@ -1515,6 +1519,8 @@ namespace cpgeo::detail
             // Fixed positions remain exact; crossing cap edges are reusable connectivity preferences.
             for (const bool preserve : {true, false})
             {
+                if (!preserve && p_options.m_fixed_control_indices.empty())
+                    continue;
                 limits.m_preserve_fixed_connectivity = preserve;
                 if (std::ranges::none_of(preferences, [&](const StitchingLimits &p_existing) {
                         return p_existing.m_minimum_angle == limits.m_minimum_angle &&
@@ -1535,9 +1541,11 @@ namespace cpgeo::detail
         add_preference(0., p_options.m_max_normal_angle_degrees, true);
         add_preference(0., std::max(150., p_options.m_max_normal_angle_degrees), false);
         add_preference(0., 180., false);
+        std::exception_ptr last_failure;
         for (std::size_t preference = 0; preference < preferences.size(); ++preference)
         {
             const auto &limits = preferences[preference];
+            std::set<std::vector<Index>> attempted_regions;
             const auto trial_count = seam_refinement_trials + seam_widening_trials;
             for (std::size_t trial = 0; trial < trial_count; ++trial)
             {
@@ -1551,18 +1559,26 @@ namespace cpgeo::detail
                 {
                     patch = extract_patch(p_source, group, center, direction, p_options.m_spacing, margin,
                                           p_options.m_fixed_control_indices);
+                    // The retained source indices determine this candidate's coordinates and topology.
+                    if (!attempted_regions.insert(patch.m_source_indices).second)
+                        continue;
                     result = copy_and_stitch(patch, group, limits);
                     accepted = true;
                     break;
                 }
                 catch (const NumericalError &)
                 {
-                    if (preference + 1 == preferences.size() && trial + 1 == trial_count)
-                        throw;
+                    last_failure = std::current_exception();
                 }
             }
             if (accepted)
                 break;
+        }
+        if (!accepted)
+        {
+            if (last_failure)
+                std::rethrow_exception(last_failure);
+            throw NumericalError("No valid symmetry candidate");
         }
         const auto &source = p_source.m_control_mesh;
         const double tolerance = p_options.m_spacing * 1e-8;
