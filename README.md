@@ -54,10 +54,21 @@ with CPGEO.load("surface.npz") as surface:
 CPGEO and MorphOpt geometry archives and rebuilds the reference parameterization.
 
 Python uses NumPy for C buffer layout and result ownership. Geometry operations
-run in the shared library. Use `surface.symmetry_mirror(plane="xz")` or
-`surface.symmetry_rotational(periods=4)` to preview the mesh and correspondence.
-Pass `apply=True` to rebuild the surface. `surface.snapshot()` copies the control
-mesh, reference nodes, support radii, symmetry groups and construction options.
+run in the shared library. Use the native generator helpers for mirrors and
+cyclic rotations, including offset planes and arbitrary rotation axes.
+
+```python
+from cpgeo import symmetry_mirror, symmetry_rotation
+
+generators = [symmetry_mirror("xz"), symmetry_rotation("z", periods=6)]
+result = surface.symmetry(generators, seed_size=1., apply=True)
+primary, image, transform = result.relations.T
+fixed_points = result.control_points[:result.fixed_count]
+```
+
+The default previews the stitched mesh. With `apply=True`, the surface snapshot
+also stores the correspondence and its shared table of 4 × 4 transformations.
+Each relation maps one primary control to its image using the indexed matrix.
 
 The position tolerance uses model units. STEP export interprets coordinates as
 millimetres. The Python exporter loads `cadquery-ocp` on the first export,

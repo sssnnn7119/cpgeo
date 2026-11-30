@@ -40,7 +40,6 @@ classDiagram
   - [BasisValue](#type-basisvalue)
     - [公有接口](#basis-value-public)
   - [SymmetryMap](#type-symmetrymap)
-    - [公有接口](#symmetry-map-public)
   - [NumericalError](#type-numericalerror)
     - [公有接口](#numericalerror-public)
 - [HalfEdgeMesh · 半边网格](#ref-half-edge-mesh)
@@ -72,7 +71,7 @@ classDiagram
 | [`SurfaceBuilder`](#section-builder) | [`DiskCut`](#type-detail-surfacebuilder-diskcut) |
 | [`SurfaceMapper`](#section-mapper) | [`EvaluationOrder`](#type-evaluationorder) |
 | [`SurfaceReconstructor`](#section-reconstructor) | [`Reconstruction`](#type-detail-reconstruction)、[`SmoothingPatch`](#type-detail-surfacereconstructor-smoothingpatch)、[`SplineTile`](#type-detail-surfacereconstructor-splinetile) |
-| [`SurfaceSymmetry`](#section-symmetry) | [`MirrorHalf`](#type-detail-surfacesymmetry-mirrorhalf)、[`RotationSector`](#type-detail-surfacesymmetry-rotationsector) |
+| [`SurfaceSymmetry`](#section-symmetry) | [`SymmetryPatch`](#type-symmetrypatch) |
 | [`SupportIndex`](#type-detail-supportindex) | [`SupportIndexImpl`](#ref-detail-support-index-impl)、[`SupportCell`](#type-detail-supportcell)、[`SurfaceState`](#type-detail-surfacestate) |
 
 <a id="types"></a>
@@ -84,7 +83,7 @@ classDiagram
 | 坐标与网格 | [坐标、索引与导数别名](#ref-types-coordinates)、[`TriangleMesh`](#type-trianglemesh)、[`MeshView`](#type-meshview)、[`SphereFrame`](#type-utils-sphereframe) |
 | 曲面构建与求值 | [`SurfaceOptions`](#type-surfaceoptions)、[`SurfaceSnapshot`](#type-surfacesnapshot)、[`EvaluationOrder`](#type-evaluationorder)、[`EvaluationResult`](#type-evaluationresult)、[`BasisValue`](#type-basisvalue) |
 | 采样与重建 | [`SamplingOptions`](#type-samplingoptions)、[`ReconstructionOptions`](#type-reconstructionoptions) |
-| 镜面与旋转对称 | [`MirrorPlane`](#type-mirrorplane)、[`SymmetryMirrorOptions`](#type-symmetrymirroroptions)、[`SymmetryRotationalOptions`](#type-symmetryrotationaloptions)、[`SymmetryMap`](#type-symmetrymap)、[`SymmetricMesh`](#type-symmetricmesh) |
+| 镜面与旋转对称 | [`SymmetryMap`](#type-symmetrymap)、[`SymmetricMesh`](#type-symmetricmesh)、[`SymmetryGroup`](#type-symmetrygroup) |
 | B 样条拟合 | [`FitOptions`](#type-fitoptions)、[`SplinePatch`](#type-splinepatch)、[`AxialChart`](#type-axialchart)、[`SplineFit`](#type-splinefit) |
 | 共轭梯度求解 | [`CsrMatrixView`](#type-utils-csrmatrixview)、[`CgOptions`](#type-utils-cgoptions)、[`CgStop`](#type-utils-cgstop)、[`CgResult`](#type-utils-cgresult) |
 | 内核异常 | [`NumericalError`](#type-numericalerror) |
@@ -134,6 +133,14 @@ using Triangle = std::array<Index, 3>;
 ```
 
 **功能**　同一网格中三个顶点的索引，排列顺序决定面绕序。
+
+#### `AffineTransform`
+
+```cpp
+using AffineTransform = std::array<double, 12>;
+```
+
+**功能**　按行存储物理空间的 3 × 4 仿射矩阵。前三列为线性部分，第四列为平移。
 
 <a id="type-firstderivative"></a>
 
@@ -425,114 +432,41 @@ struct ReconstructionOptions
 | `m_fit_controls` | `bool` | `true` 启用控制点匹配拟合。 |
 | `m_matching_alpha` | `double` | 控制点匹配的非负正则化权重。取 0 表示普通最小二乘。 |
 
-<a id="type-mirrorplane"></a>
+<a id="type-symmetrygroup"></a>
 
-### `MirrorPlane`
-
-[头文件](../src/cpp/include/types/mirror_plane.h)
+### `SymmetryGroup`
 
 ```cpp
-enum class MirrorPlane : std::int32_t
+struct SymmetryGroup
 {
-    xy = 0,
-    xz = 1,
-    yz = 2
+    std::vector<AffineTransform> m_generators;
+    double m_spacing = 1.;
+    std::vector<Index> m_fixed_control_indices;
+    bool m_replicate_primary = false;
+    Point3 m_primary_direction{1., .3535533905932738, .24743582965269675};
 };
 ```
 
-**功能**　枚举 `xy`、`xz`、`yz` 分别选择法向沿 Z、Y、X 轴的坐标平面。
-
-<a id="type-symmetrymirroroptions"></a>
-
-### `SymmetryMirrorOptions`
-
-[头文件](../src/cpp/include/types/symmetry_mirror_options.h)
-
-```cpp
-struct SymmetryMirrorOptions
-{
-    MirrorPlane m_plane = MirrorPlane::yz;
-    double m_plane_offset = 0.0;
-    bool m_keep_positive = true;
-};
-```
-
-**功能**　选择镜面位置和用于重建的物理半空间。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_plane` | `MirrorPlane` | 镜面基准坐标平面。 |
-| `m_plane_offset` | `double` | 沿基准平面正法向的偏移，采用模型单位。 |
-| `m_keep_positive` | `bool` | `true` 保留正侧，`false` 保留负侧。 |
-
-<a id="type-symmetryrotationaloptions"></a>
-
-### `SymmetryRotationalOptions`
-
-[头文件](../src/cpp/include/types/symmetry_rotational_options.h)
-
-```cpp
-struct SymmetryRotationalOptions
-{
-    std::size_t m_periods = 2;
-};
-```
-
-**功能**　指定绕物理 Z 轴重复的周期数。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_periods` | `std::size_t` | 一周的扇区数，相邻扇区角度为 2π/`m_periods`。 |
+**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、固定标记复制策略和选定主区域的内部方向。内核生成元 `AffineTransform` 保存齐次矩阵的前三行。
 
 <a id="type-symmetrymap"></a>
 
 ### `SymmetryMap`
 
-[头文件](../src/cpp/include/types/symmetry_map.h) · [实现](../src/cpp/src/types/symmetry_map.cpp)
-
 ```cpp
 struct SymmetryMap
 {
-    std::size_t m_column_count = 0;
-    std::vector<Index> m_control_point_indices;
-    [[nodiscard]] std::size_t row_count() const noexcept;
+    std::vector<std::array<Index, 3>> m_relations; ///< Primary, image, transform index.
+    std::vector<std::array<double, 16>> m_transforms; ///< Shared row-major homogeneous isometries.
+    std::size_t m_fixed_count = 0; ///< Fixed controls occupy [0, m_fixed_count).
 };
 ```
 
-**功能**　按组保存同一控制网格中的对称控制点索引。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_column_count` | `std::size_t` | 每组控制点数。镜面对称为 2，旋转对称等于周期数，空映射为 0。 |
-| `m_control_point_indices` | `std::vector<Index>` | 按行保存控制点编号，元素位置为组号乘列数加成员号。 |
-
-<a id="symmetry-map-public"></a>
-
-#### 公有接口
-
-<a id="fn-cpgeo-symmetrymap-row-count"></a>
-
-##### `row_count`
-
-```cpp
-[[nodiscard]] std::size_t row_count() const noexcept;
-```
-
-**功能**　按每组列数计算完整对称分组数。
-
-**所属类**　`cpgeo::SymmetryMap`。
-
-**访问级别**　公有（`public`）。
-
-**参数**　空参数列表。
-
-**返回值**　`std::size_t`。完整组数。空映射为 0。
+**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。
 
 <a id="type-symmetricmesh"></a>
 
 ### `SymmetricMesh`
-
-[头文件](../src/cpp/include/types/symmetric_mesh.h)
 
 ```cpp
 struct SymmetricMesh
@@ -542,12 +476,7 @@ struct SymmetricMesh
 };
 ```
 
-**功能**　同时持有候选对称网格和引用该网格的控制点对应表。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_mesh` | `TriangleMesh` | 本结果拥有的物理三角网格。 |
-| `m_correspondence` | `SymmetryMap` | 与本结果网格配套的控制点对应表。 |
+**功能**　同时持有物理网格和引用该网格的控制点对应表。固定控制点、自由控制点的编号均对应最终网格。
 
 <a id="type-fitoptions"></a>
 
@@ -887,13 +816,8 @@ public:
     [[nodiscard]] std::vector<Index> reconstruct(const ReconstructionOptions &p_options = {},
                                                  std::span<const Index> p_fixed_control_indices = {});
 
-    [[nodiscard]] SymmetricMesh symmetry_mirror_preview(const SymmetryMirrorOptions &p_options = {}) const;
-
-    void symmetry_mirror_apply(const SymmetryMirrorOptions &p_options = {});
-
-    [[nodiscard]] SymmetricMesh symmetry_rotational_preview(const SymmetryRotationalOptions &p_options = {}) const;
-
-    void symmetry_rotational_apply(const SymmetryRotationalOptions &p_options = {});
+    [[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
+    void symmetry_apply(const SymmetryGroup &p_options);
 
 private:
     class Impl;
@@ -924,10 +848,8 @@ private:
 | [`sample_mesh`](#fn-cpgeo-surface-sample-mesh) | 公有（`public`） | 把参考采样网格映射到物理空间。 |
 | [`reconstruct`](#fn-cpgeo-surface-reconstruct) | 公有（`public`） | 重建物理控制网格，保留指定控制点的精确物理位置并清空原对称组。 |
 | [`fit_spline_patches`](#fn-cpgeo-surface-fit-spline-patches) | 公有（`public`） | 在指定的采样位置公差内，以双三次 B 样条面片逼近曲面。 |
-| [`symmetry_mirror_preview`](#fn-cpgeo-surface-symmetry-mirror-preview) | 公有（`public`） | 按指定镜面和保留侧生成独立的预览。 |
-| [`symmetry_mirror_apply`](#fn-cpgeo-surface-symmetry-mirror-apply) | 公有（`public`） | 将镜面对称网格、对应的参考域与控制点分组一并提交。 |
-| [`symmetry_rotational_preview`](#fn-cpgeo-surface-symmetry-rotational-preview) | 公有（`public`） | 生成绕物理 Z 轴重复的扇区预览。 |
-| [`symmetry_rotational_apply`](#fn-cpgeo-surface-symmetry-rotational-apply) | 公有（`public`） | 以绕物理 Z 轴重复的扇区重建曲面，一并提交新参考域及周期对应表。 |
+| [`symmetry_preview`](#surface-symmetry-preview) | 公有 | 生成候选网格和对应表。 |
+| [`symmetry_apply`](#surface-symmetry-apply) | 公有 | 一次发布网格、参考参数化和对应表。 |
 
 #### 构造与生命周期
 
@@ -1264,85 +1186,25 @@ void replace_control_mesh(MeshView p_control_mesh);
 
 #### 对称预览与提交
 
-<a id="fn-cpgeo-surface-symmetry-mirror-preview"></a>
+<a id="surface-symmetry-preview"></a>
 
-##### `symmetry_mirror_preview`
-
-```cpp
-[[nodiscard]] SymmetricMesh symmetry_mirror_preview(const SymmetryMirrorOptions &p_options = {}) const;
-```
-
-**功能**　按指定镜面和保留侧生成独立的预览。
-
-**所属类**　`cpgeo::Surface`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
-
-**返回值**　`SymmetricMesh`。镜面对称物理网格及成对的控制点索引。
-
-<a id="fn-cpgeo-surface-symmetry-mirror-apply"></a>
-
-##### `symmetry_mirror_apply`
+##### `symmetry_preview`（公有）
 
 ```cpp
-void symmetry_mirror_apply(const SymmetryMirrorOptions &p_options = {});
+[[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
 ```
 
-**功能**　将镜面对称网格、对应的参考域与控制点分组一并提交。
+**功能**　以读锁生成独立的候选网格。`p_options` 为输入的有限群和固定点选项。返回值 `SymmetricMesh` 包含固定前缀、对应三元组与齐次矩阵。
 
-**所属类**　`cpgeo::Surface`。
+<a id="surface-symmetry-apply"></a>
 
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
-
-**返回值**　`void`。提交结果保存在当前曲面。
-
-<a id="fn-cpgeo-surface-symmetry-rotational-preview"></a>
-
-##### `symmetry_rotational_preview`
+##### `symmetry_apply`（公有）
 
 ```cpp
-[[nodiscard]] SymmetricMesh symmetry_rotational_preview(const SymmetryRotationalOptions &p_options = {}) const;
+void symmetry_apply(const SymmetryGroup &p_options);
 ```
 
-**功能**　生成绕物理 Z 轴重复的扇区预览。
-
-**所属类**　`cpgeo::Surface`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
-
-**返回值**　`SymmetricMesh`。独立的旋转对称物理网格及按周期分列的控制点分组。
-
-<a id="fn-cpgeo-surface-symmetry-rotational-apply"></a>
-
-##### `symmetry_rotational_apply`
-
-```cpp
-void symmetry_rotational_apply(const SymmetryRotationalOptions &p_options = {});
-```
-
-**功能**　以绕物理 Z 轴重复的扇区重建曲面，一并提交新参考域及周期对应表。
-
-**所属类**　`cpgeo::Surface`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
-
-**返回值**　`void`。提交结果保存在当前曲面。
+**功能**　以写锁构建并发布候选几何状态。`p_options` 与预览相同，返回类型为 `void`。已提交的网格和对应表可由 `snapshot()` 读取。
 
 <a id="section-impl"></a>
 
@@ -2448,272 +2310,141 @@ struct SplineTile
 
 <a id="type-detail-surfacesymmetry"></a>
 
-## `SurfaceSymmetry` · 镜面与旋转对称
+## `SurfaceSymmetry` · 对称处理
 
-[头文件](../src/cpp/include/detail/surface_symmetry.h)
-
-对称组件从曲面快照读取物理控制网格。切割以完整三角形为单位，保留侧使用原控制点。镜面操作反射半网格，沿两条边界环补三角带。旋转操作绕物理 Z 轴复制扇区，逐段缝合相邻边界链并封闭极区。两条路径均返回 [`SymmetricMesh`](#type-symmetricmesh)，供 `Surface` 预览或提交。
-
-
-<details>
-<summary>完整类声明</summary>
-
-```cpp
-class SurfaceSymmetry
-{
-public:
-    [[nodiscard]] SymmetricMesh mirror(const SurfaceSnapshot &p_source,
-                                       const SymmetryMirrorOptions &p_options) const;
-
-    [[nodiscard]] SymmetricMesh rotational(const SurfaceSnapshot &p_source,
-                                           const SymmetryRotationalOptions &p_options) const;
-
-private:
-
-    [[nodiscard]] static MirrorHalf extract_mirror_half(MeshView p_mesh, const SymmetryMirrorOptions &p_options);
-
-    [[nodiscard]] static SymmetricMesh reflect_and_stitch(const MirrorHalf &p_half,
-                                                          const SymmetryMirrorOptions &p_options);
-
-    [[nodiscard]] static RotationSector extract_rotation_sector(MeshView p_mesh,
-                                                                const SymmetryRotationalOptions &p_options);
-
-    [[nodiscard]] static SymmetricMesh rotate_and_stitch(const RotationSector &p_sector,
-                                                         const SymmetryRotationalOptions &p_options);
-};
-```
-
-</details>
+[头文件](../src/cpp/include/detail/surface_symmetry.h) · [实现](../src/cpp/src/detail/surface_symmetry.cpp)
 
 <a id="symmetry-public"></a>
 
 ### 公有接口
 
-| 成员函数 | 访问级别 | 用途 |
-| --- | --- | --- |
-| [`mirror`](#fn-cpgeo-detail-surfacesymmetry-mirror) | 公有（`public`） | 对保留半网格进行镜面反射。 |
-| [`rotational`](#fn-cpgeo-detail-surfacesymmetry-rotational) | 公有（`public`） | 绕物理 Z 轴重复一个基本扇区。 |
-
-#### 镜面裁切与拼合
-
-<a id="fn-cpgeo-detail-surfacesymmetry-mirror"></a>
-
-##### `mirror`
+#### `build_group`
 
 ```cpp
-[[nodiscard]] SymmetricMesh mirror(const SurfaceSnapshot &p_source,
-                                   const SymmetryMirrorOptions &p_options) const;
+[[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source, const SymmetryGroup &p_options) const;
 ```
 
-**功能**　对保留半网格进行镜面反射。
-
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　公有（`public`）。
+**功能**　对镜面、旋转和组合生成元求有限闭包。保留主区域的原控制点和完整三角形，按群元素复制。镜面两侧用三角带连接对应边，周期边界用有序边界链缝合，交汇处使用已有边界点封口。创建副本顶点的同时写入主点、目标点和变换编号。最终按固定前缀排列顶点，同步重编号三角面和对应三元组。输入固定点按 X 坐标排序，通过范围查找和三维距离核对验证固定轨道。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_source` | 输入 | `const SurfaceSnapshot &` | 提供原物理控制网格的曲面快照。 |
-| `p_options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
+| `p_source` | 输入 | `const SurfaceSnapshot &` | 原物理曲面。 |
+| `p_options` | 输入 | `const SymmetryGroup &` | 生成元、主区域和固定点选项。 |
 
-**返回值**　`SymmetricMesh`。对称物理网格及成对的控制点索引。
-
-[MirrorHalf](#type-detail-surfacesymmetry-mirrorhalf)
-
-#### 旋转扇区与周期接缝
-
-<a id="fn-cpgeo-detail-surfacesymmetry-rotational"></a>
-
-##### `rotational`
-
-```cpp
-[[nodiscard]] SymmetricMesh rotational(const SurfaceSnapshot &p_source,
-                                       const SymmetryRotationalOptions &p_options) const;
-```
-
-**功能**　绕物理 Z 轴重复一个基本扇区。
-
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_source` | 输入 | `const SurfaceSnapshot &` | 提供原物理控制网格的曲面快照。 |
-| `p_options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
-
-**返回值**　`SymmetricMesh`。周期物理网格及各周期之间的控制点分组。
-
-[RotationSector](#type-detail-surfacesymmetry-rotationsector)
+**返回值**　`SymmetricMesh`，包含成果网格和共享变换表。
 
 <a id="symmetry-private"></a>
 
 ### 私有函数
 
-| 成员函数 | 访问级别 | 用途 |
+<a id="type-cuttingplane"></a>
+
+#### 私有内部结构 `CuttingPlane`
+
+[声明](../src/cpp/include/detail/surface_symmetry.h) · [实现](../src/cpp/src/detail/surface_symmetry.cpp)
+
+```cpp
+struct CuttingPlane
+{
+    Point3 m_normal{1., 0., 0.};
+    double m_offset = 0.;
+    [[nodiscard]] double signed_distance(const Point3 &p_point) const noexcept;
+};
+```
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）内部结构。
+
+**功能**　表示物理空间中的有向切割平面，用于镜面、旋转和组合对称的主区域选取与切缝距离计算。平面方程为 `dot(m_normal, point) = m_offset`，正侧为保留侧。默认值表示通过原点、保留正 X 侧的 YZ 平面。
+
+| 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| [`extract_mirror_half`](#fn-cpgeo-detail-surfacesymmetry-extract-mirror-half) | 私有（`private`），静态（`static`） | 按镜面裁切物理网格。 |
-| [`reflect_and_stitch`](#fn-cpgeo-detail-surfacesymmetry-reflect-and-stitch) | 私有（`private`），静态（`static`） | 将保留侧与镜像侧沿接缝拼合，保持物理面绕序一致。 |
-| [`extract_rotation_sector`](#fn-cpgeo-detail-surfacesymmetry-extract-rotation-sector) | 私有（`private`），静态（`static`） | 提取一个基本旋转扇区。 |
-| [`rotate_and_stitch`](#fn-cpgeo-detail-surfacesymmetry-rotate-and-stitch) | 私有（`private`），静态（`static`） | 沿 Z 轴复制扇区并拼合相邻接缝，包括最后一个扇区与首扇区的接缝。 |
+| `m_normal` | `Point3` | 指向保留侧的单位法向。 |
+| `m_offset` | `double` | 沿该法向的有符号物理偏移。反选保留侧时，同时取反法向和偏移。 |
 
-#### 镜面裁切与拼合
+| 公有成员函数 | 输入 | 返回值与功能 |
+| --- | --- | --- |
+| `signed_distance` | `const Point3 &p_point`，物理点坐标。 | `double`，点到切割平面的有符号距离，保留侧取正。 |
 
-<a id="fn-cpgeo-detail-surfacesymmetry-extract-mirror-half"></a>
-
-##### `extract_mirror_half`
+#### `cutting_planes`（私有静态函数）
 
 ```cpp
-[[nodiscard]] static MirrorHalf extract_mirror_half(MeshView p_mesh, const SymmetryMirrorOptions &p_options);
+[[nodiscard]] static std::vector<CuttingPlane> cutting_planes(
+    std::span<const AffineTransform> p_group, const Point3 &p_center, const Point3 &p_direction);
 ```
 
-**功能**　以平均边长的 0.1 倍为初始切割间距，选取三个顶点均位于保留侧且超过间距的原始面。逐步缩小间距，直至保留网格具有一条简单边界环。
+**功能**　根据有限群 `p_group`、公共中心 `p_center` 和主区域内部方向 `p_direction` 构造有向边界平面。返回 `std::vector<CuttingPlane>`，其顺序对应各非恒等群元素。
 
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　私有（`private`），静态（`static`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_mesh` | 输入 | `MeshView` | 物理空间三角网格的只读视图。 |
-| `p_options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
-
-**返回值**　`MirrorHalf`。保留侧网格以及按局部顶点编号排列的有序边界环。
-
-<a id="fn-cpgeo-detail-surfacesymmetry-reflect-and-stitch"></a>
-
-##### `reflect_and_stitch`
+#### `active_boundaries`（私有静态函数）
 
 ```cpp
-[[nodiscard]] static SymmetricMesh reflect_and_stitch(const MirrorHalf &p_half,
-                                                      const SymmetryMirrorOptions &p_options);
+[[nodiscard]] static std::vector<char> active_boundaries(
+    std::span<const CuttingPlane> p_planes, const Point3 &p_direction);
 ```
 
-**功能**　按原顶点顺序复制半网格并反射坐标，反转副本的三角形绕序。每条边界边与镜像边之间补两个三角形，随后优化翻边。
+**功能**　在 `p_planes` 中识别主区域的实际边界，`p_direction` 为区域内部方向。返回 `std::vector<char>`，逐平面记录其边界标记。
 
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　私有（`private`），静态（`static`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_half` | 输入 | `const MirrorHalf &` | 保留侧的物理网格及其有序边界。 |
-| `p_options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
-
-**返回值**　`SymmetricMesh`。闭合物理网格及镜面对称对应表。
-
-#### 旋转扇区与周期接缝
-
-<a id="fn-cpgeo-detail-surfacesymmetry-extract-rotation-sector"></a>
-
-##### `extract_rotation_sector`
+#### `extract_patch`
 
 ```cpp
-[[nodiscard]] static RotationSector extract_rotation_sector(MeshView p_mesh,
-                                                            const SymmetryRotationalOptions &p_options);
+[[nodiscard]] SymmetryPatch extract_patch(const SurfaceSnapshot &p_source,
+    std::span<const AffineTransform> p_group, const Point3 &p_center, const Point3 &p_direction,
+    double p_spacing, double p_margin, std::span<const Index> p_fixed_indices) const;
 ```
 
-**功能**　按平均物理边长设置角度余量，比较多个起始角下由完整源三角形组成的连通扇区。优先考虑内部孔数量、两条边界链的节点数差及保留面积，利用旋转轴与源网格的交点确定两条链的端点。
+**功能**　按原网格的顶点及三角形连接选取主区域。记录被舍弃的三角形与保留区域之间的原边，作为缝合边界。切割边界的交汇信息由原顶点邻域确定。
 
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_source` | `const SurfaceSnapshot &` | 原曲面物理控制网格。 |
+| `p_group` | `std::span<const AffineTransform>` | 有限群变换，恒等变换位于首项。 |
+| `p_center` | `const Point3 &` | 群的公共中心。 |
+| `p_direction` | `const Point3 &` | 主区域的内部方向。 |
+| `p_spacing` | `double` | 标称物理点间距。 |
+| `p_margin` | `double` | 保留边界距切缝的距离，失败重试可缩小。 |
+| `p_fixed_indices` | `std::span<const Index>` | 原网格的固定点编号，缝外固定点参与保留。 |
 
-**访问级别**　私有（`private`），静态（`static`）。
+**返回值**　`SymmetryPatch`，包含原控制点、完整原三角形、源编号及开放边界信息。
 
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_mesh` | 输入 | `MeshView` | 物理空间三角网格的只读视图。 |
-| `p_options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
-
-**返回值**　`RotationSector`。扇区网格及其左右两条接缝的有序顶点索引。
-
-<a id="fn-cpgeo-detail-surfacesymmetry-rotate-and-stitch"></a>
-
-##### `rotate_and_stitch`
+#### `copy_and_stitch`
 
 ```cpp
-[[nodiscard]] static SymmetricMesh rotate_and_stitch(const RotationSector &p_sector,
-                                                     const SymmetryRotationalOptions &p_options);
+[[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
+    std::span<const AffineTransform> p_group) const;
 ```
 
-**功能**　按周期连续排列扇区副本，在每条右边界链与下一副本的左边界链之间添加三角带。缝合按相邻三角形的二面角与最小内角选择推进顺序，最后封闭极区并优化翻边。
+**功能**　复制 `p_patch` 的控制点及完整面。每个副本中顶点的编号由副本编号乘主区域点数加主点编号得到，对应关系在创建该顶点时写入。镜面补三角带，旋转缝合相邻有序边界，交汇孔洞采用已有边界点补面。连接关系完成后通过半边拓扑检验。
 
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_patch` | `const SymmetryPatch &` | 持有原网格连接的主区域。 |
+| `p_group` | `std::span<const AffineTransform>` | 各副本的变换，镜像副本调整面绕序。 |
 
-**访问级别**　私有（`private`），静态（`static`）。
+**返回值**　`SymmetricMesh`，含闭合的候选网格与复制时生成的对应表。
 
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_sector` | 输入 | `const RotationSector &` | 含左右有序接缝的基本扇区。 |
-| `p_options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
+<a id="type-symmetrypatch"></a>
 
-**返回值**　`SymmetricMesh`。闭合的周期物理网格及控制点对应表。
+### `detail::SymmetryPatch`
 
-### `detail::MeshCut`
-
-[头文件](../src/cpp/include/types/mesh_cut.h)
+[头文件](../src/cpp/include/types/symmetry_patch.h)
 
 ```cpp
-struct MeshCut
+struct SymmetryPatch
 {
     TriangleMesh m_mesh;
     std::vector<Index> m_source_indices;
-    std::vector<Index> m_local_indices;
+    std::vector<std::array<Index, 3>> m_boundary_edges;
+    std::vector<std::array<Index, 2>> m_corner_neighbors;
 };
 ```
 
-**功能**　保存由选定源三角形组成的紧凑网格及双向控制点索引。
+**功能**　持有主区域的原网格拓扑与边界信息。
 
-| 字段 | C++ 类型 | 含义与约定 |
+| 字段 | C++ 类型 | 说明 |
 | --- | --- | --- |
-| `m_mesh` | `TriangleMesh` | 使用局部顶点编号的切割结果。 |
-| `m_source_indices` | `std::vector<Index>` | 按局部编号查询源控制点编号。 |
-| `m_local_indices` | `std::vector<Index>` | 按源编号查询局部编号，切割范围外取 `-1`。 |
-
-<a id="type-detail-surfacesymmetry-mirrorhalf"></a>
-
-### `detail::MirrorHalf`
-
-[头文件](../src/cpp/include/types/mirror_half.h)
-
-```cpp
-struct MirrorHalf
-{
-    TriangleMesh m_mesh;
-    std::vector<Index> m_boundary_loop;
-};
-```
-
-**功能**　对称组件的内部裁切结果，记录镜面保留侧。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_mesh` | `TriangleMesh` | 本结果拥有的物理三角网格。 |
-| `m_boundary_loop` | `std::vector<Index>` | 保留半网格的有序边界环，采用局部顶点索引。 |
-
-<a id="type-detail-surfacesymmetry-rotationsector"></a>
-
-### `detail::RotationSector`
-
-[头文件](../src/cpp/include/types/rotation_sector.h)
-
-```cpp
-struct RotationSector
-{
-    TriangleMesh m_mesh;
-    std::vector<Index> m_left_seam;
-    std::vector<Index> m_right_seam;
-    double m_mean_edge_length = 0;
-};
-```
-
-**功能**　对称组件的私有单周期扇区，包含两条有序接缝。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_mesh` | `TriangleMesh` | 本结果拥有的物理三角网格。 |
-| `m_left_seam` | `std::vector<Index>` | 扇区左接缝顶点的有序局部索引。 |
-| `m_right_seam` | `std::vector<Index>` | 扇区右接缝顶点的有序局部索引。 |
-| `m_mean_edge_length` | `double` | 完整源网格的平均物理边长，用于极区封口。 |
+| `m_mesh` | `TriangleMesh` | 主区域原控制点和完整原面。 |
+| `m_source_indices` | `std::vector<Index>` | 主区域顶点对应的源控制点编号。 |
+| `m_boundary_edges` | `std::vector<std::array<Index,3>>` | 有向边起点、终点、相邻群元素编号。 |
+| `m_corner_neighbors` | `std::vector<std::array<Index,2>>` | 原顶点邻域到达切割边界的记录，包含主顶点编号与相邻群元素编号。 |
 
 <a id="section-search"></a>
 
@@ -3180,7 +2911,8 @@ void set_max_threads(std::size_t p_max_threads) noexcept;
 
 ```cpp
 [[nodiscard]] HalfEdgeMesh optimize_edge_flips(std::span<const Point3> p_vertices, HalfEdgeMesh p_topology,
-                                               std::size_t p_max_iterations, std::span<const Point3> p_reference_points = {});
+                                               std::size_t p_max_iterations, std::span<const Point3> p_reference_points = {},
+                                               std::size_t p_fixed_count = 0);
 ```
 
 **功能**　通过翻转内部边改善三角形质量。传入参考球坐标时校验替换面的参考绕序。
@@ -3193,6 +2925,7 @@ void set_max_threads(std::size_t p_max_threads) noexcept;
 | `p_topology` | 输入 | `HalfEdgeMesh` | 按值传入的半边拓扑，供局部翻边更新。 |
 | `p_max_iterations` | 输入 | `std::size_t` | 翻边迭代上限。 |
 | `p_reference_points` | 输入 | `std::span<const Point3>` | 与物理顶点逐一对应的可选参考球坐标，用于校验新面绕序。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 保护固定前缀内部的边。 |
 
 **返回值**　`HalfEdgeMesh`。完成翻边的拓扑，保留原顶点索引。
 
@@ -3246,3 +2979,74 @@ struct PatchEvaluation
 ```
 
 **功能**　记录单个面片参数点的位置与沿 U、V 方向的切向量。
+
+
+## 对称生成元公共函数
+
+[头文件](../src/cpp/include/utils/symmetry_generators.h) · [实现](../src/cpp/src/utils/symmetry_generators.cpp)
+
+以下函数位于 `cpgeo::utils`，返回行优先 `std::array<double,16>` 齐次变换，平移在第四列，最后一行为 [0,0,0,1]。内核归一化方向，检查有限系数。无效输入抛出 `std::invalid_argument`。
+
+### `symmetry_mirror_axis`
+
+```cpp
+[[nodiscard]] std::array<double, 16> symmetry_mirror_axis(std::size_t p_axis, double p_offset);
+```
+
+**功能**　生成坐标镜面的齐次反射矩阵。指定轴为镜面法向，X 对应 YZ 平面，Y 对应 XZ 平面，Z 对应 XY 平面。偏置为对应坐标分量的值。
+
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_axis` | `std::size_t` | 坐标方向编号，X 为 0，Y 为 1，Z 为 2。 |
+| `p_offset` | `double` | 平面坐标，单位为模型长度。 |
+
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。
+
+### `symmetry_mirror_plane`
+
+```cpp
+[[nodiscard]] std::array<double, 16> symmetry_mirror_plane(const Point3 &p_normal, double p_offset);
+```
+
+**功能**　生成任意平面的齐次反射矩阵。平面方程为 dot(unit(normal), position) = offset，输入法向在内核归一化。
+
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_normal` | `const Point3 &` | 有限、非零的法向 [3]。 |
+| `p_offset` | `double` | 沿单位法向从原点量取的有符号距离，单位为模型长度。 |
+
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。
+
+### `symmetry_rotation_axis`
+
+```cpp
+[[nodiscard]] std::array<double, 16> symmetry_rotation_axis(std::size_t p_axis, const Point3 &p_point,
+                                                              std::size_t p_periods);
+```
+
+**功能**　生成绕坐标轴方向旋转的一个周期。转角为 2π / p_periods，正向采用右手定则。轴上一点决定轴的位置。
+
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_axis` | `std::size_t` | 坐标方向编号，X 为 0，Y 为 1，Z 为 2。 |
+| `p_point` | `const Point3 &` | 旋转轴上一点的物理坐标，原点为 Point3{}。 |
+| `p_periods` | `std::size_t` | 整周等分数，至少为 2。 |
+
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。
+
+### `symmetry_rotation`
+
+```cpp
+[[nodiscard]] std::array<double, 16> symmetry_rotation(const Point3 &p_direction, const Point3 &p_point,
+                                                         std::size_t p_periods);
+```
+
+**功能**　生成绕任意物理轴旋转的一个周期。轴由方向和轴上一点确定，转角为 2π / p_periods，方向采用右手定则。
+
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_direction` | `const Point3 &` | 有限、非零的轴方向 [3]，内核自动归一化。 |
+| `p_point` | `const Point3 &` | 旋转轴上一点的物理坐标，原点为 Point3{}。 |
+| `p_periods` | `std::size_t` | 整周等分数，至少为 2。 |
+
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。

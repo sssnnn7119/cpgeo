@@ -93,25 +93,15 @@ namespace cpgeo
         m_state = m_builder.build(std::move(p_candidate.m_mesh), m_state.m_geometry.m_options,
                                 std::move(p_candidate.m_correspondence));
     }
-    SymmetricMesh Surface::symmetry_mirror_preview(const SymmetryMirrorOptions &p_options) const
+    SymmetricMesh Surface::symmetry_preview(const SymmetryGroup &p_options) const
     {
         const std::shared_lock lock(m_impl->m_state_mutex);
-        return m_impl->m_symmetry.mirror(m_impl->m_state.m_geometry, p_options);
+        return m_impl->m_symmetry.build_group(m_impl->m_state.m_geometry, p_options);
     }
-    void Surface::symmetry_mirror_apply(const SymmetryMirrorOptions &p_options)
+    void Surface::symmetry_apply(const SymmetryGroup &p_options)
     {
         const std::unique_lock lock(m_impl->m_state_mutex);
-        m_impl->apply_symmetry(m_impl->m_symmetry.mirror(m_impl->m_state.m_geometry, p_options));
-    }
-    SymmetricMesh Surface::symmetry_rotational_preview(const SymmetryRotationalOptions &p_options) const
-    {
-        const std::shared_lock lock(m_impl->m_state_mutex);
-        return m_impl->m_symmetry.rotational(m_impl->m_state.m_geometry, p_options);
-    }
-    void Surface::symmetry_rotational_apply(const SymmetryRotationalOptions &p_options)
-    {
-        const std::unique_lock lock(m_impl->m_state_mutex);
-        m_impl->apply_symmetry(m_impl->m_symmetry.rotational(m_impl->m_state.m_geometry, p_options));
+        m_impl->apply_symmetry(m_impl->m_symmetry.build_group(m_impl->m_state.m_geometry, p_options));
     }
 } // namespace cpgeo
 

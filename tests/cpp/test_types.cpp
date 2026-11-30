@@ -8,10 +8,7 @@
 int main()
 {
     cpgeo::SymmetryMap symmetry_map;
-    CHECK(symmetry_map.row_count() == 0);
-    symmetry_map.m_column_count = 3;
-    symmetry_map.m_control_point_indices = {0, 2, 4, 1, 3, 5};
-    CHECK(symmetry_map.row_count() == 2);
+    CHECK(symmetry_map.m_fixed_count == 0 && symmetry_map.m_relations.empty() && symmetry_map.m_transforms.empty());
 
     cpgeo::BasisValue basis;
     CHECK(basis.query_count() == 0 && basis.nonzero_count() == 0);

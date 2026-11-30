@@ -166,27 +166,27 @@ class CPGEO:
                 fixed_control_indices=fixed_control_indices,
             )
 
-    def symmetry_mirror(
-        self, plane="yz", plane_offset=0.0, keep_positive=True, *, apply=False
-    ):
-        with self._lock:
-            if not apply:
-                return capi.surface_symmetry_mirror_preview(
-                    self._handle, plane, plane_offset, keep_positive
-                )
-            capi.surface_symmetry_mirror_apply(
-                self._handle, plane, plane_offset, keep_positive
-            )
-            snapshot = self.snapshot()
-            return snapshot.control_points, snapshot.triangles, snapshot.correspondence
+    def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None, replicate_primary=False,
+                 primary_direction=(1., .3535533905932738, .24743582965269675), apply=False) -> capi.SymmetryProjection:
+        """Preview or commit the stitched control mesh of a finite symmetry group.
 
-    def symmetry_rotational(self, periods=2, *, apply=False):
+        Args:
+            generators: Physical mirror or rotation matrices with shape (N, 4, 4).
+                Build them with cpgeo.symmetry_mirror and cpgeo.symmetry_rotation.
+            seed_size: Physical control spacing near the cut.
+            fixed_control_indices: Prescribed controls in source numbering. Sites on the cutting seam are discarded.
+            replicate_primary: Copy primary fixed labels. The default validates the input fixed orbits.
+            primary_direction: Interior ray selecting the retained side of each reflecting plane.
+            apply: Publish the mesh, reference parameterization and correspondence on this surface.
+
+        Returns:
+            Control points, triangles, (primary, image, transform) rows, shared homogeneous
+            matrices and the number of leading fixed controls. Each output control occurs
+            exactly once as an image.
+        """
         with self._lock:
-            if not apply:
-                return capi.surface_symmetry_rotational_preview(self._handle, periods)
-            capi.surface_symmetry_rotational_apply(self._handle, periods)
-            snapshot = self.snapshot()
-            return snapshot.control_points, snapshot.triangles, snapshot.correspondence
+            return capi.surface_symmetry(self._handle, generators, seed_size, fixed_control_indices,
+                                         replicate_primary, primary_direction, apply)
 
     def fit_spline_patches(self, tolerance=0.01, *, max_spans=64, target_nodes=64):
         from .bspline import BSplinePatches

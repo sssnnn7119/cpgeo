@@ -13,7 +13,7 @@
 | 类别 | 类型 |
 | --- | --- |
 | 曲面基础类型 | [`cpgeo_mesh`](#type-mesh)、[`cpgeo_surface`](#type-surface)、[`cpgeo_status`](#type-status)、[`cpgeo_surface_options`](#type-surface_options)、[`cpgeo_snapshot`](#type-snapshot) |
-| 对称处理 | [`cpgeo_symmetry_mirror_options`](#type-symmetry_mirror_options)、[`cpgeo_symmetry_rotational_options`](#type-symmetry_rotational_options)、[`cpgeo_symmetry_map`](#type-symmetry_map)、[`cpgeo_symmetric_mesh`](#type-symmetric_mesh) |
+| 对称处理 | [`cpgeo_axis`](#type-axis)、[`cpgeo_symmetry_group`](#type-symmetry_group)、[`cpgeo_symmetry_map`](#type-symmetry_map)、[`cpgeo_symmetric_mesh`](#type-symmetric_mesh) |
 | 曲面求值与基函数权重 | [`cpgeo_evaluation_result`](#type-evaluation_result)、[`cpgeo_basis_order`](#type-basis_order)、[`cpgeo_basis_value`](#type-basis_value) |
 | 网格采样与曲面重建 | [`cpgeo_sampling_options`](#type-sampling_options)、[`cpgeo_reconstruction_options`](#type-reconstruction_options) |
 | B 样条拟合 | [`cpgeo_fit_options`](#type-fit_options)、[`cpgeo_spline_patch`](#type-spline_patch)、[`cpgeo_axial_chart`](#type-axial_chart)、[`cpgeo_spline_fit`](#type-spline_fit) |
@@ -130,84 +130,95 @@ typedef struct cpgeo_snapshot {
 
 ### 对称处理
 
-<a id="type-symmetry_mirror_options"></a>
+<a id="type-axis"></a>
 
-#### `cpgeo_symmetry_mirror_options`　镜面对称选项
+#### `cpgeo_axis`　坐标轴
 
 ```c
-enum { CPGEO_PLANE_XY = 0, CPGEO_PLANE_XZ = 1, CPGEO_PLANE_YZ = 2 };
-typedef struct cpgeo_symmetry_mirror_options {
-    int32_t m_plane;
-    double m_plane_offset;
-    int32_t m_keep_positive; /* 1 retains the positive side, 0 the negative */
-} cpgeo_symmetry_mirror_options;
-#define CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT {CPGEO_PLANE_YZ, 0.0, 1}
+typedef enum cpgeo_axis
+{
+    CPGEO_AXIS_X = 0,
+    CPGEO_AXIS_Y = 1,
+    CPGEO_AXIS_Z = 2
+} cpgeo_axis;
 ```
 
-定义物理空间中的镜面位置和保留侧。
+**功能**　指定镜面法向或旋转轴的坐标方向。对应枚举值为 X、Y、Z 正方向。
+
+<a id="type-symmetry_group"></a>
+
+#### `cpgeo_symmetry_group`　有限对称群
+
+```c
+typedef struct cpgeo_symmetry_group
+{
+    const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
+    size_t m_generator_count;
+    double m_spacing; ///< Control spacing in model units.
+    const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Seam sites and their labels are discarded.
+    size_t m_fixed_count;
+    bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
+    double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
+} cpgeo_symmetry_group;
+```
+
+**功能**　用一组物理空间等距变换指定镜面、旋转或其组合。可用 `CPGEO_SYMMETRY_GROUP_INIT` 初始化，再填写生成元数组及其长度。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `m_plane` | `int32_t` | 镜面方向，可取 `CPGEO_PLANE_XY`、`CPGEO_PLANE_XZ` 或 `CPGEO_PLANE_YZ`（默认）。 |
-| `m_plane_offset` | `double` | 镜面沿正法向的偏移量，默认 0，采用模型单位。例如 YZ 镜面的位置为 `x = m_plane_offset`。 |
-| `m_keep_positive` | `int32_t` | 镜面的保留侧。1 保留正侧（默认），0 保留负侧。 |
-
-<a id="type-symmetry_rotational_options"></a>
-
-#### `cpgeo_symmetry_rotational_options`　旋转对称选项
-
-```c
-typedef struct cpgeo_symmetry_rotational_options {
-    size_t m_periods; /* rotation about the physical Z axis */
-} cpgeo_symmetry_rotational_options;
-#define CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT {2}
-```
-
-指定绕物理 Z 轴的旋转周期数。
-
-| 字段 | C 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_periods` | `size_t` | 一周的旋转周期数，默认 2。相邻周期之间的转角为 `360° / m_periods`。 |
+| `m_generators` | `const double*` | 行优先数组 `[m_generator_count,4,4]`。矩阵左乘齐次列向量，最后一行为 `[0,0,0,1]`。平移列给出偏置镜面或偏置旋转轴的位置。 |
+| `m_generator_count` | `size_t` | 输入矩阵数，至少为 1。所有生成元的复合须形成有限群，当前支持上限为 1024 个群元素。 |
+| `m_spacing` | `double` | 正的标称控制点间距，单位为模型长度，用于选择接缝带和匹配重合顶点。 |
+| `m_fixed_control_indices` | `const int32_t*` | 源网格固定顶点编号，按调用方指定的顺序排列。空集合可传 `NULL`。 |
+| `m_fixed_count` | `size_t` | 输入固定顶点数。 |
+| `m_replicate_primary` | `bool` | `false`（默认）校验固定点的完整对称轨道；`true` 从主区域复制固定标记。 |
+| `m_primary_direction` | `double[3]` | 相对群公共中心的内部方向，选择镜面的保留侧及基本区域。方向与其余群像须可区分。 |
 
 <a id="type-symmetry_map"></a>
 
-#### `cpgeo_symmetry_map`　对称对应表
+#### `cpgeo_symmetry_map`　控制点对应关系
 
 ```c
-typedef struct cpgeo_symmetry_map {
-    size_t m_row_count;
-    size_t m_column_count;        /* 2 for mirror, m_periods for rotation, 0 if absent */
-    const int32_t* m_control_point_indices; /* [group,member], indexes m_vertices of the associated control m_mesh */
+typedef struct cpgeo_symmetry_map
+{
+    size_t m_relation_count;
+    const int32_t *m_relations; ///< [m_relation_count,3]: primary, image, transform. Rows group by primary, then transform index.
+    size_t m_transform_count;
+    const double *m_transforms; ///< [m_transform_count,4,4], row-major, identity first.
+    size_t m_fixed_count; ///< Leading fixed vertices in the associated mesh.
 } cpgeo_symmetry_map;
 ```
 
-每行记录一组对称控制点。在曲面快照中，控制点编号引用 `cpgeo_snapshot.m_control_mesh` 的顶点。对称预览中的编号引用 `cpgeo_symmetric_mesh.m_mesh` 的顶点。
+**功能**　描述从主控制点到各对称像的群作用。所有索引均引用结果网格。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `m_row_count` | `size_t` | 对称分组数。 |
-| `m_column_count` | `size_t` | 每组控制点数。镜面对称为 2，旋转对称为 `periods`，空分组为 0。 |
-| `m_control_point_indices` | `const int32_t*` | 形状为 `[m_row_count,m_column_count]`。第 g 组第 m 个成员的控制点编号为 `m_control_point_indices[g * m_column_count + m]`，组号和成员号均从 0 开始。 |
+| `m_relation_count` | `size_t` | 对应表行数，等于主控制点数乘以群阶。 |
+| `m_relations` | `const int32_t*` | 整数数组 `[m_relation_count,3]`，三列依次为主点编号、目标点编号、矩阵编号。按主点分组，组内按矩阵编号递增排列。 |
+| `m_transform_count` | `size_t` | 去重后的群元素数。单个镜面为 2，单个 n 重旋转为 n。 |
+| `m_transforms` | `const double*` | 行优先数组 `[m_transform_count,4,4]`。第 0 项为恒等矩阵。 |
+| `m_fixed_count` | `size_t` | 输出顶点的固定前缀长度，固定顶点编号为 `[0,m_fixed_count)`。 |
 
-例如，镜面对称表中的一行 `{7, 19}` 表示该控制网格中 7 号和 19 号控制点互为镜像。
+例如 `(7,19,2)` 表示 `[x19,y19,z19,1]ᵀ = T[2] · [x7,y7,z7,1]ᵀ`。每个目标编号恰好出现一次，对应表行数等于输出顶点数。每个群元素在矩阵表中只占一项。
 
 <a id="type-symmetric_mesh"></a>
 
 #### `cpgeo_symmetric_mesh`　对称预览结果
 
 ```c
-typedef struct cpgeo_symmetric_mesh {
+typedef struct cpgeo_symmetric_mesh
+{
     cpgeo_mesh m_mesh;
     cpgeo_symmetry_map m_correspondence;
 } cpgeo_symmetric_mesh;
 ```
 
-由 `cpgeo_surface_symmetry_mirror_preview` 或 `cpgeo_surface_symmetry_rotational_preview` 创建，通过 `cpgeo_symmetric_mesh_destroy` 释放。
+**功能**　持有候选物理网格和引用该网格的对应表。两个成员及其数组由顶层预览对象共同持有。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `m_mesh` | `cpgeo_mesh` | 候选对称控制网格，顶点采用物理坐标。 |
-| `m_correspondence` | `cpgeo_symmetry_map` | 预览网格的对称对应表。 |
+| `m_mesh` | `cpgeo_mesh` | 固定顶点在前的三角网格，镜像副本采用与源曲面一致的物理绕序。 |
+| `m_correspondence` | `cpgeo_symmetry_map` | 该网格的对应三元组、共享齐次变换和固定前缀长度。 |
 
 ### 曲面求值与基函数权重
 
@@ -831,71 +842,145 @@ CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface* p_surface,
 
 ## 对称处理
 
-### `cpgeo_surface_symmetry_mirror_preview`
+给定生成元后，内核枚举有限群，选取主区域的原控制点与完整原三角形。复制控制点时直接记录主点编号、目标点编号和变换编号。切割后的开放边界通过镜面三角带或周期边界链缝合，保留区域的原三角形连接在各副本中逐项保留。接缝带采用原控制点及其对称像补面。接缝带的标称单侧宽度为控制点间距的 0.18 倍，切缝两侧的控制点通过三角面相连。切缝判定距离为 `1e-8 × m_spacing`，覆盖镜面、扇区边界及旋转轴。位于切缝的输入点连同固定标记一起移除，严格模式校验其余固定点的轨道。预览和提交采用相同的曲面构造与对应表。
+
+### `cpgeo_symmetry_mirror_axis`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface* p_surface,
-    const cpgeo_symmetry_mirror_options* p_options, const cpgeo_symmetric_mesh** p_out_mesh);
+CPGEO_API cpgeo_status cpgeo_symmetry_mirror_axis(cpgeo_axis p_axis, double p_offset,
+                                                     double *p_out_generator);
 ```
 
-**功能**　沿指定镜面生成独立的对称预览网格和对称对应表。按指定侧保留完整控制三角形，复制并反射保留侧控制点，沿两条边界环补三角带。对应表的两列依次为保留侧和反射侧的控制点索引。
+**功能**　生成坐标镜面的齐次反射矩阵。指定轴为镜面法向，X 对应 YZ 平面，Y 对应 XZ 平面，Z 对应 XY 平面。偏置为对应坐标分量的值。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_surface` | 输入 | `const cpgeo_surface*` | 供本次预览读取的曲面句柄。 |
-| `p_options` | 输入 | `const cpgeo_symmetry_mirror_options*` | 镜面对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT` 的默认值。 |
-| `p_out_mesh` | 输出 | `const cpgeo_symmetric_mesh**` | 接收库分配的只读预览结果。对应表中的索引引用预览网格，使用 `cpgeo_symmetric_mesh_destroy` 释放。 |
+| `p_axis` | 输入 | `cpgeo_axis` | 镜面法向所属坐标轴。 |
+| `p_offset` | 输入 | `double` | 平面坐标，单位为模型长度。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_symmetry_mirror_apply`
+### `cpgeo_symmetry_mirror_plane`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_apply(cpgeo_surface* p_surface,
-    const cpgeo_symmetry_mirror_options* p_options);
+CPGEO_API cpgeo_status cpgeo_symmetry_mirror_plane(const double *p_normal, double p_offset,
+                                                      double *p_out_generator);
 ```
 
-**功能**　沿指定镜面重建并提交控制网格。提交后的对称对应表可通过 `cpgeo_snapshot_create` 读取。
+**功能**　生成任意平面的齐次反射矩阵。平面方程为 dot(unit(normal), position) = offset，输入法向在内核归一化。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。 |
-| `p_options` | 输入 | `const cpgeo_symmetry_mirror_options*` | 镜面对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT` 的默认值。 |
+| `p_normal` | 输入 | `const double*` | 有限、非零的法向 [3]。 |
+| `p_offset` | 输入 | `double` | 沿单位法向从原点量取的有符号距离，单位为模型长度。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_symmetry_rotational_preview`
+### `cpgeo_symmetry_rotation_axis`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_surface* p_surface,
-    const cpgeo_symmetry_rotational_options* p_options, const cpgeo_symmetric_mesh** p_out_mesh);
+CPGEO_API cpgeo_status cpgeo_symmetry_rotation_axis(cpgeo_axis p_axis, const double *p_point,
+                                                        size_t p_periods, double *p_out_generator);
 ```
 
-**功能**　绕物理 Z 轴按指定周期数生成独立的对称预览网格和对称对应表。选取完整控制三角形组成的基本扇区，按周期顺序旋转复制，通过三角带缝合相邻扇区并封闭极区。对应表的每行给出同一控制点在各周期的索引。
+**功能**　生成绕坐标轴方向旋转的一个周期。转角为 2π / p_periods，正向采用右手定则。轴上一点决定轴的位置。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_surface` | 输入 | `const cpgeo_surface*` | 供本次预览读取的曲面句柄。 |
-| `p_options` | 输入 | `const cpgeo_symmetry_rotational_options*` | 旋转对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT` 的默认值。 |
-| `p_out_mesh` | 输出 | `const cpgeo_symmetric_mesh**` | 接收库分配的只读预览结果。对应表中的索引引用预览网格，使用 `cpgeo_symmetric_mesh_destroy` 释放。 |
+| `p_axis` | 输入 | `cpgeo_axis` | 旋转轴的正方向。 |
+| `p_point` | 输入 | `const double*` | 旋转轴上一点的物理坐标 [3]，NULL 选取原点。 |
+| `p_periods` | 输入 | `size_t` | 整周等分数，至少为 2。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_symmetry_rotational_apply`
+### `cpgeo_symmetry_rotation`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_apply(cpgeo_surface* p_surface,
-    const cpgeo_symmetry_rotational_options* p_options);
+CPGEO_API cpgeo_status cpgeo_symmetry_rotation(const double *p_direction, const double *p_point,
+                                                  size_t p_periods, double *p_out_generator);
 ```
 
-**功能**　绕物理 Z 轴按指定周期数重建并提交控制网格。提交后的对称对应表可通过 `cpgeo_snapshot_create` 读取。
+**功能**　生成绕任意物理轴旋转的一个周期。轴由方向和轴上一点确定，转角为 2π / p_periods，方向采用右手定则。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。 |
-| `p_options` | 输入 | `const cpgeo_symmetry_rotational_options*` | 旋转对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT` 的默认值。 |
+| `p_direction` | 输入 | `const double*` | 有限、非零的轴方向 [3]，内核自动归一化。 |
+| `p_point` | 输入 | `const double*` | 旋转轴上一点的物理坐标 [3]，NULL 选取原点。 |
+| `p_periods` | 输入 | `size_t` | 整周等分数，至少为 2。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
+
+辅助函数返回单个生成元。多个生成元按 [N,4,4] 连续排列后交给对称接口，内核计算其复合变换。
+
+```c
+double generators[3][16];
+cpgeo_status status = cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Y, 0., generators[0]);
+if (status != CPGEO_OK) return status;
+status = cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Z, 40., generators[1]);
+if (status != CPGEO_OK) return status;
+status = cpgeo_symmetry_rotation_axis(CPGEO_AXIS_Z, NULL, 6, generators[2]);
+if (status != CPGEO_OK) return status;
+
+cpgeo_symmetry_group group = CPGEO_SYMMETRY_GROUP_INIT;
+group.m_generators = &generators[0][0];
+group.m_generator_count = 3;
+group.m_spacing = 1.;
+return cpgeo_surface_symmetry_apply(surface, &group);
+```
+
+Python 辅助函数调用相同的 C 接口，返回独立 NumPy 矩阵。
+
+```python
+from cpgeo import symmetry_mirror, symmetry_rotation
+
+generators = [
+    symmetry_mirror("xz"),
+    symmetry_mirror("xy", offset=40.),
+    symmetry_rotation("z", periods=6),
+]
+result = surface.symmetry(generators, seed_size=1., apply=True)
+
+oblique_plane = symmetry_mirror([1., 1., 0.], offset=2.)
+shifted_axis = symmetry_rotation([1., 2., 3.], periods=4, point=[2., -1., 0.])
+```
+
+`symmetry_mirror` 的 `plane` 参数接受坐标平面名称或三分量法向，`offset` 始终采用沿单位法向的模型长度。`symmetry_rotation` 的 `axis` 参数接受轴名称或三分量方向，`point` 默认为原点。主区域由 `m_primary_direction` 指定。
+
+### `cpgeo_surface_symmetry_preview`
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_preview(const cpgeo_surface *p_surface,
+    const cpgeo_symmetry_group *p_group, const cpgeo_symmetric_mesh **p_out_mesh);
+```
+
+**功能**　生成独立的候选网格和对应表，曲面保持调用前的状态。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 源曲面句柄。 |
+| `p_group` | 输入 | `const cpgeo_symmetry_group*` | 有限群生成元、主区域方向、控制点间距及固定点策略。 |
+| `p_out_mesh` | 输出 | `const cpgeo_symmetric_mesh**` | 接收库分配的预览结果。通过 `cpgeo_symmetric_mesh_destroy` 释放。失败值为 `NULL`。 |
+
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。
+
+### `cpgeo_surface_symmetry_apply`
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_apply(cpgeo_surface *p_surface, const cpgeo_symmetry_group *p_group);
+```
+
+**功能**　一次提交控制网格、参考参数化和控制点对应关系。更新后的网格及对应表由 `cpgeo_snapshot_create` 读取。失败保留原曲面。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_surface` | 输入/输出 | `cpgeo_surface*` | 接收新几何状态的曲面句柄。 |
+| `p_group` | 输入 | `const cpgeo_symmetry_group*` | 同预览接口的群参数。 |
+
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。
 
 ### `cpgeo_symmetric_mesh_destroy`
 
@@ -907,7 +992,7 @@ CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* p_mesh);
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_mesh` | 输入 | `const cpgeo_symmetric_mesh*` | 由 `cpgeo_surface_symmetry_mirror_preview` 或 `cpgeo_surface_symmetry_rotational_preview` 返回的顶层预览结果。接受 `NULL`。 |
+| `p_mesh` | 输入 | `const cpgeo_symmetric_mesh*` | 由 `cpgeo_surface_symmetry_preview` 返回的顶层预览结果。接受 `NULL`。 |
 
 **返回值**　`void`。调用结束后，该对象及其所属数组的生命周期结束。
 

@@ -13,8 +13,7 @@
 #include "types/surface_options.h"
 #include "types/surface_snapshot.h"
 #include "types/symmetric_mesh.h"
-#include "types/symmetry_mirror_options.h"
-#include "types/symmetry_rotational_options.h"
+#include "types/symmetry_group.h"
 #include "types/triangle_mesh.h"
 #include "utils/surface_functions.h"
 
@@ -152,29 +151,14 @@ namespace cpgeo
         [[nodiscard]] std::vector<Index> reconstruct(const ReconstructionOptions &p_options = {},
                                                      std::span<const Index> p_fixed_control_indices = {});
 
-        /// Previews reflection about the selected plane.
-        ///
-        /// @param[in] p_options Mirror plane, offset in physical coordinates, and side to retain.
-        /// @return An independent physical mesh and the corresponding control-point pairs.
-        [[nodiscard]] SymmetricMesh symmetry_mirror_preview(const SymmetryMirrorOptions &p_options = {}) const;
+        /// Computes the stitched control mesh for a finite group of physical symmetries.
+        /// @param[in] p_options Group generators, primary region and fixed controls.
+        /// @return Mesh, fixed prefix and indexed homogeneous transformations.
+        [[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
 
-        /// Replaces the control mesh, reference domain, and correspondence with the
-        /// mirror-symmetric model in one update.
-        ///
-        /// @param[in] p_options Mirror plane, offset in physical coordinates, and side to retain.
-        void symmetry_mirror_apply(const SymmetryMirrorOptions &p_options = {});
-
-        /// Previews periodic replication about the physical Z axis.
-        ///
-        /// @param[in] p_options Number of periods about the physical Z axis.
-        /// @return An independent physical mesh and control indices grouped by rotation period.
-        [[nodiscard]] SymmetricMesh symmetry_rotational_preview(const SymmetryRotationalOptions &p_options = {}) const;
-
-        /// Replaces the control mesh, reference domain, and correspondence with the
-        /// rotationally symmetric model in one update.
-        ///
-        /// @param[in] p_options Number of periods about the physical Z axis.
-        void symmetry_rotational_apply(const SymmetryRotationalOptions &p_options = {});
+        /// Publishes the stitched mesh, reference parameterization and correspondence together.
+        /// @param[in] p_options Group generators, primary region and fixed controls.
+        void symmetry_apply(const SymmetryGroup &p_options);
 
     private:
         class Impl;

@@ -1,66 +1,74 @@
 #pragma once
 
-#include "../types/mirror_half.h"
-#include "../types/rotation_sector.h"
-#include "../types/mesh_view.h"
+#include <span>
+#include <vector>
+
 #include "../types/surface_snapshot.h"
 #include "../types/symmetric_mesh.h"
-#include "../types/symmetry_mirror_options.h"
-#include "../types/symmetry_rotational_options.h"
+#include "../types/symmetry_group.h"
+#include "../types/symmetry_patch.h"
 
 namespace cpgeo::detail
 {
-    // Operates on the physical control mesh. Both preview and apply use these
-    // operations; the returned indices refer to vertices of the returned mesh.
+    /// Cuts complete source faces, copies the primary patch and stitches its open boundaries.
     class SurfaceSymmetry
     {
-    public:
-        /// Reflects the retained physical half-mesh across the selected plane.
-        ///
-        /// @param[in] p_source Physical control geometry from the source snapshot.
-        /// @param[in] p_options Mirror plane, offset in physical coordinates, and side to retain.
-        /// @return A symmetric mesh and its corresponding control-point pairs.
-        [[nodiscard]] SymmetricMesh mirror(const SurfaceSnapshot &p_source,
-                                           const SymmetryMirrorOptions &p_options) const;
+      public:
+        /// Builds a symmetric control mesh with a fixed prefix and copy-time correspondence.
+        /// @param[in] p_source Original physical control mesh.
+        /// @param[in] p_options Finite generators, primary direction, spacing and fixed controls.
+        /// @return Closed mesh and indexed homogeneous transformations.
+        [[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source,
+                                                const SymmetryGroup &p_options) const;
 
-        /// Repeats a physical sector about the Z axis.
-        ///
-        /// @param[in] p_source Physical control geometry from the source snapshot.
-        /// @param[in] p_options Number of periods about the physical Z axis.
-        /// @return A periodic mesh and control indices grouped by period.
-        [[nodiscard]] SymmetricMesh rotational(const SurfaceSnapshot &p_source,
-                                               const SymmetryRotationalOptions &p_options) const;
+      private:
+        /// Plane data used exclusively to delimit the primary symmetry region.
+        struct CuttingPlane
+        {
+            Point3 m_normal{1., 0., 0.};
+            double m_offset = 0.;
 
-    private:
-        /// Retains complete source faces beyond the mirror clearance, reducing it to obtain one boundary.
-        ///
-        /// @param[in] p_mesh Triangle mesh in physical space.
-        /// @param[in] p_options Mirror plane, offset in physical coordinates, and side to retain.
-        /// @return The retained half and its boundary loop in local vertex indices.
-        [[nodiscard]] static MirrorHalf extract_mirror_half(MeshView p_mesh, const SymmetryMirrorOptions &p_options);
+            /// Measures a point's signed physical distance from the plane.
+            /// @param[in] p_point Physical control position.
+            /// @return Positive distance on the retained side.
+            [[nodiscard]] double signed_distance(const Point3 &p_point) const noexcept;
+        };
 
-        /// Bridges the retained boundary and its reflected copy with an oriented strip of triangles.
-        ///
-        /// @param[in] p_half Retained physical half-mesh and its ordered boundary loop.
-        /// @param[in] p_options Mirror plane, offset in physical coordinates, and side to retain.
-        /// @return The closed mesh and mirror correspondence.
-        [[nodiscard]] static SymmetricMesh reflect_and_stitch(const MirrorHalf &p_half,
-                                                              const SymmetryMirrorOptions &p_options);
+        /// Lists inward bisectors indexed by the neighboring group element.
+        /// @param[in] p_group Finite group with identity first.
+        /// @param[in] p_center Common fixed point.
+        /// @param[in] p_direction Interior primary direction.
+        /// @return One plane for every nonidentity element, in group order.
+        [[nodiscard]] static std::vector<CuttingPlane> cutting_planes(std::span<const AffineTransform> p_group,
+                                                                      const Point3 &p_center,
+                                                                      const Point3 &p_direction);
 
-        /// Selects a connected sector of complete source faces and locates both seam chains.
-        ///
-        /// @param[in] p_mesh Triangle mesh in physical space.
-        /// @param[in] p_options Number of periods about the physical Z axis.
-        /// @return The sector mesh and its ordered left and right seam indices.
-        [[nodiscard]] static RotationSector extract_rotation_sector(MeshView p_mesh,
-                                                                    const SymmetryRotationalOptions &p_options);
+        /// Identifies the bisectors with a two-dimensional boundary inside the primary cone.
+        /// @param[in] p_planes All inward group bisectors.
+        /// @param[in] p_direction Interior primary direction.
+        /// @return A flag for each actual neighboring chamber.
+        [[nodiscard]] static std::vector<char> active_boundaries(std::span<const CuttingPlane> p_planes,
+                                                                 const Point3 &p_direction);
 
-        /// Copies the sector in period order, zipper-stitches the seams, and closes the polar loops.
-        ///
-        /// @param[in] p_sector Fundamental sector with ordered vertices on its two seams.
-        /// @param[in] p_options Number of periods about the physical Z axis.
-        /// @return A closed physical mesh and its periodic control-point correspondence.
-        [[nodiscard]] static SymmetricMesh rotate_and_stitch(const RotationSector &p_sector,
-                                                             const SymmetryRotationalOptions &p_options);
+        /// Selects source vertices and complete faces strictly inside the primary chamber.
+        /// @param[in] p_source Source control mesh.
+        /// @param[in] p_group Finite symmetry group, identity first.
+        /// @param[in] p_center Common fixed point.
+        /// @param[in] p_direction Interior primary direction.
+        /// @param[in] p_spacing Physical control spacing near the cut.
+        /// @param[in] p_margin Distance of the retained rim from the cutting boundary.
+        /// @param[in] p_fixed_indices Input prescribed vertices retained inside the cut.
+        /// @return Primary mesh, original vertex indices and directed boundary edges.
+        [[nodiscard]] SymmetryPatch extract_patch(const SurfaceSnapshot &p_source,
+                                                  std::span<const AffineTransform> p_group, const Point3 &p_center,
+                                                  const Point3 &p_direction, double p_spacing, double p_margin,
+                                                  std::span<const Index> p_fixed_indices) const;
+
+        /// Copies source faces and records each primary/image relation during vertex creation.
+        /// @param[in] p_patch Retained source topology and boundary edges.
+        /// @param[in] p_group Group transformations for all copies.
+        /// @return Stitched mesh and correspondence in copy order.
+        [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
+                                                    std::span<const AffineTransform> p_group) const;
     };
 } // namespace cpgeo::detail

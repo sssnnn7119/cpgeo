@@ -30,12 +30,10 @@ class FitOptions(ctypes.Structure):
     _fields_ = [("tolerance", Double), ("max_spans", Size), ("target_nodes", Size)]
 
 
-class Mirror(ctypes.Structure):
-    _fields_ = [("plane", Int), ("offset", Double), ("keep_positive", Int)]
-
-
-class Rotation(ctypes.Structure):
-    _fields_ = [("periods", Size)]
+class SymmetryGroup(ctypes.Structure):
+    _fields_ = [("generators", Doubles), ("generator_count", Size), ("spacing", Double),
+                ("fixed_control_indices", Indices), ("fixed_count", Size), ("replicate_primary", ctypes.c_bool),
+                ("primary_direction", Double * 3)]
 
 
 class Mesh(ctypes.Structure):
@@ -48,7 +46,8 @@ class Mesh(ctypes.Structure):
 
 
 class SymmetryMap(ctypes.Structure):
-    _fields_ = [("rows", Size), ("columns", Size), ("indices", Indices)]
+    _fields_ = [("relation_count", Size), ("relations", Indices), ("transform_count", Size),
+                ("transforms", Doubles), ("fixed_count", Size)]
 
 
 class Snapshot(ctypes.Structure):
@@ -63,6 +62,16 @@ class Snapshot(ctypes.Structure):
 
 class SymmetricMesh(ctypes.Structure):
     _fields_ = [("mesh", Mesh), ("symmetry", SymmetryMap)]
+
+
+class SymmetryProjection(NamedTuple):
+    """Stitched mesh, (primary, image, transform) rows, shared matrices and fixed prefix length."""
+
+    control_points: numpy.ndarray
+    triangles: numpy.ndarray
+    relations: numpy.ndarray
+    transforms: numpy.ndarray
+    fixed_count: int
 
 
 class Evaluation(ctypes.Structure):
@@ -159,6 +168,8 @@ class SurfaceSnapshot(NamedTuple):
     reference_nodes: numpy.ndarray
     thresholds: numpy.ndarray
     correspondence: numpy.ndarray
+    transforms: numpy.ndarray
+    fixed_count: int
     influence_count: int
 
 
@@ -282,29 +293,29 @@ _native_library.cpgeo_surface_reconstruct.argtypes = [
 _native_library.cpgeo_surface_reconstruct.restype = ctypes.c_int
 _native_library.cpgeo_surface_reconstruct.errcheck = _check_status
 
-_native_library.cpgeo_surface_symmetry_mirror_preview.argtypes = [
-    Handle,
-    Pointer(Mirror),
-    Pointer(Pointer(SymmetricMesh)),
-]
-_native_library.cpgeo_surface_symmetry_mirror_preview.restype = ctypes.c_int
-_native_library.cpgeo_surface_symmetry_mirror_preview.errcheck = _check_status
+_native_library.cpgeo_symmetry_mirror_axis.argtypes = [Int, Double, Doubles]
+_native_library.cpgeo_symmetry_mirror_axis.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_mirror_axis.errcheck = _check_status
 
-_native_library.cpgeo_surface_symmetry_mirror_apply.argtypes = [Handle, Pointer(Mirror)]
-_native_library.cpgeo_surface_symmetry_mirror_apply.restype = ctypes.c_int
-_native_library.cpgeo_surface_symmetry_mirror_apply.errcheck = _check_status
+_native_library.cpgeo_symmetry_mirror_plane.argtypes = [Doubles, Double, Doubles]
+_native_library.cpgeo_symmetry_mirror_plane.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_mirror_plane.errcheck = _check_status
 
-_native_library.cpgeo_surface_symmetry_rotational_preview.argtypes = [
-    Handle,
-    Pointer(Rotation),
-    Pointer(Pointer(SymmetricMesh)),
-]
-_native_library.cpgeo_surface_symmetry_rotational_preview.restype = ctypes.c_int
-_native_library.cpgeo_surface_symmetry_rotational_preview.errcheck = _check_status
+_native_library.cpgeo_symmetry_rotation_axis.argtypes = [Int, Doubles, Size, Doubles]
+_native_library.cpgeo_symmetry_rotation_axis.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_rotation_axis.errcheck = _check_status
 
-_native_library.cpgeo_surface_symmetry_rotational_apply.argtypes = [Handle, Pointer(Rotation)]
-_native_library.cpgeo_surface_symmetry_rotational_apply.restype = ctypes.c_int
-_native_library.cpgeo_surface_symmetry_rotational_apply.errcheck = _check_status
+_native_library.cpgeo_symmetry_rotation.argtypes = [Doubles, Doubles, Size, Doubles]
+_native_library.cpgeo_symmetry_rotation.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_rotation.errcheck = _check_status
+
+_native_library.cpgeo_surface_symmetry_preview.argtypes = [Handle, Pointer(SymmetryGroup), Pointer(Pointer(SymmetricMesh))]
+_native_library.cpgeo_surface_symmetry_preview.restype = ctypes.c_int
+_native_library.cpgeo_surface_symmetry_preview.errcheck = _check_status
+
+_native_library.cpgeo_surface_symmetry_apply.argtypes = [Handle, Pointer(SymmetryGroup)]
+_native_library.cpgeo_surface_symmetry_apply.restype = ctypes.c_int
+_native_library.cpgeo_surface_symmetry_apply.errcheck = _check_status
 
 _native_library.cpgeo_symmetric_mesh_destroy.argtypes = [Pointer(SymmetricMesh)]
 _native_library.cpgeo_symmetric_mesh_destroy.restype = None
@@ -359,7 +370,8 @@ def unpack_mesh(mesh):
 
 
 def unpack_map(mapping):
-    return copy(mapping.indices, (mapping.rows, mapping.columns))
+    return (copy(mapping.relations, (mapping.relation_count, 3)),
+            copy(mapping.transforms, (mapping.transform_count, 4, 4)), mapping.fixed_count)
 
 
 def _order(order):
@@ -411,7 +423,7 @@ def snapshot_create(handle: Handle) -> SurfaceSnapshot:
             faces,
             copy(snapshot.nodes, (vertex_count, 3)),
             copy(snapshot.thresholds, (vertex_count,)),
-            unpack_map(snapshot.symmetry),
+            *unpack_map(snapshot.symmetry),
             snapshot.options.influence_count,
         )
     finally:
@@ -622,61 +634,86 @@ def surface_reconstruct(
     return indices
 
 
-def _take_preview(result):
-    """Copy the preview mesh and correspondence before releasing their shared owner."""
+def symmetry_mirror(plane="yz", offset=0.) -> numpy.ndarray:
+    """Build a homogeneous mirror generator through the native C API.
+
+    Args:
+        plane: Coordinate plane "xy", "xz" or "yz", or a nonzero normal vector.
+        offset: Signed distance along the unit normal, in model units.
+
+    Returns:
+        An independently owned row-major matrix with shape (4, 4).
+    """
+    result = numpy.empty((4, 4), dtype=numpy.float64)
+    if isinstance(plane, str):
+        axes = {"yz": 0, "xz": 1, "xy": 2}
+        if plane.lower() not in axes:
+            raise ValueError("Expected plane 'xy', 'xz' or 'yz'")
+        _native_library.cpgeo_symmetry_mirror_axis(axes[plane.lower()], offset, array_data_pointer(result))
+    else:
+        normal = array(plane)
+        if normal.shape != (3,):
+            raise ValueError("Expected a three-component plane normal")
+        _native_library.cpgeo_symmetry_mirror_plane(array_data_pointer(normal), offset, array_data_pointer(result))
+    return result
+
+
+def symmetry_rotation(axis="z", periods=2, point=None) -> numpy.ndarray:
+    """Build a homogeneous cyclic rotation generator through the native C API.
+
+    Args:
+        axis: Positive coordinate direction "x", "y" or "z", or a nonzero direction vector.
+        periods: Number of equal sectors per revolution, at least two.
+        point: Physical point on the axis. None selects the origin.
+
+    Returns:
+        An independently owned (4, 4) matrix for one positive right-hand rotation step.
+    """
+    origin = None if point is None else array(point)
+    if origin is not None and origin.shape != (3,):
+        raise ValueError("Expected a three-component point on the rotation axis")
+    point_pointer = None if origin is None else array_data_pointer(origin)
+    result = numpy.empty((4, 4), dtype=numpy.float64)
+    if isinstance(axis, str):
+        axes = {"x": 0, "y": 1, "z": 2}
+        if axis.lower() not in axes:
+            raise ValueError("Expected axis 'x', 'y' or 'z'")
+        _native_library.cpgeo_symmetry_rotation_axis(axes[axis.lower()], point_pointer, size(periods),
+                                                    array_data_pointer(result))
+    else:
+        direction = array(axis)
+        if direction.shape != (3,):
+            raise ValueError("Expected a three-component rotation direction")
+        _native_library.cpgeo_symmetry_rotation(array_data_pointer(direction), point_pointer, size(periods),
+                                               array_data_pointer(result))
+    return result
+
+
+def surface_symmetry(handle, generators, spacing, fixed_indices, replicate_primary, primary_direction, apply):
+    """Call the native group preview or commit and copy the resulting mesh and shared map."""
+    generators = array(generators)
+    if generators.ndim != 3 or generators.shape[1:] != (4, 4) or len(generators) == 0:
+        raise ValueError("Expected (N,4,4) homogeneous symmetry generators")
+    fixed = array([] if fixed_indices is None else fixed_indices, integer=True)
+    if fixed.ndim != 1:
+        raise ValueError("Expected one-dimensional fixed control indices")
+    direction = array(primary_direction)
+    if direction.shape != (3,):
+        raise ValueError("Expected a three-component primary direction")
+    group = SymmetryGroup(array_data_pointer(generators), len(generators), spacing,
+                          array_data_pointer(fixed), len(fixed), bool(replicate_primary), (Double * 3)(*direction))
+    if apply:
+        _native_library.cpgeo_surface_symmetry_apply(handle, ctypes.byref(group))
+        state = snapshot_create(handle)
+        return SymmetryProjection(state.control_points, state.triangles, state.correspondence,
+                                  state.transforms, state.fixed_count)
+    result = Pointer(SymmetricMesh)()
+    _native_library.cpgeo_surface_symmetry_preview(handle, ctypes.byref(group), ctypes.byref(result))
     try:
-        preview = result.contents
-        return (*unpack_mesh(preview.mesh), unpack_map(preview.symmetry))
+        data = result.contents
+        return SymmetryProjection(*unpack_mesh(data.mesh), *unpack_map(data.symmetry))
     finally:
         _native_library.cpgeo_symmetric_mesh_destroy(result)
-
-
-def _mirror_options(plane, plane_offset, keep_positive):
-    return Mirror(("xy", "xz", "yz").index(plane), plane_offset, bool(keep_positive))
-
-
-def surface_symmetry_mirror_preview(
-    handle: Handle,
-    plane: str = "yz",
-    plane_offset: float = 0.0,
-    keep_positive: bool = True,
-) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
-    """Preview the mirrored mesh and its point pairs."""
-    options = _mirror_options(plane, plane_offset, keep_positive)
-    result = Pointer(SymmetricMesh)()
-    _native_library.cpgeo_surface_symmetry_mirror_preview(
-        handle, ctypes.byref(options), ctypes.byref(result)
-    )
-    return _take_preview(result)
-
-
-def surface_symmetry_mirror_apply(
-    handle: Handle,
-    plane: str = "yz",
-    plane_offset: float = 0.0,
-    keep_positive: bool = True,
-) -> None:
-    """Commit mirror symmetry to the surface."""
-    options = _mirror_options(plane, plane_offset, keep_positive)
-    _native_library.cpgeo_surface_symmetry_mirror_apply(handle, ctypes.byref(options))
-
-
-def surface_symmetry_rotational_preview(
-    handle: Handle, periods: int = 2
-) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
-    """Preview the rotated mesh and its periodic point groups."""
-    options = Rotation(size(periods))
-    result = Pointer(SymmetricMesh)()
-    _native_library.cpgeo_surface_symmetry_rotational_preview(
-        handle, ctypes.byref(options), ctypes.byref(result)
-    )
-    return _take_preview(result)
-
-
-def surface_symmetry_rotational_apply(handle: Handle, periods: int = 2) -> None:
-    """Commit rotational symmetry to the surface."""
-    options = Rotation(size(periods))
-    _native_library.cpgeo_surface_symmetry_rotational_apply(handle, ctypes.byref(options))
 
 
 def surface_fit_spline_patches(

@@ -8,8 +8,7 @@ int main(void)
     const cpgeo_reconstruction_options reconstruction = CPGEO_RECONSTRUCTION_OPTIONS_INIT;
     const cpgeo_sampling_options sampling = CPGEO_SAMPLING_OPTIONS_INIT;
     const cpgeo_fit_options fit = CPGEO_FIT_OPTIONS_INIT;
-    const cpgeo_symmetry_mirror_options mirror = CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT;
-    const cpgeo_symmetry_rotational_options rotation = CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT;
+    const cpgeo_symmetry_group group = CPGEO_SYMMETRY_GROUP_INIT;
     CHECK(CPGEO_ABI_VERSION == 1 && CPGEO_OK == 0 && sizeof(cpgeo_status) == 4);
     CHECK(surface.m_influence_count == 20);
     CHECK(cpgeo_abi_version() == CPGEO_ABI_VERSION);
@@ -25,7 +24,6 @@ int main(void)
     CHECK(reconstruction.m_sampling.m_smoothing_sweeps == sampling.m_smoothing_sweeps);
     CHECK(reconstruction.m_fit_controls == 1 && reconstruction.m_matching_alpha == 0.1);
     CHECK(fit.m_tolerance == 0.01 && fit.m_max_spans == 64 && fit.m_target_nodes == 64);
-    CHECK(mirror.m_plane == CPGEO_PLANE_YZ && mirror.m_keep_positive == 1 && mirror.m_plane_offset == 0.0);
-    CHECK(rotation.m_periods == 2);
+    CHECK(group.m_generator_count == 0 && !group.m_replicate_primary && group.m_spacing == 1.0);
     return 0;
 }

@@ -15,6 +15,7 @@
 #define CPGEO_API
 #endif
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -102,25 +103,26 @@ extern "C"
     } cpgeo_fit_options;
 #define CPGEO_FIT_OPTIONS_INIT {0.01, 64, 64}
 
-    enum
+    /// Coordinate directions for mirror-plane normals and rotation axes.
+    typedef enum cpgeo_axis
     {
-        CPGEO_PLANE_XY = 0,
-        CPGEO_PLANE_XZ = 1,
-        CPGEO_PLANE_YZ = 2
-    };
-    typedef struct cpgeo_symmetry_mirror_options
-    {
-        int32_t m_plane;
-        double m_plane_offset;
-        int32_t m_keep_positive; /* 1 retains the positive side, 0 the negative */
-    } cpgeo_symmetry_mirror_options;
-#define CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT {CPGEO_PLANE_YZ, 0.0, 1}
+        CPGEO_AXIS_X = 0,
+        CPGEO_AXIS_Y = 1,
+        CPGEO_AXIS_Z = 2
+    } cpgeo_axis;
 
-    typedef struct cpgeo_symmetry_rotational_options
+    /// Finite physical symmetry group and its primary chamber. Cutting seams contain no output controls.
+    typedef struct cpgeo_symmetry_group
     {
-        size_t m_periods; /* rotation about the physical Z axis */
-    } cpgeo_symmetry_rotational_options;
-#define CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT {2}
+        const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
+        size_t m_generator_count;
+        double m_spacing; ///< Control spacing in model units.
+        const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Seam sites and their labels are discarded.
+        size_t m_fixed_count;
+        bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
+        double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
+    } cpgeo_symmetry_group;
+#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, false, {1.0, 0.3535533905932738, 0.24743582965269675}}
 
     typedef struct cpgeo_mesh
     {
@@ -132,9 +134,11 @@ extern "C"
 
     typedef struct cpgeo_symmetry_map
     {
-        size_t m_row_count;
-        size_t m_column_count;                  /* 2 for mirror, periods for rotation, 0 if absent */
-        const int32_t *m_control_point_indices; /* [group,member], indexes vertices of the associated control mesh */
+        size_t m_relation_count;
+        const int32_t *m_relations; ///< [m_relation_count,3]: primary, image, transform. Rows group by primary, then transform index.
+        size_t m_transform_count;
+        const double *m_transforms; ///< [m_transform_count,4,4], row-major, identity first.
+        size_t m_fixed_count; ///< Leading fixed vertices in the associated mesh.
     } cpgeo_symmetry_map;
 
     typedef struct cpgeo_snapshot
@@ -389,50 +393,57 @@ extern "C"
         cpgeo_symmetry_map m_correspondence;
     } cpgeo_symmetric_mesh;
 
-    /// Creates an independent preview of the mirrored mesh and its control-point pairs.
-    ///
-    /// @param[in] p_surface Required surface to query.
-    /// @param[in] p_options Mirror plane, plane offset, and retained side. NULL selects
-    ///     CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT.
-    /// @param[out] p_out_mesh Receives the preview mesh and its correspondence. Release it with
-    ///     cpgeo_symmetric_mesh_destroy.
+    /// Builds a mirror generator for a coordinate plane.
+    /// @param[in] p_axis Plane normal axis. X selects YZ, Y selects XZ and Z selects XY.
+    /// @param[in] p_offset Plane coordinate in model units.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface *p_surface,
-                                                                 const cpgeo_symmetry_mirror_options *p_options, const cpgeo_symmetric_mesh **p_out_mesh);
+    CPGEO_API cpgeo_status cpgeo_symmetry_mirror_axis(cpgeo_axis p_axis, double p_offset,
+                                                     double *p_out_generator);
 
-    /// Commits the mirrored control mesh, its reference domain, and its control-point pairs.
-    ///
-    /// @param[in,out] p_surface Required surface to update.
-    /// @param[in] p_options Mirror plane, plane offset, and retained side. NULL selects
-    ///     CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT.
+    /// Builds a mirror generator for dot(unit(normal), point) = offset.
+    /// @param[in] p_normal Required finite nonzero plane normal [3], normalized internally.
+    /// @param[in] p_offset Signed physical distance from the origin along the unit normal.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_apply(cpgeo_surface *p_surface,
-                                                               const cpgeo_symmetry_mirror_options *p_options);
+    CPGEO_API cpgeo_status cpgeo_symmetry_mirror_plane(const double *p_normal, double p_offset,
+                                                      double *p_out_generator);
 
-    /// Creates an independent preview of sectors repeated about the physical Z axis.
-    ///
-    /// @param[in] p_surface Required surface to query.
-    /// @param[in] p_options Number of rotation periods about the physical Z axis. NULL selects
-    ///     CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT.
-    /// @param[out] p_out_mesh Receives the preview mesh and its correspondence. Release it with
-    ///     cpgeo_symmetric_mesh_destroy.
+    /// Builds one right-hand rotation step around a coordinate-axis direction.
+    /// @param[in] p_axis Positive coordinate-axis direction.
+    /// @param[in] p_point Finite physical point [3] on the axis. NULL selects the origin.
+    /// @param[in] p_periods Sector count, at least two. The angle is 2*pi/p_periods radians.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_surface *p_surface,
-                                                                     const cpgeo_symmetry_rotational_options *p_options, const cpgeo_symmetric_mesh **p_out_mesh);
+    CPGEO_API cpgeo_status cpgeo_symmetry_rotation_axis(cpgeo_axis p_axis, const double *p_point,
+                                                        size_t p_periods, double *p_out_generator);
 
-    /// Commits the rotationally symmetric mesh, its reference domain, and its periodic
-    /// control groups.
-    ///
-    /// @param[in,out] p_surface Required surface to update.
-    /// @param[in] p_options Number of rotation periods about the physical Z axis. NULL selects
-    ///     CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT.
+    /// Builds one right-hand rotation step around an arbitrary physical axis.
+    /// @param[in] p_direction Required finite nonzero axis direction [3], normalized internally.
+    /// @param[in] p_point Finite physical point [3] on the axis. NULL selects the origin.
+    /// @param[in] p_periods Sector count, at least two. The angle is 2*pi/p_periods radians.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_apply(cpgeo_surface *p_surface,
-                                                                   const cpgeo_symmetry_rotational_options *p_options);
+    CPGEO_API cpgeo_status cpgeo_symmetry_rotation(const double *p_direction, const double *p_point,
+                                                  size_t p_periods, double *p_out_generator);
+
+    /// Computes a stitched mesh for the specified mirror and rotation generators.
+    /// @param[in] p_surface Source surface.
+    /// @param[in] p_group Finite group generators, spacing, primary direction and fixed controls.
+    /// @param[out] p_out_mesh Owned mesh and map. Release with cpgeo_symmetric_mesh_destroy.
+    /// @return CPGEO_OK on success, or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_surface_symmetry_preview(const cpgeo_surface *p_surface,
+        const cpgeo_symmetry_group *p_group, const cpgeo_symmetric_mesh **p_out_mesh);
+
+    /// Commits the stitched mesh and map in one surface update.
+    /// @param[in,out] p_surface Surface receiving the mesh and correspondence.
+    /// @param[in] p_group Finite group generators, spacing, primary direction and fixed controls.
+    /// @return CPGEO_OK on success, or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_surface_symmetry_apply(cpgeo_surface *p_surface, const cpgeo_symmetry_group *p_group);
 
     /// Releases a symmetry preview, including its mesh and correspondence.
     ///
-    /// @param[in] p_mesh Preview returned by a mirror or rotational preview function or NULL.
+    /// @param[in] p_mesh Result of cpgeo_surface_symmetry_preview or NULL.
     CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh *p_mesh);
 
     /* Bicubic patches use strictly increasing break values on [0,1]. Ends have

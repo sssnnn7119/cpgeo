@@ -95,8 +95,8 @@ def test_sampling_reconstruction_and_preview(model):
     numpy.testing.assert_equal(model.control_points, old)
     fixed = model.reconstruct(.35, 1, fixed_control_indices=[3, 0])
     numpy.testing.assert_equal(model.control_points[fixed], old[[3, 0]])
-    preview = model.symmetry_mirror("xz", .03)
-    applied = model.symmetry_mirror("xz", .03, apply=True)
+    preview = model.symmetry([mirror(1, .03)], seed_size=.35)
+    applied = model.symmetry([mirror(1, .03)], seed_size=.35, apply=True)
     numpy.testing.assert_array_equal(model.correspondence, applied[2])
     for expected, actual in zip(preview, applied):
         numpy.testing.assert_equal(expected, actual)
@@ -174,55 +174,279 @@ def test_cluster_connectivity_and_winding():
     assert numpy.all(numpy.einsum("ij,ij->i", first_vertices, face_normals) > 0)
 
 
-@pytest.mark.parametrize("plane,axis,positive", [("yz", 0, True), ("xz", 1, False), ("xy", 2, True)])
-def test_mirror_copies_whole_faces_and_bridges_the_cut(model, plane, axis, positive):
-    source, faces = model.control_points, model.triangles
-    offset = .03
-    edges = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
-    margin = .1 * numpy.linalg.norm(source[edges[:, 0]] - source[edges[:, 1]], axis=1).mean()
-    distance = (source[:, axis] - offset) * (1 if positive else -1)
-    retained = numpy.unique(faces[numpy.all(distance[faces] > margin, axis=1)])
-    points, triangles, pairs = model.symmetry_mirror(plane, offset, positive, apply=True)
-    retained_count = len(retained)
-    retained_indices = numpy.arange(retained_count)
-    numpy.testing.assert_array_equal(pairs, numpy.column_stack((retained_indices, retained_count + retained_indices)))
-    numpy.testing.assert_array_equal(points[:retained_count], source[retained])
-    reflected = source[retained].copy()
-    reflected[:, axis] = 2 * offset - reflected[:, axis]
-    numpy.testing.assert_array_equal(points[retained_count:], reflected)
-    assert numpy.any((triangles.min(axis=1) < retained_count) & (triangles.max(axis=1) >= retained_count))
-    assert len(triangles) == 2 * len(points) - 4
+def mirror(axis, offset=0.):
+    matrix = numpy.eye(4)
+    matrix[axis, axis] = -1.
+    matrix[axis, 3] = 2 * offset
+    return matrix
 
 
-def test_mirror_retries_clearance_without_splitting_faces():
-    points = numpy.array([[.01, 0, 0], [.01, 1, 0], [.01, 0, 1], [-1, 0, 0]])
-    faces = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]
-    with CPGEO(points, faces, influence_count=3) as surface:
-        mirrored, triangles, pairs = surface.symmetry_mirror()
-        numpy.testing.assert_array_equal(mirrored[:3], points[:3])
-        numpy.testing.assert_array_equal(pairs, [[0, 3], [1, 4], [2, 5]])
-        assert len(triangles) == 8
+def rotation(order):
+    angle = 2 * numpy.pi / order
+    matrix = numpy.eye(4)
+    matrix[:2, :2] = [[numpy.cos(angle), -numpy.sin(angle)], [numpy.sin(angle), numpy.cos(angle)]]
+    return matrix
+
+
+def check_orbits(result, order):
+    vertices, faces, relations, transforms, fixed_count = result
+    rows = relations.reshape(-1, order, 3)
+    assert transforms.shape == (order, 4, 4)
+    numpy.testing.assert_allclose(transforms[0], numpy.eye(4))
+    numpy.testing.assert_array_equal(rows[:, :, 2], numpy.tile(numpy.arange(order), (len(rows), 1)))
+    numpy.testing.assert_array_equal(rows[:, 0, 0], rows[:, 0, 1])
+    assert (rows[:, :, 0] == rows[:, :1, 0]).all()
+    primary, image, action = relations.T
+    expected = numpy.einsum("nij,nj->ni", transforms[action, :3, :3], vertices[primary]) + transforms[action, :3, 3]
+    numpy.testing.assert_allclose(vertices[image], expected, atol=1e-9)
+    numpy.testing.assert_array_equal(numpy.sort(image), numpy.arange(len(vertices)))
+    assert ((image < fixed_count) == (primary < fixed_count)).all()
+    edges = numpy.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    assert (numpy.unique(edges, axis=0, return_counts=True)[1] == 2).all()
+    assert len(faces) + 4 == 2 * len(vertices)
+
+
+@pytest.mark.parametrize("axis,positive", [(0, True), (1, False), (2, True)])
+def test_mirror_copies_primary_faces_and_stitches_the_cut(model, axis, positive):
+    from scipy.spatial import cKDTree
+
+    points, faces = model.control_points, model.triangles
+    direction = numpy.eye(3)[axis] * (1 if positive else -1)
+    matrix = mirror(axis, .03)
+    result = model.symmetry([matrix], primary_direction=direction, seed_size=.35, apply=True)
+    check_orbits(result, 2)
+    distance = (points[:, axis] - .03) * direction[axis]
+    tree = cKDTree(result.control_points)
+    primary_faces = faces[(distance[faces] > .18 * .35).all(axis=1)]
+    assert len(primary_faces)
+    mesh_faces = set(map(tuple, numpy.sort(result.triangles, axis=1)))
+    for transform in result.transforms:
+        delta, indices = tree.query(points @ transform[:3, :3].T + transform[:3, 3])
+        assert numpy.max(delta[primary_faces]) < 1e-10
+        assert all(tuple(face) in mesh_faces for face in numpy.sort(indices[primary_faces], axis=1))
+    # Every stitched control comes from an actual retained source control.
+    primary = result.relations[::2, 0]
+    assert cKDTree(points[distance >= 0]).query(result.control_points[primary])[0].max() < 1e-10
+
+
+@pytest.mark.parametrize("generators,order", [
+    ([rotation(4)], 4), ([mirror(1), rotation(4)], 8), ([mirror(1), mirror(2), rotation(3)], 12),
+    ([mirror(0), mirror(0)], 2), ([rotation(2), numpy.diag([1., -1., -1., 1.])], 4),
+])
+def test_combined_symmetry_preview_commit_and_snapshot(model, generators, order):
+    original = model.snapshot()
+    preview = model.symmetry(generators, seed_size=.35)
+    numpy.testing.assert_array_equal(model.control_points, original.control_points)
+    check_orbits(preview, order)
+    from scipy.spatial import cKDTree
+
+    primary = preview.relations[::order, 0]
+    source_errors, source_indices = cKDTree(original.control_points).query(preview.control_points[primary])
+    assert source_errors.max() < 1e-10
+    local = numpy.full(len(original.control_points), -1, dtype=int)
+    local[source_indices] = primary
+    complete = original.triangles[(local[original.triangles] >= 0).all(axis=1)]
+    output_faces = set(map(tuple, numpy.sort(preview.triangles, axis=1)))
+    images = preview.relations.reshape(-1, order, 3)[:, :, 1]
+    primary_rows = {int(index): row for row, index in enumerate(primary)}
+    for action in range(order):
+        copy_indices = numpy.full(len(original.control_points), -1, dtype=int)
+        for source_index, primary_index in zip(source_indices, primary):
+            copy_indices[source_index] = images[primary_rows[int(primary_index)], action]
+        assert set(map(tuple, numpy.sort(copy_indices[complete], axis=1))) <= output_faces
+
+    committed = model.symmetry(generators, seed_size=.35, apply=True)
+    for actual, expected in zip(committed, preview):
+        numpy.testing.assert_allclose(actual, expected, atol=1e-12)
+    state = model.snapshot()
+    numpy.testing.assert_equal(state.correspondence, preview.relations)
+    numpy.testing.assert_equal(state.transforms, preview.transforms)
+
+
+@pytest.mark.parametrize("generator,orbit", [(mirror(0), [0, 3]), (rotation(4), [0, 1, 3, 4])])
+def test_fixed_prefix_excludes_seam_controls(generator, orbit):
+    """Remove prescribed seam and axis sites, preserving all interior fixed orbits."""
+    cube = numpy.array([[first, second, third] for first in (-1, 1)
+                        for second in (-1, 1) for third in (-1, 1)]) / numpy.sqrt(3.)
+    vertices = numpy.vstack((numpy.eye(3), -numpy.eye(3), cube))
+    with CPGEO(vertices, triangulate_reference(vertices), influence_count=4) as surface:
         with pytest.raises(ValueError):
-            surface.symmetry_mirror(plane_offset=2., apply=True)
-        numpy.testing.assert_array_equal(surface.control_points, points)
+            surface.symmetry([generator], fixed_control_indices=[0], apply=True)
+        numpy.testing.assert_array_equal(surface.control_points, vertices)
+        fixed = [2, *orbit]
+        strict = surface.symmetry([generator], fixed_control_indices=fixed)
+        forced = surface.symmetry([generator], fixed_control_indices=fixed, replicate_primary=True)
+        for actual, expected in zip(forced, strict):
+            numpy.testing.assert_array_equal(actual, expected)
+        numpy.testing.assert_array_equal(strict.control_points[:strict.fixed_count], vertices[orbit])
+        check_orbits(strict, len(orbit))
+        primary_only = surface.symmetry([generator], fixed_control_indices=[0], replicate_primary=True)
+        check_orbits(primary_only, len(orbit))
+        assert set(map(tuple, numpy.round(primary_only.control_points[:primary_only.fixed_count], 12))) == set(map(tuple, vertices[orbit]))
+        assert surface.symmetry([generator], fixed_control_indices=[3], replicate_primary=True).fixed_count == 0
 
 
-def test_rotational_preview_and_commit(model):
-    mesh = model.symmetry_rotational(4)
-    # Original open-sector selection on this asymmetric 80-control fixture.
-    base = [6, 11, 14, 19, 27, 32, 35, 40, 45, 48, 53, 61, 66, 69, 74]
-    numpy.testing.assert_array_equal(mesh[0][:len(base)], model.control_points[base])
-    numpy.testing.assert_array_equal(mesh[2], numpy.arange(4 * len(base)).reshape(4, -1).T)
-    assert len(mesh[1]) == 2 * len(mesh[0]) - 4
-    original = model.control_points.copy()
-    with pytest.raises(ValueError):
-        model.symmetry_rotational(1, apply=True)
-    numpy.testing.assert_equal(model.control_points, original)
-    assert mesh[2].shape[1] == 4
-    for expected, actual in zip(mesh, model.symmetry_rotational(4, apply=True)):
-        numpy.testing.assert_equal(expected, actual)
+def test_rotation_cut_removes_both_seam_rays_but_keeps_their_extensions():
+    """A threefold sector has half-plane boundaries, including their common rotation axis."""
+    ring = numpy.pi * numpy.arange(12) / 6
+    belt = numpy.stack([numpy.cos(ring), numpy.sin(ring), numpy.zeros_like(ring)], axis=1)
+    vertices = numpy.vstack([belt, (belt + [0., 0., 1.]) / numpy.sqrt(2.),
+                             (belt - [0., 0., 1.]) / numpy.sqrt(2.), [0., 0., 1.], [0., 0., -1.]])
+    shift = numpy.array([2., -3., .4])
+    generator = rotation(3)
+    generator[:3, 3] = shift - generator[:3, :3] @ shift
+    with CPGEO(vertices + shift, triangulate_reference(vertices), influence_count=4) as surface:
+        result = surface.symmetry([generator], primary_direction=[1., 0., .1], seed_size=.4,
+                                  fixed_control_indices=numpy.arange(len(vertices)), apply=True)
+    check_orbits(result, 3)
+    points = result.control_points - shift
+    radius = numpy.linalg.norm(points[:, :2], axis=1)
+    angles = numpy.arctan2(points[:, 1], points[:, 0])
+    assert radius.min() > 1e-8
+    assert (numpy.cos(3 * angles) > -1. + 1e-8).all()
+    assert (numpy.cos(3 * angles) > 1. - 1e-8).any()
+    assert result.fixed_count == len(points)
+
+
+def test_seam_removal_with_insufficient_vertices_is_atomic():
+    vertices = numpy.vstack((numpy.eye(3), -numpy.eye(3)))
+    with CPGEO(vertices, triangulate_reference(vertices), influence_count=4) as surface:
+        with pytest.raises(ValueError):
+            surface.symmetry([mirror(0)], apply=True)
+        numpy.testing.assert_array_equal(surface.control_points, vertices)
+
+
+def test_translated_axis_and_mirror(model):
+    center = numpy.array([1.3, -.7, .5])
+    frame = numpy.roll(numpy.eye(3), 1, axis=0)
+    generators = []
+    for local in (mirror(2), rotation(4)):
+        matrix = numpy.eye(4)
+        matrix[:3, :3] = frame @ local[:3, :3] @ frame.T
+        matrix[:3, 3] = center - matrix[:3, :3] @ center
+        generators.append(matrix)
+    with CPGEO(model.control_points @ frame.T + center, model.triangles, influence_count=12) as surface:
+        result = surface.symmetry(generators, seed_size=.35)
+        check_orbits(result, 8)
+
+
+def test_invalid_symmetry_preserves_surface(model):
+    original = model.snapshot()
+    invalid = numpy.eye(4)
+    invalid[3, 3] = 0
+    for generators in ([mirror(0, 10)], [invalid], [mirror(0), mirror(0, 1)]):
+        with pytest.raises(ValueError):
+            model.symmetry(generators, apply=True)
+    numpy.testing.assert_array_equal(model.control_points, original.control_points)
+    numpy.testing.assert_array_equal(model.triangles, original.triangles)
 
 
 def test_insufficient_patch_resolution(model):
     with pytest.raises(ValueError):
         model.fit_spline_patches(tolerance=1e-12, max_spans=1)
+
+
+def test_coarse_half_keeps_the_last_complete_face():
+    points = numpy.array([[.01, 0, 0], [.01, 1, 0], [.01, 0, 1], [-1, 0, 0]])
+    faces = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]]
+    with CPGEO(points, faces, influence_count=3) as surface:
+        result = surface.symmetry([mirror(0)])
+        check_orbits(result, 2)
+        assert len(result.control_points) == 6
+        numpy.testing.assert_array_equal(result.control_points[:3], points[:3])
+
+
+def test_combined_cylinder_preserves_primary_faces_and_seam_spacing():
+    """Guard against retaining the narrow rings produced by triangle/plane intersections."""
+    from scipy.spatial import cKDTree
+
+    segments, layers = 49, 17
+    azimuth = .017 + numpy.arange(segments) * (2 * numpy.pi / segments)
+    heights = numpy.linspace(-4., 4., layers)
+    rings = [numpy.column_stack((3 * numpy.cos(azimuth), 3 * numpy.sin(azimuth),
+                                 numpy.full(segments, height))) for height in heights]
+    points = numpy.vstack([*rings, [0, 0, -4.], [0, 0, 4.]])
+    faces = []
+    for layer in range(layers - 1):
+        for column in range(segments):
+            start = layer * segments + column
+            end = layer * segments + (column + 1) % segments
+            faces.extend(((start, end, end + segments), (start, end + segments, start + segments)))
+    for column in range(segments):
+        following = (column + 1) % segments
+        top = (layers - 1) * segments
+        faces.extend(((len(points) - 2, following, column), (len(points) - 1, top + column, top + following)))
+    with CPGEO(points, faces, influence_count=12) as surface:
+        result = surface.symmetry([mirror(1), mirror(2), rotation(6)], seed_size=.5)
+    check_orbits(result, 24)
+    positions = result.control_points
+    assert numpy.abs(positions[:, 2]).min() > 1e-8
+    assert numpy.linalg.norm(positions[:, :2], axis=1).min() > 1e-8
+    angles = numpy.arctan2(positions[:, 1], positions[:, 0])
+    assert numpy.abs(numpy.sin(6 * angles)).min() > 1e-8
+    # The positive chamber lies between azimuths 0 and 30 degrees and above the mid-plane.
+    clearance = numpy.minimum.reduce([points[:, 1], .5 * points[:, 0] - numpy.sqrt(.75) * points[:, 1], points[:, 2]])
+    faces = numpy.asarray(faces)
+    interior = faces[(clearance[faces] > .09).all(axis=1)]
+    assert len(interior) > 10
+    tree = cKDTree(result.control_points)
+    output_faces = set(map(tuple, numpy.sort(result.triangles, axis=1)))
+    for matrix in result.transforms:
+        errors, targets = tree.query(points @ matrix[:3, :3].T + matrix[:3, 3])
+        assert errors[interior].max() < 1e-9
+        assert set(map(tuple, numpy.sort(targets[interior], axis=1))) <= output_faces
+    primary = result.relations[::24, 0]
+    assert cKDTree(points).query(result.control_points[primary])[0].max() < 1e-9
+    vertices = result.control_points[result.triangles]
+    wall = vertices[numpy.ptp(vertices[:, :, 2], axis=1) > .1]
+    short, middle, long = numpy.sort(numpy.linalg.norm(wall - numpy.roll(wall, 1, axis=1), axis=2), axis=1).T
+    minimum_angle = numpy.degrees(numpy.arccos(numpy.clip((middle**2 + long**2 - short**2) / (2*middle*long), -1, 1)))
+    assert numpy.percentile(minimum_angle, 5) > 15.
+
+
+def test_symmetry_generator_geometry_and_composition(model):
+    """Check axis signs, offset planes, shifted oblique axes and use in a combined constraint."""
+    from cpgeo import symmetry_mirror, symmetry_rotation
+
+    for plane, axis in (("yz", 0), ("xz", 1), ("xy", 2)):
+        matrix = symmetry_mirror(plane, offset=2.)
+        numpy.testing.assert_array_equal(matrix, mirror(axis, 2.))
+    numpy.testing.assert_allclose(symmetry_mirror([2., 2., 0.], .5),
+                                  symmetry_mirror([1., 1., 0.], .5))
+    reflection = symmetry_mirror([2., 2., 0.], .5)
+    on_plane = numpy.array([.5 / numpy.sqrt(2.), .5 / numpy.sqrt(2.), 3.])
+    numpy.testing.assert_allclose(reflection[:3, :3] @ on_plane + reflection[:3, 3], on_plane)
+    numpy.testing.assert_allclose(reflection @ reflection, numpy.eye(4), atol=1e-14)
+    numpy.testing.assert_allclose(numpy.linalg.det(reflection), -1.)
+    axis_point = numpy.array([1.2, -.7, .5])
+    direction = numpy.array([1., 2., 3.])
+    rotation_matrix = symmetry_rotation(direction, 5, point=axis_point)
+    for point in (axis_point, axis_point + direction):
+        numpy.testing.assert_allclose(rotation_matrix[:3, :3] @ point + rotation_matrix[:3, 3], point)
+    numpy.testing.assert_allclose(numpy.linalg.matrix_power(rotation_matrix, 5), numpy.eye(4), atol=1e-14)
+    numpy.testing.assert_allclose(numpy.linalg.det(rotation_matrix), 1., atol=1e-14)
+    for axis_index, axis_name in enumerate(("x", "y", "z")):
+        generator = symmetry_rotation(axis_name, 4)
+        start = numpy.eye(3)[(axis_index + 1) % 3]
+        expected = numpy.eye(3)[(axis_index + 2) % 3]
+        numpy.testing.assert_allclose(generator[:3, :3] @ start, expected, atol=1e-15)
+    numpy.testing.assert_allclose(symmetry_rotation("z", 4), rotation(4))
+    result = model.symmetry([symmetry_mirror("xz"), symmetry_rotation("z", 4)], seed_size=.35)
+    check_orbits(result, 8)
+
+
+@pytest.mark.parametrize("function,options", [
+    ("mirror", {"plane": [0., 0., 0.]}),
+    ("mirror", {"plane": [1., numpy.nan, 0.]}),
+    ("mirror", {"offset": numpy.inf}),
+    ("rotation", {"axis": [0., 0., 0.]}),
+    ("rotation", {"periods": 1}),
+    ("rotation", {"point": [numpy.inf, 0., 0.]}),
+])
+def test_symmetry_generator_invalid_geometry(function, options):
+    """Reject degenerate directions and invalid finite-group geometry through the C API."""
+    from cpgeo import symmetry_mirror, symmetry_rotation
+
+    helper = symmetry_mirror if function == "mirror" else symmetry_rotation
+    with pytest.raises(ValueError):
+        helper(**options)

@@ -2,63 +2,55 @@
 
 using namespace fixture;
 
-/// Checks reflected pairs or fourfold rotation groups, then compares the committed model with
-/// its preview.
-///
-/// @param[in] p_mirror True selects reflection. False selects fourfold rotation.
-static void check_symmetry(bool p_mirror)
+/// Verifies shared transforms for every action, closed topology and atomic publication.
+/// @param[in] p_group Mirror, cyclic or combined finite group.
+/// @param[in] p_expected_count Number of distinct homogeneous transformations.
+static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_expected_count)
 {
     auto mesh = waisted_mesh();
-    // Break both symmetries on one side of the control net.
-    for (auto &source_point : mesh.m_vertices)
-        if (source_point[0] < 0) source_point[0] *= 1.15;
+    for (auto &point : mesh.m_vertices)
+        if (point[0] < 0)
+            point[0] *= 1.15;
     Surface surface(view(mesh), {.m_influence_count = 8});
     const auto before = surface.snapshot();
-    const std::size_t columns = p_mirror ? 2 : 4;
-    const SymmetryRotationalOptions rotation{columns};
-    const auto preview = p_mirror ? surface.symmetry_mirror_preview() : surface.symmetry_rotational_preview(rotation);
-    const auto unchanged = surface.snapshot();
-    CHECK(unchanged.m_control_mesh.m_vertices == before.m_control_mesh.m_vertices);
-    CHECK(unchanged.m_control_mesh.m_triangles == before.m_control_mesh.m_triangles);
-    CHECK(unchanged.m_symmetry.m_control_point_indices == before.m_symmetry.m_control_point_indices);
-    const auto &symmetry_map = preview.m_correspondence;
-    CHECK(symmetry_map.m_column_count == columns && symmetry_map.row_count() > 0);
-    CHECK(symmetry_map.row_count() * columns == symmetry_map.m_control_point_indices.size());
-    for (std::size_t group_offset = 0; group_offset < symmetry_map.m_control_point_indices.size();
-         group_offset += columns) {
-        const auto &source_point = preview.m_mesh.m_vertices.at(symmetry_map.m_control_point_indices[group_offset]);
-        for (std::size_t copy_index = 1; copy_index < columns; ++copy_index) {
-            const auto &symmetric_point =
-                preview.m_mesh.m_vertices.at(symmetry_map.m_control_point_indices[group_offset + copy_index]);
-            CHECK(std::abs(source_point[2] - symmetric_point[2]) < 1e-9);
-            if (p_mirror) {
-                CHECK(std::abs(source_point[0] + symmetric_point[0]) < 1e-9 &&
-                      std::abs(source_point[1] - symmetric_point[1]) < 1e-9);
-            } else {
-                const double angle = 2*std::numbers::pi*copy_index/columns;
-                CHECK(std::abs(symmetric_point[0] -
-                               (source_point[0] * std::cos(angle) - source_point[1] * std::sin(angle))) < 1e-9);
-                CHECK(std::abs(symmetric_point[1] -
-                               (source_point[0] * std::sin(angle) + source_point[1] * std::cos(angle))) < 1e-9);
-            }
+    const auto result = surface.symmetry_preview(p_group);
+    CHECK(surface.snapshot().m_control_mesh.m_vertices == before.m_control_mesh.m_vertices);
+    const auto &mapping = result.m_correspondence;
+    CHECK(mapping.m_transforms.size() == p_expected_count);
+    std::vector<bool> covered(result.m_mesh.m_vertices.size());
+    for (const auto &[primary, image, transform] : mapping.m_relations)
+    {
+        const auto &matrix = mapping.m_transforms.at(transform);
+        const auto &point = result.m_mesh.m_vertices.at(primary);
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            const auto offset = 4 * axis;
+            const double value = matrix[offset] * point[0] + matrix[offset + 1] * point[1] +
+                                 matrix[offset + 2] * point[2] + matrix[offset + 3];
+            CHECK(std::abs(value - result.m_mesh.m_vertices.at(image)[axis]) < 1e-9);
         }
+        CHECK(matrix[12] == 0 && matrix[13] == 0 && matrix[14] == 0 && matrix[15] == 1);
+        CHECK(!covered.at(image));
+        covered.at(image) = true;
     }
-    if (p_mirror) surface.symmetry_mirror_apply();
-    else surface.symmetry_rotational_apply(rotation);
-    const auto applied = surface.snapshot();
-    check_points(applied.m_control_mesh.m_vertices, preview.m_mesh.m_vertices, 1e-10);
-    CHECK(applied.m_symmetry.m_column_count == columns &&
-          applied.m_symmetry.m_control_point_indices == symmetry_map.m_control_point_indices);
-    check_reference_mesh({applied.m_reference_nodes, applied.m_control_mesh.m_triangles});
-    CHECK(signed_volume(view(applied.m_control_mesh)) * signed_volume(view(before.m_control_mesh)) > 0);
+    CHECK(std::ranges::find(covered, false) == covered.end());
+    surface.symmetry_apply(p_group);
+    const auto after = surface.snapshot();
+    CHECK(after.m_symmetry.m_relations == mapping.m_relations);
+    CHECK(after.m_symmetry.m_transforms == mapping.m_transforms);
+    CHECK(after.m_control_mesh.m_vertices == result.m_mesh.m_vertices);
+    check_reference_mesh({after.m_reference_nodes, after.m_control_mesh.m_triangles});
+    CHECK(signed_volume(view(after.m_control_mesh)) * signed_volume(view(before.m_control_mesh)) > 0);
 }
 
-/// Checks preview and commit for reflection and fourfold rotation on an asymmetric control
-/// mesh.
-///
-/// @return Zero when all acceptance checks pass.
+/// Exercises single and combined symmetry through the common kernel entry point.
 int main()
 {
-    check_symmetry(true);
-    check_symmetry(false);
+    const AffineTransform mirror{-1,0,0,0, 0,1,0,0, 0,0,1,0};
+    const AffineTransform rotate{0,-1,0,0, 1,0,0,0, 0,0,1,0};
+    const AffineTransform oblique{0,-1,0,.2, -1,0,0,.2, 0,0,1,0};
+    check_symmetry({{mirror}, .35}, 2);
+    check_symmetry({{oblique}, .35}, 2);
+    check_symmetry({{rotate}, .35}, 4);
+    check_symmetry({{mirror, rotate}, .35}, 8);
 }

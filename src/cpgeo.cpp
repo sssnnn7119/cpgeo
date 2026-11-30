@@ -2,6 +2,7 @@
 #include "runtime.h"
 #include "utils/surface_functions.h"
 #include "utils/triangulation.h"
+#include "utils/symmetry_generators.h"
 #include "surface.h"
 #include <algorithm>
 #include <limits>
@@ -38,7 +39,7 @@ namespace
     // published only after the backing vectors reach their final addresses.
     struct OwnedSnapshot : cpgeo_snapshot
     {
-        std::vector<double> m_vertices, m_knots, m_radii;
+        std::vector<double> m_vertices, m_knots, m_radii, m_transforms;
         std::vector<int32_t> m_faces, m_groups;
     };
 
@@ -266,10 +267,11 @@ cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_s
         result->m_faces = flatten(snapshot.m_control_mesh.m_triangles);
         result->m_knots = flatten(snapshot.m_reference_nodes);
         result->m_radii = std::move(snapshot.m_thresholds);
-        result->m_symmetry.m_row_count = snapshot.m_symmetry.row_count();
-        result->m_symmetry.m_column_count = snapshot.m_symmetry.m_column_count;
-        result->m_groups = std::move(snapshot.m_symmetry.m_control_point_indices);
-        result->m_symmetry.m_control_point_indices = result->m_groups.data();
+        const auto &map = snapshot.m_symmetry;
+        result->m_groups = flatten(map.m_relations);
+        result->m_transforms = flatten(map.m_transforms);
+        result->m_symmetry = {map.m_relations.size(), result->m_groups.data(), map.m_transforms.size(),
+                              result->m_transforms.data(), map.m_fixed_count};
         result->m_control_mesh = {snapshot.m_control_mesh.m_vertices.size(), result->m_vertices.data(),
                                 snapshot.m_control_mesh.m_triangles.size(), result->m_faces.data()};
         result->m_reference_nodes = result->m_knots.data();
@@ -366,7 +368,8 @@ void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh *p_mesh)
         return;
     delete[] p_mesh->m_mesh.m_vertices;
     delete[] p_mesh->m_mesh.m_triangles;
-    delete[] p_mesh->m_correspondence.m_control_point_indices;
+    delete[] p_mesh->m_correspondence.m_relations;
+    delete[] p_mesh->m_correspondence.m_transforms;
     delete p_mesh;
 }
 
@@ -423,30 +426,39 @@ namespace
             *p_out_mesh = new cpgeo_mesh(owned_mesh(mesh)); });
     }
 
-    cpgeo::SymmetryMirrorOptions mirror_options(const cpgeo_symmetry_mirror_options *p_options)
+    /// Copies group parameters from a borrowed C descriptor into kernel storage.
+    /// @param[in] p_group Finite affine generators, spacing and input fixed indices.
+    /// @return Native group parameters.
+    cpgeo::SymmetryGroup symmetry_group_options(const cpgeo_symmetry_group &p_group)
     {
-        if (!p_options)
-            return {};
-        if (p_options->m_plane < 0 || p_options->m_plane > 2 ||
-            (p_options->m_keep_positive != 0 && p_options->m_keep_positive != 1))
-            throw std::invalid_argument("Invalid mirror options");
-        return {static_cast<cpgeo::MirrorPlane>(p_options->m_plane), p_options->m_plane_offset,
-                p_options->m_keep_positive == 1};
-    }
-
-    cpgeo::SymmetryRotationalOptions rotation_options(const cpgeo_symmetry_rotational_options *p_options)
-    {
-        return p_options ? cpgeo::SymmetryRotationalOptions{p_options->m_periods}
-                       : cpgeo::SymmetryRotationalOptions{};
+        if (p_group.m_fixed_count)
+            require(p_group.m_fixed_control_indices);
+        const std::span<const cpgeo::Index> fixed(p_group.m_fixed_control_indices, p_group.m_fixed_count);
+        cpgeo::SymmetryGroup group;
+        group.m_spacing = p_group.m_spacing;
+        group.m_fixed_control_indices.assign(fixed.begin(), fixed.end());
+        group.m_replicate_primary = p_group.m_replicate_primary;
+        std::ranges::copy(p_group.m_primary_direction, group.m_primary_direction.begin());
+        for (const auto &matrix : read_rows<16>(p_group.m_generators, p_group.m_generator_count))
+        {
+            if (matrix[12] != 0 || matrix[13] != 0 || matrix[14] != 0 || matrix[15] != 1)
+                throw std::invalid_argument("Expected a homogeneous isometry");
+            cpgeo::AffineTransform transform{};
+            std::copy_n(matrix.begin(), 12, transform.begin());
+            group.m_generators.push_back(transform);
+        }
+        return group;
     }
 
     const cpgeo_symmetric_mesh *owned_preview(const cpgeo::SymmetricMesh &p_preview)
     {
         auto result = std::make_unique<cpgeo_symmetric_mesh>();
         const auto &map = p_preview.m_correspondence;
-        auto indices = copy_array(map.m_control_point_indices);
+        auto relations = copy_array(flatten(map.m_relations));
+        auto transforms = copy_array(flatten(map.m_transforms));
         result->m_mesh = owned_mesh(p_preview.m_mesh);
-        result->m_correspondence = {map.row_count(), map.m_column_count, indices.release()};
+        result->m_correspondence = {map.m_relations.size(), relations.release(), map.m_transforms.size(),
+                                    transforms.release(), map.m_fixed_count};
         return result.release();
     }
 } // namespace
@@ -485,43 +497,68 @@ cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface *p_surface, const cpgeo_rec
             {p_fixed_control_indices, p_fixed_count});
         std::copy(indices.begin(), indices.end(), p_out_new_indices); });
 }
-cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface *p_surface,
-                                                   const cpgeo_symmetry_mirror_options *p_options,
-                                                   const cpgeo_symmetric_mesh **p_out_mesh)
+cpgeo_status cpgeo_symmetry_mirror_axis(const cpgeo_axis p_axis, const double p_offset, double *const p_out_generator)
 {
-    return guarded([&]
-                   {
+    return guarded([&] {
+        require(p_out_generator);
+        const auto matrix = cpgeo::utils::symmetry_mirror_axis(static_cast<std::size_t>(p_axis), p_offset);
+        std::ranges::copy(matrix, p_out_generator);
+    });
+}
+
+cpgeo_status cpgeo_symmetry_mirror_plane(const double *const p_normal, const double p_offset,
+                                         double *const p_out_generator)
+{
+    return guarded([&] {
+        require(p_out_generator);
+        const auto normal = read_rows<3>(p_normal, 1).front();
+        const auto matrix = cpgeo::utils::symmetry_mirror_plane(normal, p_offset);
+        std::ranges::copy(matrix, p_out_generator);
+    });
+}
+
+cpgeo_status cpgeo_symmetry_rotation_axis(const cpgeo_axis p_axis, const double *const p_point,
+                                          const size_t p_periods, double *const p_out_generator)
+{
+    return guarded([&] {
+        require(p_out_generator);
+        const auto point = p_point ? read_rows<3>(p_point, 1).front() : cpgeo::Point3{};
+        const auto matrix = cpgeo::utils::symmetry_rotation_axis(static_cast<std::size_t>(p_axis), point, p_periods);
+        std::ranges::copy(matrix, p_out_generator);
+    });
+}
+
+cpgeo_status cpgeo_symmetry_rotation(const double *const p_direction, const double *const p_point,
+                                     const size_t p_periods, double *const p_out_generator)
+{
+    return guarded([&] {
+        require(p_out_generator);
+        const auto direction = read_rows<3>(p_direction, 1).front();
+        const auto point = p_point ? read_rows<3>(p_point, 1).front() : cpgeo::Point3{};
+        const auto matrix = cpgeo::utils::symmetry_rotation(direction, point, p_periods);
+        std::ranges::copy(matrix, p_out_generator);
+    });
+}
+
+cpgeo_status cpgeo_surface_symmetry_preview(const cpgeo_surface *p_surface, const cpgeo_symmetry_group *p_group,
+                                             const cpgeo_symmetric_mesh **p_out_mesh)
+{
+    return guarded([&] {
         require(p_out_mesh);
         *p_out_mesh = nullptr;
         require(p_surface);
-        *p_out_mesh = owned_preview(p_surface->m_model.symmetry_mirror_preview(mirror_options(p_options))); });
+        require(p_group);
+        *p_out_mesh = owned_preview(p_surface->m_model.symmetry_preview(symmetry_group_options(*p_group)));
+    });
 }
-cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_surface *p_surface,
-                                                       const cpgeo_symmetry_rotational_options *p_options,
-                                                       const cpgeo_symmetric_mesh **p_out_mesh)
+
+cpgeo_status cpgeo_surface_symmetry_apply(cpgeo_surface *p_surface, const cpgeo_symmetry_group *p_group)
 {
-    return guarded([&]
-                   {
-        require(p_out_mesh);
-        *p_out_mesh = nullptr;
+    return guarded([&] {
         require(p_surface);
-        *p_out_mesh = owned_preview(p_surface->m_model.symmetry_rotational_preview(rotation_options(p_options))); });
-}
-cpgeo_status cpgeo_surface_symmetry_mirror_apply(cpgeo_surface *p_surface,
-                                                 const cpgeo_symmetry_mirror_options *p_options)
-{
-    return guarded([&]
-                   {
-        require(p_surface);
-        p_surface->m_model.symmetry_mirror_apply(mirror_options(p_options)); });
-}
-cpgeo_status cpgeo_surface_symmetry_rotational_apply(cpgeo_surface *p_surface,
-                                                     const cpgeo_symmetry_rotational_options *p_options)
-{
-    return guarded([&]
-                   {
-        require(p_surface);
-        p_surface->m_model.symmetry_rotational_apply(rotation_options(p_options)); });
+        require(p_group);
+        p_surface->m_model.symmetry_apply(symmetry_group_options(*p_group));
+    });
 }
 cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface, const cpgeo_fit_options *p_options,
                                               const cpgeo_spline_fit **p_out_fit)
