@@ -1,6 +1,6 @@
 # CPGEO 验收测试
 
-[`cpp/`](cpp/) 存放 C++ 内核和 C99 接口的验收用例及几何夹具。[`python/`](python/) 存放 Python 绑定、独立样条求值和 STEP 往返测试。
+[`cpp/`](cpp/) 存放 C++ 内核和 C99 接口的验收用例及几何夹具。[`python/`](python/) 存放 Python 绑定、独立样条求值和 STEP 往返测试。[`packaging/`](packaging/) 检查发行包内容、平台标签和已安装动态库。
 
 在仓库根目录运行以下命令，通过 CMake 和 CTest 编译和执行 C/C++ 验收用例。
 
@@ -36,13 +36,20 @@ ctest --test-dir build/acceptance --output-on-failure
 ## Python 绑定
 
 ```sh
-cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
-cmake --build build/native --parallel
-python -m pip install ".[step]" pytest scipy
-PYTHONPATH=src/python python -m pytest -q tests/python
+python -m pip install -e ".[test,step]"
+python -m pytest -q tests/python
 ```
 
 测试覆盖 快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。安装 Python 的 `step` 可选依赖后验证 STEP 实体和写出失败后的目标文件完整性。
+
+## 发行包验收
+
+```bash
+python -m build
+python tests/packaging/check_wheel.py dist/*.whl
+```
+
+`check_wheel.py` 检查 Python ABI 独立的平台标签、动态库格式及平台一致性。普通 wheel 安装环境中运行 `python tests/packaging/check_install.py`，验证加载库来自安装包，并执行真实曲面及二阶导数查询。完整发布流程见[构建与 PyPI 发布](../docs/releasing.md)。
 
 对称接缝的归档回归包括扭转驱动器首轮与第 11 步、弯曲内腔第 18 步、24 重组合对称，以及 workspace3T 重建后的外壁与 444 个固定端盖控制点。几何验收覆盖闭合关联数、源控制点、固定轨道、预览一致性和映射支撑。角度目标采用软质量分布验收；保留面及固定点采用精确编号与坐标验收。
 

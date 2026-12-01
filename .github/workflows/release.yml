@@ -1,0 +1,171 @@
+name: Build, test and publish
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Distribution destination
+        type: choice
+        default: build-only
+        options: [build-only, testpypi]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native-tests:
+    name: Native tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: C and C++ acceptance tests
+        run: |
+          cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/acceptance --config Release --parallel 4
+          ctest --test-dir build/acceptance -C Release --output-on-failure
+      - name: Editable installation
+        run: python -m pip install -e ".[test]"
+      - name: STEP test dependency
+        if: runner.os == 'Linux'
+        run: python -m pip install "cadquery-ocp>=7.8"
+      - name: Python acceptance tests
+        run: python -m pytest tests/python -q
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Release version
+        shell: python
+        run: |
+          import os
+          import tomllib
+          from pathlib import Path
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              assert os.environ["GITHUB_REF_NAME"] == f"v{version}", "Tag and package version must match"
+          print(f"CPGEO {version}")
+      - name: Build and check source archive
+        run: |
+          python -m pip install build twine
+          python -m build --sdist --outdir dist
+          python -m twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-distribution
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    name: Wheel (${{ matrix.name }})
+    needs: sdist
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            arch: x86_64
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            arch: aarch64
+          - name: windows-x86_64
+            os: windows-2022
+            arch: AMD64
+          - name: macos-x86_64
+            os: macos-15-intel
+            arch: x86_64
+          - name: macos-arm64
+            os: macos-15
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-distribution
+          path: source-dist
+      - name: Build, repair and test platform wheel from sdist
+        env:
+          CIBW_ARCHS: ${{ matrix.arch }}
+        run: |
+          python -m pip install cibuildwheel==4.3.5
+          python -m cibuildwheel source-dist/*.tar.gz --output-dir wheelhouse
+      - name: Check wheel layout and metadata
+        run: |
+          python -m pip install packaging twine
+          python tests/packaging/check_wheel.py wheelhouse/*.whl
+          python -m twine check wheelhouse/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.name }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [native-tests, sdist, wheels]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/cpgeo
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-distribution
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == 'testpypi'
+    needs: [native-tests, sdist, wheels]
+    runs-on: ubuntu-24.04
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/cpgeo
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-distribution
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/

@@ -127,27 +127,27 @@ class Fit(ctypes.Structure):
 
 
 def _load():
-    """Find the packaged library or the local out-of-source development build."""
+    """Load the packaged C ABI library or the explicit development override."""
     name = {"win32": "cpgeo.dll", "darwin": "libcpgeo.dylib"}.get(
         sys.platform, "libcpgeo.so"
     )
     package = Path(__file__).resolve().parent
     explicit = os.environ.get("CPGEO_LIBRARY")
-    folders = (
-        package / "bin",
-        package.parents[2] / "build/native/lib",
-        package.parents[2] / "build/native/bin",
-    )
-    candidates = [Path(explicit)] if explicit else [folder / name for folder in folders]
-    for path in candidates:
-        if path.is_file():
-            library = ctypes.CDLL(str(path.resolve()))
-            library.cpgeo_abi_version.argtypes = []
-            library.cpgeo_abi_version.restype = ctypes.c_uint32
-            if library.cpgeo_abi_version() != 1:
-                raise ImportError(f"Unsupported CPGEO ABI in {path}")
-            return library
-    raise ImportError("Build the CPGEO native library or set CPGEO_LIBRARY to its path")
+    path = Path(explicit).expanduser().resolve() if explicit else package / "bin" / name
+    if not path.is_file():
+        raise ImportError(
+            f"CPGEO library is missing: {path}. Install cpgeo with pip, "
+            "run 'python -m pip install -e .' for development, or set CPGEO_LIBRARY."
+        )
+    try:
+        library = ctypes.CDLL(str(path))
+    except OSError as error:
+        raise ImportError(f"Cannot load the CPGEO library {path}: {error}") from error
+    library.cpgeo_abi_version.argtypes = []
+    library.cpgeo_abi_version.restype = ctypes.c_uint32
+    if library.cpgeo_abi_version() != 1:
+        raise ImportError(f"Unsupported CPGEO ABI in {path}")
+    return library
 
 
 _native_library = _load()
