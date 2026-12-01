@@ -23,7 +23,7 @@ package-dir = {"" = "src/python"}
 
 [tool.setuptools.packages.find]
 where = ["src/python"]
-
+ 
 [tool.cibuildwheel]
 build = ["cp310-*", "cp312-*", "cp314-*"]
 skip = ["*-musllinux*", "*-win32", "*-win_arm64", "*-manylinux_i686"]
