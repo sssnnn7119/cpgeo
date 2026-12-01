@@ -1,6 +1,6 @@
 #include "utils/triangulation.h"
-#include "utils/chart_derivatives.h"
 #include "types/numerical_error.h"
+#include "utils/chart_derivatives.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -12,11 +12,13 @@
 namespace cpgeo::utils
 {
     // Signed double area and in-circle predicates use extended precision for clustered sites.
-    static long double area(const Point2 p_first_point, const Point2 p_second_point, const Point2 p_third_point)
+    static long double area(const Point2 p_first_point, const Point2 p_second_point,
+                            const Point2 p_third_point)
     {
         return (static_cast<long double>(p_second_point[0]) - p_first_point[0]) *
                    (p_third_point[1] - p_first_point[1]) -
-               (static_cast<long double>(p_second_point[1]) - p_first_point[1]) * (p_third_point[0] - p_first_point[0]);
+               (static_cast<long double>(p_second_point[1]) - p_first_point[1]) *
+                   (p_third_point[0] - p_first_point[0]);
     }
 
     static bool inside_circle(Point2 p_first_point, const Point2 p_second_point, const Point2 p_third_point,
@@ -24,8 +26,7 @@ namespace cpgeo::utils
     {
         // Translate to a triangle corner for distant insertions. Subtracting
         // three almost identical lifted rows loses the small cavity determinant.
-        const auto distance2 = [](Point2 p_first_site, Point2 p_second_site)
-        {
+        const auto distance2 = [](Point2 p_first_site, Point2 p_second_site) {
             const double x_distance = p_first_site[0] - p_second_site[0],
                          y_distance = p_first_site[1] - p_second_site[1];
             return x_distance * x_distance + y_distance * y_distance;
@@ -73,14 +74,14 @@ namespace cpgeo::utils
         for (Index site_index = 0; site_index < site_count; ++site_index)
         {
             std::map<std::pair<Index, Index>, int> boundary;
-            std::erase_if(faces, [&](const Triangle &p_triangle)
-                          {
+            std::erase_if(faces, [&](const Triangle &p_triangle) {
                 if (!inside_circle(sites[p_triangle[0]], sites[p_triangle[1]], sites[p_triangle[2]],
                                    sites[site_index]))
                     return false;
                 for (int corner_index = 0; corner_index < 3; ++corner_index)
                     ++boundary[std::minmax(p_triangle[corner_index], p_triangle[(corner_index + 1) % 3])];
-                return true; });
+                return true;
+            });
             for (const auto &[edge, count] : boundary)
             {
                 if (count != 1)
@@ -94,14 +95,16 @@ namespace cpgeo::utils
                 faces.push_back({edge_start, edge_end, site_index});
             }
         }
-        std::erase_if(faces, [site_count](const Triangle &p_triangle)
-                      { return *std::max_element(p_triangle.begin(), p_triangle.end()) >= site_count; });
+        std::erase_if(faces, [site_count](const Triangle &p_triangle) {
+            return *std::max_element(p_triangle.begin(), p_triangle.end()) >= site_count;
+        });
         if (faces.empty())
             throw std::invalid_argument("Collinear planar sites");
         return faces;
     }
 
-    static double determinant(const Point3 &p_first_point, const Point3 &p_second_point, const Point3 &p_third_point)
+    static double determinant(const Point3 &p_first_point, const Point3 &p_second_point,
+                              const Point3 &p_third_point)
     {
         double signed_determinant = 0;
         for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
@@ -124,12 +127,12 @@ namespace cpgeo::utils
             validate_query(sphere_point, EvaluationOrder::position);
         // Project from an actual site. Its incident triangles are exactly the planar hull fan.
         const auto pole = p_points.back();
-        const int axis = std::min_element(pole.begin(), pole.end(),
-                                          [](double p_first_component, double p_second_component)
-                                          {
-                                              return std::abs(p_first_component) < std::abs(p_second_component);
-                                          }) -
-                         pole.begin();
+        const int axis =
+            std::min_element(pole.begin(), pole.end(),
+                             [](double p_first_component, double p_second_component) {
+                                 return std::abs(p_first_component) < std::abs(p_second_component);
+                             }) -
+            pole.begin();
         Point3 tangent_axis{};
         tangent_axis[(axis + 1) % 3] = -pole[(axis + 2) % 3];
         tangent_axis[(axis + 2) % 3] = pole[(axis + 1) % 3];
@@ -161,7 +164,8 @@ namespace cpgeo::utils
                              static_cast<Index>(projected_sites.size())});
         for (auto &triangle : faces)
         {
-            const auto sign = determinant(p_points[triangle[0]], p_points[triangle[1]], p_points[triangle[2]]);
+            const auto sign =
+                determinant(p_points[triangle[0]], p_points[triangle[1]], p_points[triangle[2]]);
             if (sign == 0)
                 throw NumericalError("Degenerate spherical face");
             if (sign < 0)
@@ -174,14 +178,16 @@ namespace cpgeo::utils
     }
 
     // Negative largest angle, in radians, increases with triangle quality.
-    static double quality(const Point3 &p_first_point, const Point3 &p_second_point, const Point3 &p_third_point)
+    static double quality(const Point3 &p_first_point, const Point3 &p_second_point,
+                          const Point3 &p_third_point)
     {
-        const auto length = [](const Point3 &p_first_endpoint, const Point3 &p_second_endpoint)
-        {
-            return std::hypot(p_first_endpoint[0] - p_second_endpoint[0], p_first_endpoint[1] - p_second_endpoint[1],
+        const auto length = [](const Point3 &p_first_endpoint, const Point3 &p_second_endpoint) {
+            return std::hypot(p_first_endpoint[0] - p_second_endpoint[0],
+                              p_first_endpoint[1] - p_second_endpoint[1],
                               p_first_endpoint[2] - p_second_endpoint[2]);
         };
-        std::array<double, 3> sides{length(p_first_point, p_second_point), length(p_second_point, p_third_point),
+        std::array<double, 3> sides{length(p_first_point, p_second_point),
+                                    length(p_second_point, p_third_point),
                                     length(p_third_point, p_first_point)};
         std::sort(sides.begin(), sides.end());
         if (sides[0] * sides[1] < 1e-12)
@@ -191,7 +197,8 @@ namespace cpgeo::utils
                                      -1., 1.));
     }
 
-    static Point3 normal(const Point3 &p_first_point, const Point3 &p_second_point, const Point3 &p_third_point)
+    static Point3 normal(const Point3 &p_first_point, const Point3 &p_second_point,
+                         const Point3 &p_third_point)
     {
         Point3 result{};
         for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
@@ -210,7 +217,8 @@ namespace cpgeo::utils
     }
 
     HalfEdgeMesh optimize_edge_flips(const std::span<const Point3> p_positions, HalfEdgeMesh p_mesh,
-                                     const std::size_t p_limit, const std::span<const Point3> p_reference_points,
+                                     const std::size_t p_limit,
+                                     const std::span<const Point3> p_reference_points,
                                      const std::size_t p_fixed)
     {
         if (p_positions.size() != p_mesh.vertex_count() ||
@@ -219,8 +227,8 @@ namespace cpgeo::utils
         for (std::size_t pass = 0; pass < p_limit; ++pass)
         {
             bool changed = false;
-            for (Index half_edge_index = 0; half_edge_index < static_cast<Index>(3 * p_mesh.triangles().size());
-                 ++half_edge_index)
+            for (Index half_edge_index = 0;
+                 half_edge_index < static_cast<Index>(3 * p_mesh.triangles().size()); ++half_edge_index)
             {
                 const Index opposite = p_mesh.twin(half_edge_index);
                 if (opposite < half_edge_index)
@@ -231,11 +239,11 @@ namespace cpgeo::utils
                 const Index first_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(half_edge_index))),
                             second_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(opposite)));
                 if (!p_reference_points.empty() && (determinant(p_reference_points[first_opposite_vertex],
-                                                              p_reference_points[second_opposite_vertex],
-                                                              p_reference_points[edge_end]) <= 1e-14 ||
-                                                  determinant(p_reference_points[second_opposite_vertex],
-                                                              p_reference_points[first_opposite_vertex],
-                                                              p_reference_points[edge_start]) <= 1e-14))
+                                                                p_reference_points[second_opposite_vertex],
+                                                                p_reference_points[edge_end]) <= 1e-14 ||
+                                                    determinant(p_reference_points[second_opposite_vertex],
+                                                                p_reference_points[first_opposite_vertex],
+                                                                p_reference_points[edge_start]) <= 1e-14))
                     continue;
                 const auto before_first_normal = normal(p_positions[edge_start], p_positions[edge_end],
                                                         p_positions[first_opposite_vertex]),
@@ -250,8 +258,7 @@ namespace cpgeo::utils
                 if (std::inner_product(after_origin_normal.begin(), after_origin_normal.end(),
                                        after_destination_normal.begin(), 0.) < .2)
                     continue;
-                const auto compatible = [&](Index p_edge, const Point3 &p_before, const Point3 &p_after)
-                {
+                const auto compatible = [&](Index p_edge, const Point3 &p_before, const Point3 &p_after) {
                     const auto twin = p_mesh.twin(p_edge);
                     if (twin < 0)
                         return true;
@@ -261,23 +268,26 @@ namespace cpgeo::utils
                                p_positions[neighbor_triangle[2]]);
                     const auto previous =
                         std::inner_product(p_before.begin(), p_before.end(), adjoining.begin(), 0.);
-                    const auto next = std::inner_product(p_after.begin(), p_after.end(), adjoining.begin(), 0.);
+                    const auto next =
+                        std::inner_product(p_after.begin(), p_after.end(), adjoining.begin(), 0.);
                     return next >= .2 && next >= previous - .05;
                 };
-                if (!compatible(p_mesh.next(half_edge_index), before_first_normal, after_destination_normal) ||
+                if (!compatible(p_mesh.next(half_edge_index), before_first_normal,
+                                after_destination_normal) ||
                     !compatible(p_mesh.next(p_mesh.next(half_edge_index)), before_first_normal,
                                 after_origin_normal) ||
                     !compatible(p_mesh.next(opposite), before_second_normal, after_origin_normal) ||
-                    !compatible(p_mesh.next(p_mesh.next(opposite)), before_second_normal, after_destination_normal))
+                    !compatible(p_mesh.next(p_mesh.next(opposite)), before_second_normal,
+                                after_destination_normal))
                     continue;
                 if (std::min(quality(p_positions[first_opposite_vertex], p_positions[second_opposite_vertex],
                                      p_positions[edge_end]),
                              quality(p_positions[second_opposite_vertex], p_positions[first_opposite_vertex],
                                      p_positions[edge_start])) >
-                    std::min(
-                        quality(p_positions[edge_start], p_positions[edge_end], p_positions[first_opposite_vertex]),
-                        quality(p_positions[edge_end], p_positions[edge_start],
-                                p_positions[second_opposite_vertex])) +
+                    std::min(quality(p_positions[edge_start], p_positions[edge_end],
+                                     p_positions[first_opposite_vertex]),
+                             quality(p_positions[edge_end], p_positions[edge_start],
+                                     p_positions[second_opposite_vertex])) +
                         1e-6)
                     changed |= p_mesh.flip_edge(half_edge_index);
             }

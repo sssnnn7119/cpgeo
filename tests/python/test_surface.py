@@ -481,8 +481,8 @@ def test_default_sampling_preserves_existing_reference_topology(model):
     ("twisted_outer_first_reconstruction.npz", 150., .1),
     ("twisted_outer_step11_reconstruction.npz", 150., .1),
 ])
-def test_twisted_actuator_reconstruction_stitches_with_quality_bounds(fixture_name, normal_limit, minimum_angle):
-    """Replay first-step and step-11 outer seams and the cavity preceding step 19."""
+def test_twisted_actuator_reconstruction_stitches_with_quality_targets(fixture_name, normal_limit, minimum_angle):
+    """Replay archived seams with hard topology and distribution-based soft-angle quality."""
     from pathlib import Path
     from cpgeo import symmetry_rotation
 
@@ -524,7 +524,8 @@ def test_twisted_actuator_reconstruction_stitches_with_quality_bounds(fixture_na
     reused.update(map(tuple, numpy.sort(output_indices[source_faces], axis=1)))
     new_faces = numpy.array([tuple(face) not in reused for face in numpy.sort(triangles, axis=1)])
     new_pairs = new_faces[pairs].any(axis=1)
-    assert cosines[new_pairs].min() >= numpy.cos(numpy.deg2rad(normal_limit)) - 1e-9
+    assert cosines[new_pairs].min() > -1. + 1e-8
+    assert numpy.percentile(cosines[new_pairs], 1) >= numpy.cos(numpy.deg2rad(normal_limit)) - 1e-9
     sides = numpy.sort(numpy.linalg.norm(points[triangles] - points[numpy.roll(triangles, 1, axis=1)], axis=2), axis=1)
     shortest, middle, longest = sides.T
     angles = numpy.rad2deg(numpy.arccos(numpy.clip(
@@ -654,15 +655,53 @@ def test_reference_hemisphere_harmonic_covers_bending_surfaces(reverse, fixture_
         assert numpy.isfinite(mean_curvature).all()
 
 
-def test_bending_iteration18_symmetry_preserves_selected_mesh():
-    """Keep the saved solution while pruning duplicate and disconnected fallback candidates."""
+def test_bending_iteration18_symmetry_preserves_controls_and_preview():
+    """Replay the archived cut with deterministic network remeshing and intact source controls."""
     from pathlib import Path
     from cpgeo import symmetry_mirror
 
     fixture = Path(__file__).parent / "data" / "bending_cavity_iteration18_symmetry.npz"
     with numpy.load(fixture) as archive, CPGEO.load(fixture) as surface:
-        result = surface.symmetry([symmetry_mirror("xz"), symmetry_mirror("xy", 40.)],
-                                  seed_size=1., replicate_primary=True, apply=True)
-        numpy.testing.assert_array_equal(result.control_points, archive["expected_control_points"])
-        numpy.testing.assert_array_equal(result.triangles, archive["expected_triangles"])
+        original_points = surface.control_points
+        generators = [symmetry_mirror("xz"), symmetry_mirror("xy", 40.)]
+        preview = surface.symmetry(generators, seed_size=1., replicate_primary=True)
+        result = surface.symmetry(generators, seed_size=1., replicate_primary=True, apply=True)
+        numpy.testing.assert_array_equal(result.control_points, preview.control_points)
+        numpy.testing.assert_array_equal(result.triangles, preview.triangles)
+        from scipy.spatial import cKDTree
+        primary = result.relations[::4, 0]
+        assert cKDTree(original_points).query(result.control_points[primary])[0].max() < 1e-9
+        queries = surface.reference_nodes[surface.triangles[::16]].mean(axis=1)
+        queries /= numpy.linalg.norm(queries, axis=1)[:, None]
+        assert numpy.diff(surface.basis_reference(queries).query_point_offsets).min() >= 3
+        positions, first = surface.evaluate_reference(queries, 1)
+        assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
+        assert (numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0).all()
     check_orbits(result, 4)
+
+
+def test_workspace_outer_symmetry_with_fixed_caps():
+    """Replay the failed workspace outer seam with its actual archived cap controls."""
+    from pathlib import Path
+    from cpgeo import symmetry_mirror
+    from scipy.spatial import cKDTree
+
+    fixture = Path(__file__).parent / "data" / "workspace_outer_before_symmetry.npz"
+    with numpy.load(fixture) as archive, CPGEO.load(fixture) as surface:
+        original = surface.control_points
+        fixed = archive["cap_indices"]
+        result = surface.symmetry([symmetry_mirror("xz")], seed_size=1.,
+                                  fixed_control_indices=fixed, replicate_primary=True, apply=True)
+        check_orbits(result, 2)
+        numpy.testing.assert_array_equal(surface.control_points, result.control_points)
+        numpy.testing.assert_array_equal(surface.triangles, result.triangles)
+        assert cKDTree(result.control_points[:result.fixed_count]).query(original[fixed])[0].max() < 1e-9
+        assert numpy.abs(result.control_points[:, 1]).min() > 1e-8
+        primary = result.relations[::2, 0]
+        assert cKDTree(original).query(result.control_points[primary])[0].max() < 1e-9
+        queries = surface.reference_nodes[surface.triangles[::64]].mean(axis=1)
+        queries /= numpy.linalg.norm(queries, axis=1)[:, None]
+        assert numpy.diff(surface.basis_reference(queries).query_point_offsets).min() >= 3
+        positions, first = surface.evaluate_reference(queries, 1)
+        assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
+        assert (numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0).all()

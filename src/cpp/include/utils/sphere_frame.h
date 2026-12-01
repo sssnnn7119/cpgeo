@@ -7,12 +7,6 @@
 
 namespace cpgeo::utils
 {
-    /// Chooses a local stereographic frame for a patch solve.
-    ///
-    /// @param[in] p_movable_vertices Unit-sphere vertices that the patch optimizer may move.
-    /// @return An orthonormal frame with its pole away from the movable vertices.
-    [[nodiscard]] SphereFrame choose_patch_frame(std::span<const Point3> p_movable_vertices);
-
     /// Projects a unit vector into a local stereographic chart.
     ///
     /// @param[in] p_point Unit-sphere query point distinct from the chart pole.

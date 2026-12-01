@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../types/support_index_impl.h"
 #include "../types/coordinates.h"
 
 #include <memory>
@@ -42,6 +41,24 @@ namespace cpgeo::detail
         [[nodiscard]] std::vector<Index> candidates(const Point3 &p_reference_point) const;
 
     private:
+        /// Octree branch or leaf range using stable storage offsets.
+        struct SupportCell
+        {
+            std::size_t m_first_child = 0;
+            std::size_t m_begin = 0;
+            std::size_t m_end = 0;
+        };
+
+        /// Owned support spheres, octree cells and leaf control indices.
+        struct SupportIndexImpl
+        {
+            std::vector<Point3> m_nodes;
+            std::vector<double> m_radii;
+            std::vector<double> m_squared_radii;
+            std::vector<SupportCell> m_cells;
+            std::vector<Index> m_leaf_indices;
+        };
+
         std::unique_ptr<SupportIndexImpl> m_impl;
     };
 } // namespace cpgeo::detail

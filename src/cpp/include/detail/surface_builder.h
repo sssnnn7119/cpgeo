@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../types/disk_cut.h"
 #include "../types/surface_state.h"
 #include "../half_edge_mesh.h"
 #include "../types/coordinates.h"
@@ -33,6 +32,13 @@ namespace cpgeo::detail
                                          SymmetryMap p_correspondence = {}) const;
 
       private:
+        /// Near-half disk membership and its ordered common boundary.
+        struct DiskCut
+        {
+            std::vector<std::uint8_t> m_inside;
+            std::vector<Index> m_boundary; // Ordered vertices of the common loop.
+        };
+
         /// Checks that the supplied topology describes a connected, closed genus-zero mesh.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.

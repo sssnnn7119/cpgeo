@@ -121,8 +121,8 @@ extern "C"
         size_t m_fixed_count;
         bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
         double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
-        double m_min_triangle_angle_degrees; ///< Preferred minimum new-triangle angle in [0,60); relaxed for a valid seam.
-        double m_max_normal_angle_degrees; ///< Preferred adjacent normal-angle ceiling in [0,180]; relaxed for a valid seam.
+        double m_min_triangle_angle_degrees; ///< Soft new-triangle minimum-angle target in [0,60), in degrees.
+        double m_max_normal_angle_degrees; ///< Soft adjacent-normal angle target in [0,180], in degrees.
     } cpgeo_symmetry_group;
 #define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, false, {1.0, 0.3535533905932738, 0.24743582965269675}, 0.1, 150.0}
 

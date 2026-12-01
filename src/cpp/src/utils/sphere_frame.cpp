@@ -7,62 +7,6 @@
 
 namespace cpgeo::utils
 {
-    /// Normalizes a nonzero chart axis.
-    /// @param[in] p_direction Nonzero axis in reference space.
-    /// @return Unit direction.
-    static Point3 unit_vector(Point3 p_direction)
-    {
-        const double norm = std::hypot(p_direction[0], p_direction[1], p_direction[2]);
-        for (auto &component : p_direction)
-            component /= norm;
-        return p_direction;
-    }
-
-    SphereFrame choose_patch_frame(const std::span<const Point3> p_vertices)
-    {
-        Point3 opposite_center{}, pole{};
-        for (const auto &reference_point : p_vertices)
-            for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
-                opposite_center[coordinate_axis] -= reference_point[coordinate_axis];
-        double best = -1;
-        const auto consider = [&](const Point3 &p_axis) {
-            if (std::hypot(p_axis[0], p_axis[1], p_axis[2]) < 1e-12)
-                return;
-            const auto candidate = unit_vector(p_axis);
-            double margin = 2;
-            for (const auto &reference_point : p_vertices)
-                margin =
-                    std::min(margin, 1. - std::inner_product(reference_point.begin(), reference_point.end(),
-                                                             candidate.begin(), 0.));
-            if (margin > best) {
-                pole = candidate;
-                best = margin;
-            }
-        };
-        consider(opposite_center);
-        for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis) {
-            Point3 axis{};
-            axis[coordinate_axis] = 1;
-            consider(axis);
-            axis[coordinate_axis] = -1;
-            consider(axis);
-        }
-        consider({1, 1, 1});
-        const auto least_aligned_component =
-            std::min_element(pole.begin(), pole.end(), [](double p_first_component, double p_second_component) {
-                return std::abs(p_first_component) < std::abs(p_second_component);
-            });
-        const auto coordinate_axis = std::size_t(least_aligned_component - pole.begin());
-        Point3 transverse{};
-        transverse[(coordinate_axis + 1) % 3] = -pole[(coordinate_axis + 2) % 3];
-        transverse[(coordinate_axis + 2) % 3] = pole[(coordinate_axis + 1) % 3];
-        const auto tangent = unit_vector(transverse);
-        return {tangent,
-                {pole[1] * tangent[2] - pole[2] * tangent[1], pole[2] * tangent[0] - pole[0] * tangent[2],
-                 pole[0] * tangent[1] - pole[1] * tangent[0]},
-                pole};
-    }
-
     Point2 project_to_chart(const Point3 &p_point, const SphereFrame &p_frame)
     {
         validate_query(p_point, EvaluationOrder::position);

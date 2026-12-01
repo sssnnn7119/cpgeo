@@ -31,7 +31,8 @@ namespace cpgeo::utils
     ///     used to guard face winding.
     /// @param[in] p_fixed_count Protect edges joining vertices in this leading prefix.
     /// @return Updated connectivity using the original vertex indices.
-    [[nodiscard]] HalfEdgeMesh optimize_edge_flips(std::span<const Point3> p_vertices, HalfEdgeMesh p_topology,
-                                                   std::size_t p_max_iterations, std::span<const Point3> p_reference_points = {},
+    [[nodiscard]] HalfEdgeMesh optimize_edge_flips(std::span<const Point3> p_vertices,
+                                                   HalfEdgeMesh p_topology, std::size_t p_max_iterations,
+                                                   std::span<const Point3> p_reference_points = {},
                                                    std::size_t p_fixed_count = 0);
 } // namespace cpgeo::utils

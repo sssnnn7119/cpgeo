@@ -159,7 +159,7 @@ namespace cpgeo::detail
             throw std::invalid_argument("Disconnected control mesh");
     }
 
-    std::optional<DiskCut> SurfaceBuilder::split_into_disks(const HalfEdgeMesh &p_topology, const Index p_seed)
+    std::optional<SurfaceBuilder::DiskCut> SurfaceBuilder::split_into_disks(const HalfEdgeMesh &p_topology, const Index p_seed)
     {
         const auto vertex_count = p_topology.vertex_count();
         const auto distances = graph_distances(p_topology, p_seed);

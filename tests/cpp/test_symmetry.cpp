@@ -46,11 +46,15 @@ static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_exp
 /// Exercises single and combined symmetry through the common kernel entry point.
 int main()
 {
-    const AffineTransform mirror{-1,0,0,0, 0,1,0,0, 0,0,1,0};
-    const AffineTransform rotate{0,-1,0,0, 1,0,0,0, 0,0,1,0};
-    const AffineTransform oblique{0,-1,0,.2, -1,0,0,.2, 0,0,1,0};
+    const AffineTransform mirror{-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    const AffineTransform rotate{0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
+    const AffineTransform oblique{0, -1, 0, .2, -1, 0, 0, .2, 0, 0, 1, 0};
     check_symmetry({{mirror}, .35}, 2);
     check_symmetry({{oblique}, .35}, 2);
     check_symmetry({{rotate}, .35}, 4);
     check_symmetry({{mirror, rotate}, .35}, 8);
+    const AffineTransform horizontal_mirror{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0};
+    check_symmetry({{mirror, horizontal_mirror, rotate}, .35}, 16);
+    const AffineTransform half_turn{1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0};
+    check_symmetry({{half_turn, rotate}, .35}, 8);
 }
