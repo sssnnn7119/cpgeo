@@ -117,6 +117,7 @@ python -m pip install -e .
 | Linux x86-64 | `ubuntu-24.04` | `manylinux_2_28_x86_64` | manylinux 容器与 auditwheel |
 | Linux AArch64 | `ubuntu-24.04-arm` | `manylinux_2_28_aarch64` | 原生 ARM Runner、manylinux 容器与 auditwheel |
 | Windows x86-64 | `windows-2022` | `win_amd64` | MSVC 与 delvewheel |
+| Windows ARM64 | `windows-11-arm` | `win_arm64` | 原生 ARM Runner、MSVC ARM64 与 delvewheel |
 | macOS Intel | `macos-15-intel` | `macosx_15_0_x86_64` | Apple Clang、Homebrew libomp 与 delocate |
 | macOS Apple Silicon | `macos-15` | `macosx_15_0_arm64` | Apple Clang、Homebrew libomp 与 delocate |
 
@@ -124,15 +125,15 @@ Linux 发布基线为 glibc 2.28。manylinux 构建镜像提供 C++20 编译环�
 
 OpenMP 在构建环境可用时启用，其他环境沿用内核的线程与串行实现。macOS wheel 构建显式配置 libomp，发布基线与 macOS 15 Runner 及其运行库对应。Windows 的 DLL 依赖由 delvewheel 检查并收集，包初始化代码配置对应搜索路径。[delvewheel 运行库处理](https://github.com/adang1345/delvewheel#usage)
 
-每个平台构建一个 Python ABI 独立的 wheel，并分别使用 Python 3.10、3.12、3.14 安装及测试。测试包含动态库加载验收和 Python 数值测试。Linux 原生测试任务额外执行 STEP 导出验收。
+每个平台构建一个 Python ABI 独立的 wheel。Windows ARM64 使用 Python 3.12、3.14 安装及测试，其余平台使用 Python 3.10、3.12、3.14。Windows ARM64 的 Python 3.10 构建项按测试依赖的二进制支持范围排除。测试包含动态库加载验收和 Python 数值测试。Linux 原生测试任务额外执行 STEP 导出验收。[cibuildwheel Windows ARM64 构建与原生测试](https://cibuildwheel.pypa.io/en/v4.3.0/platforms/#windows-arm64-builds)
 
 ## GitHub Actions 流程
 
 工作流文件为 `.github/workflows/release.yml`。
 
-1. **原生验收**：Linux、Windows、macOS 分别运行 C99/C++ 测试及 Python 开发安装测试。
+1. **原生验收**：Linux、Windows x86-64、Windows ARM64、macOS 分别运行 C99/C++ 测试及 Python 开发安装测试。
 2. **源码包**：检查版本号，生成源码发行包，执行元数据检查并保存 artifact。
-3. **平台 wheel**：五个平台下载同一源码包，执行编译、依赖修复和安装测试。
+3. **平台 wheel**：六个平台下载同一源码包，执行编译、依赖修复和安装测试。
 4. **wheel 验收**：检查 `py3-none-<平台>` 标签、动态库格式及包内平台一致性，保存 artifact。
 5. **发布任务**：各项验收通过后，由触发方式选择 PyPI、TestPyPI 或构建产物下载。
 

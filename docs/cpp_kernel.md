@@ -3218,7 +3218,7 @@ static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_prese
 
 **访问级别**　私有（`private`）。
 
-**功能**　先构造平面 Delaunay 剖分，再逐条插入约束边。约束上的中间控制点参与分段；穿越约束的三角形形成局部空腔，空腔两侧分别重剖分。已有约束边继续作为固定连接。返回区域为输入点凸包，具体交口的面选择由接缝组件完成。
+**功能**　先构造平面 Delaunay 剖分，再逐条插入约束边。约束上的中间控制点参与分段；穿越约束的三角形形成局部空腔，空腔两侧分别重剖分。已有约束边继续作为固定连接。方向与相交检查复用 `utils::planar_determinant` 的双精度乘积补偿。返回区域为输入点凸包，具体交口的面选择由接缝组件完成。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -3891,6 +3891,25 @@ void set_max_threads(std::size_t p_max_threads) noexcept;
 
 [头文件](../src/cpp/include/utils/triangulation.h)
 
+#### `planar_determinant`
+
+```cpp
+[[nodiscard]] double planar_determinant(Point2 p_first_point, Point2 p_second_point,
+                                      Point2 p_third_point);
+```
+
+**功能**　计算二维三角形的有向面积行列式，供 Delaunay 剖分和对称接缝约束剖分共同使用。坐标差和结果采用 `double`，行列式的两个乘积通过 `std::fma` 补偿乘法舍入误差。
+
+**作用域**　`cpgeo::utils`，命名空间函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_first_point` | 输入 | `Point2` | 三角形第一个二维顶点。 |
+| `p_second_point` | 输入 | `Point2` | 三角形第二个二维顶点。 |
+| `p_third_point` | 输入 | `Point2` | 三角形第三个二维顶点。 |
+
+**返回值**　`double`，三角形有向面积两倍的双精度近似值；正值表示逆时针，负值表示顺时针，零表示计算结果共线。
+
 <a id="fn-cpgeo-utils-triangulate-delaunay"></a>
 
 #### `triangulate_delaunay`
@@ -3899,7 +3918,7 @@ void set_max_threads(std::size_t p_max_threads) noexcept;
 [[nodiscard]] std::vector<Triangle> triangulate_delaunay(std::span<const Point2> p_points);
 ```
 
-**功能**　对平面点集进行 Delaunay 三角剖分。
+**功能**　对平面点集进行 Delaunay 三角剖分。坐标按最大绝对分量归一化，所有计算采用 `double`。方向判定复用 `planar_determinant`，圆内判定采用 `std::fma` 乘积补偿。圆内行列式的容差取各项绝对值上界之和的 `64 × std::numeric_limits<double>::epsilon()`；容差范围内按共圆处理，将对应三角形纳入本次插入空腔。该规则允许近共圆四边形采用等价对角线。
 
 **作用域**　`cpgeo::utils`，命名空间函数。
 

@@ -11,16 +11,36 @@
 
 namespace cpgeo::utils
 {
-    // Signed double area and in-circle predicates use extended precision for clustered sites.
-    static long double area(const Point2 p_first_point, const Point2 p_second_point,
-                            const Point2 p_third_point)
+    /// Computes a product difference with double-precision FMA roundoff compensation.
+    /// @param[in] p_first_left Left factor of the first product.
+    /// @param[in] p_first_right Right factor of the first product.
+    /// @param[in] p_second_left Left factor of the subtracted product.
+    /// @param[in] p_second_right Right factor of the subtracted product.
+    /// @return Compensated difference, rounded to double precision.
+    static double difference_of_products(const double p_first_left, const double p_first_right,
+                                         const double p_second_left, const double p_second_right)
     {
-        return (static_cast<long double>(p_second_point[0]) - p_first_point[0]) *
-                   (p_third_point[1] - p_first_point[1]) -
-               (static_cast<long double>(p_second_point[1]) - p_first_point[1]) *
-                   (p_third_point[0] - p_first_point[0]);
+        const double second_product = p_second_left * p_second_right;
+        return std::fma(p_first_left, p_first_right, -second_product) -
+               std::fma(p_second_left, p_second_right, -second_product);
     }
 
+    double planar_determinant(const Point2 p_first_point, const Point2 p_second_point,
+                              const Point2 p_third_point)
+    {
+        const double first_x = p_second_point[0] - p_first_point[0];
+        const double first_y = p_second_point[1] - p_first_point[1];
+        const double second_x = p_third_point[0] - p_first_point[0];
+        const double second_y = p_third_point[1] - p_first_point[1];
+        return difference_of_products(first_x, second_y, first_y, second_x);
+    }
+
+    /// Classifies circle membership with a scale-dependent double roundoff band.
+    /// @param[in] p_first_point First counterclockwise triangle corner.
+    /// @param[in] p_second_point Second triangle corner.
+    /// @param[in] p_third_point Third triangle corner.
+    /// @param[in] p_query_point Insertion site in normalized planar coordinates.
+    /// @return Whether the insertion removes this triangle from its Delaunay cavity.
     static bool inside_circle(Point2 p_first_point, const Point2 p_second_point, const Point2 p_third_point,
                               Point2 p_query_point)
     {
@@ -36,20 +56,31 @@ namespace cpgeo::utils
             4 * (distance2(p_first_point, p_second_point) + distance2(p_first_point, p_third_point));
         if (swap_origin)
             std::swap(p_first_point, p_query_point);
-        const long double first_relative_x = static_cast<long double>(p_first_point[0]) - p_query_point[0],
-                          first_relative_y = static_cast<long double>(p_first_point[1]) - p_query_point[1];
-        const long double second_relative_x = static_cast<long double>(p_second_point[0]) - p_query_point[0],
-                          second_relative_y = static_cast<long double>(p_second_point[1]) - p_query_point[1];
-        const long double third_relative_x = static_cast<long double>(p_third_point[0]) - p_query_point[0],
-                          third_relative_y = static_cast<long double>(p_third_point[1]) - p_query_point[1];
-        const long double signed_determinant =
+        const double first_relative_x = p_first_point[0] - p_query_point[0],
+                          first_relative_y = p_first_point[1] - p_query_point[1];
+        const double second_relative_x = p_second_point[0] - p_query_point[0],
+                          second_relative_y = p_second_point[1] - p_query_point[1];
+        const double third_relative_x = p_third_point[0] - p_query_point[0],
+                          third_relative_y = p_third_point[1] - p_query_point[1];
+        const double signed_determinant =
             (first_relative_x * first_relative_x + first_relative_y * first_relative_y) *
-                (second_relative_x * third_relative_y - second_relative_y * third_relative_x) +
+                difference_of_products(second_relative_x, third_relative_y, second_relative_y, third_relative_x) +
             (second_relative_x * second_relative_x + second_relative_y * second_relative_y) *
-                (third_relative_x * first_relative_y - third_relative_y * first_relative_x) +
+                difference_of_products(third_relative_x, first_relative_y, third_relative_y, first_relative_x) +
             (third_relative_x * third_relative_x + third_relative_y * third_relative_y) *
-                (first_relative_x * second_relative_y - first_relative_y * second_relative_x);
-        return swap_origin ? signed_determinant <= 0 : signed_determinant >= 0;
+                difference_of_products(first_relative_x, second_relative_y, first_relative_y, second_relative_x);
+        const double magnitude =
+            (first_relative_x * first_relative_x + first_relative_y * first_relative_y) *
+                (std::abs(second_relative_x * third_relative_y) + std::abs(second_relative_y * third_relative_x)) +
+            (second_relative_x * second_relative_x + second_relative_y * second_relative_y) *
+                (std::abs(third_relative_x * first_relative_y) + std::abs(third_relative_y * first_relative_x)) +
+            (third_relative_x * third_relative_x + third_relative_y * third_relative_y) *
+                (std::abs(first_relative_x * second_relative_y) + std::abs(first_relative_y * second_relative_x));
+        const double uncertainty = 64 * std::numeric_limits<double>::epsilon() * magnitude;
+        // Near-cocircular diagonals are equivalent at double precision. Use the same
+        // tie rule for every insertion instead of classifying roundoff as geometry.
+        const double predicate = std::abs(signed_determinant) > uncertainty ? signed_determinant : 0.;
+        return swap_origin ? predicate <= 0 : predicate >= 0;
     }
 
     std::vector<Triangle> triangulate_delaunay(const std::span<const Point2> p_point_input)
@@ -87,7 +118,7 @@ namespace cpgeo::utils
                 if (count != 1)
                     continue;
                 auto [edge_start, edge_end] = edge;
-                const auto sign = area(sites[edge_start], sites[edge_end], sites[site_index]);
+                const auto sign = planar_determinant(sites[edge_start], sites[edge_end], sites[site_index]);
                 if (sign == 0)
                     continue;
                 if (sign < 0)

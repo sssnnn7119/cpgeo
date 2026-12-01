@@ -58,13 +58,21 @@ class CMakeBuild(build_ext):
         library_path.parent.mkdir(parents=True, exist_ok=True)
         configuration = "Debug" if self.debug else "Release"
         arguments = [
-            f"-DCMAKE_BUILD_TYPE={configuration}",
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={library_path.parent}",
             f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={library_path.parent}",
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_{configuration.upper()}={library_path.parent}",
             f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_{configuration.upper()}={library_path.parent}",
         ]
         generator = os.environ.get("CMAKE_GENERATOR", "")
+        multi_configuration = (
+            generator.startswith("Visual Studio")
+            or generator in {"Xcode", "Ninja Multi-Config"}
+            or (sys.platform == "win32" and not generator)
+        )
+        if multi_configuration:
+            arguments.append(f"-DCMAKE_CONFIGURATION_TYPES={configuration}")
+        else:
+            arguments.append(f"-DCMAKE_BUILD_TYPE={configuration}")
         if sys.platform == "win32" and (not generator or generator.startswith("Visual Studio")):
             architectures = {"win32": "Win32", "win-amd64": "x64", "win-arm64": "ARM64"}
             arguments.extend(["-A", architectures[self.plat_name]])

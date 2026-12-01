@@ -41,9 +41,10 @@ also builds the native library into `src/python/cpgeo/bin/`.
 
 Python calls the C99 interface through `ctypes`. Each wheel contains the native
 library for one OS and architecture and uses the `py3-none-<platform>` tag.
-The release workflow builds Linux x86-64/AArch64, Windows x86-64, and macOS
-Intel/Apple Silicon wheels, then tests the installed artifacts on Python 3.10,
-3.12, and 3.14. Set `CPGEO_LIBRARY` to select an explicit development build.
+The release workflow builds Linux x86-64/AArch64, Windows x86-64/ARM64, and macOS
+Intel/Apple Silicon wheels. Windows ARM64 artifacts are tested on Python 3.12
+and 3.14; other platforms use Python 3.10, 3.12, and 3.14.
+Set `CPGEO_LIBRARY` to select an explicit development build.
 
 ```python
 from cpgeo import CPGEO, set_max_threads
@@ -128,7 +129,7 @@ cmake --install build/native --config Release --prefix ./build/install
 | --- | --- |
 | [`setup.py`](setup.py) | CMake-backed setuptools build and Python-independent platform wheel tags |
 | [`pyproject.toml`](pyproject.toml) | Package metadata, build dependencies, extras, and cibuildwheel configuration |
-| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Native tests, five platform wheels, and PyPI/TestPyPI publication |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Native tests, six platform wheels, and PyPI/TestPyPI publication |
 | [`CMakeLists.txt`](CMakeLists.txt) | Shared-library target and standalone C SDK installation |
 | [`include/cpgeo.h`](include/cpgeo.h) | Public C99 interface, surface handles, options, and result types |
 | [`src/cpgeo.cpp`](src/cpgeo.cpp) | C99 adapter for the public header |

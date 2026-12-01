@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -1029,30 +1030,26 @@ namespace cpgeo::detail
     std::vector<Triangle> SurfaceSymmetry::triangulate_constrained(const std::span<const Point2> p_points,
                                                   const std::span<const std::array<Index, 2>> p_segments)
     {
-        // Preserve the extended-precision predicate used by planar Delaunay construction.
-        const auto signed_area = [](const Point2 p_first_point, const Point2 p_second_point,
-                                    const Point2 p_third_point) {
-            return (static_cast<long double>(p_second_point[0]) - p_first_point[0]) *
-                       (p_third_point[1] - p_first_point[1]) -
-                   (static_cast<long double>(p_second_point[1]) - p_first_point[1]) *
-                       (p_third_point[0] - p_first_point[0]);
-        };
         auto triangles = utils::triangulate_delaunay(p_points);
         std::set<std::pair<Index, Index>> prescribed_edges;
-        /// Tests a proper segment crossing using extended-precision planar predicates.
+        /// Tests a proper segment crossing using compensated double-precision predicates.
         /// @param[in] p_first First segment endpoint pair.
         /// @param[in] p_second Second segment endpoint pair.
         /// @return Whether both segment interiors cross.
         const auto proper_crossing = [&](const std::pair<Index, Index> &p_first,
                                          const std::pair<Index, Index> &p_second) {
-            return signed_area(p_points[p_first.first], p_points[p_first.second], p_points[p_second.first]) *
-                           signed_area(p_points[p_first.first], p_points[p_first.second],
-                                p_points[p_second.second]) <
-                       0. &&
-                   signed_area(p_points[p_second.first], p_points[p_second.second], p_points[p_first.first]) *
-                           signed_area(p_points[p_second.first], p_points[p_second.second],
-                                p_points[p_first.second]) <
-                       0.;
+            const double first_start_side = utils::planar_determinant(
+                p_points[p_first.first], p_points[p_first.second], p_points[p_second.first]);
+            const double first_end_side = utils::planar_determinant(
+                p_points[p_first.first], p_points[p_first.second], p_points[p_second.second]);
+            const double second_start_side = utils::planar_determinant(
+                p_points[p_second.first], p_points[p_second.second], p_points[p_first.first]);
+            const double second_end_side = utils::planar_determinant(
+                p_points[p_second.first], p_points[p_second.second], p_points[p_first.second]);
+            return first_start_side != 0. && first_end_side != 0. &&
+                   second_start_side != 0. && second_end_side != 0. &&
+                   std::signbit(first_start_side) != std::signbit(first_end_side) &&
+                   std::signbit(second_start_side) != std::signbit(second_end_side);
         };
         /// Triangulates a simple cavity side while retaining collinear boundary sites.
         /// @param[in] p_boundary Counterclockwise cavity polygon with distinct vertex indices.
@@ -1068,16 +1065,16 @@ namespace cpgeo::detail
                         p_boundary[(corner_index + p_boundary.size() - 1) % p_boundary.size()];
                     const Index middle_index = p_boundary[corner_index];
                     const Index last_index = p_boundary[(corner_index + 1) % p_boundary.size()];
-                    if (!(signed_area(p_points[first_index], p_points[middle_index], p_points[last_index]) > 0.))
+                    if (!(utils::planar_determinant(p_points[first_index], p_points[middle_index], p_points[last_index]) > 0.))
                         continue;
                     const bool contains_site = std::ranges::any_of(p_boundary, [&](const Index p_site_index) {
                         return p_site_index != first_index && p_site_index != middle_index &&
                                p_site_index != last_index &&
-                               signed_area(p_points[first_index], p_points[middle_index], p_points[p_site_index]) >=
+                               utils::planar_determinant(p_points[first_index], p_points[middle_index], p_points[p_site_index]) >=
                                    0. &&
-                               signed_area(p_points[middle_index], p_points[last_index], p_points[p_site_index]) >=
+                               utils::planar_determinant(p_points[middle_index], p_points[last_index], p_points[p_site_index]) >=
                                    0. &&
-                               signed_area(p_points[last_index], p_points[first_index], p_points[p_site_index]) >=
+                               utils::planar_determinant(p_points[last_index], p_points[first_index], p_points[p_site_index]) >=
                                    0.;
                     });
                     if (contains_site)
@@ -1113,7 +1110,7 @@ namespace cpgeo::detail
                     ((site[0] - first_point[0]) * direction[0] + (site[1] - first_point[1]) * direction[1]) /
                     squared_length;
                 if (projection > 0. && projection < 1. &&
-                    std::abs(signed_area(first_point, last_point, site)) <= 1e-12 * squared_length)
+                    std::abs(utils::planar_determinant(first_point, last_point, site)) <= 1e-12 * squared_length)
                     intermediate_sites.emplace_back(projection, static_cast<Index>(site_index));
             }
             std::ranges::sort(intermediate_sites);

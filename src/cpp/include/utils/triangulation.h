@@ -9,6 +9,14 @@
 
 namespace cpgeo::utils
 {
+    /// Evaluates a planar orientation determinant with double-precision FMA compensation.
+    /// @param[in] p_first_point First planar triangle corner.
+    /// @param[in] p_second_point Second planar triangle corner.
+    /// @param[in] p_third_point Third planar triangle corner.
+    /// @return Twice the signed area, rounded to double precision.
+    [[nodiscard]] double planar_determinant(Point2 p_first_point, Point2 p_second_point,
+                                             Point2 p_third_point);
+
     /// Computes a planar Delaunay triangulation.
     ///
     /// @param[in] p_points Planar sites in the index order used by the returned faces.

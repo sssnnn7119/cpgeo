@@ -26,7 +26,8 @@ where = ["src/python"]
  
 [tool.cibuildwheel]
 build = ["cp310-*", "cp312-*", "cp314-*"]
-skip = ["*-musllinux*", "*-win32", "*-win_arm64", "*-manylinux_i686"]
+# Windows ARM64 test dependencies use the Python 3.12 and 3.14 builds.
+skip = ["*-musllinux*", "*-win32", "cp310-win_arm64", "*-manylinux_i686"]
 test-extras = ["test"]
 test-command = [
     "python {project}/tests/packaging/check_install.py",
