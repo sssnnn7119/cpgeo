@@ -1,0 +1,40 @@
+"""Check native wheel tags and reject foreign or missing CPGEO libraries."""
+
+from email.parser import Parser
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+from packaging.utils import parse_wheel_filename
+
+
+def check_wheel(path):
+    """Validate one Python-independent platform wheel and its native binary format.
+
+    Args:
+        path: Built or repaired CPGEO wheel archive.
+    """
+    project, version, build, tags = parse_wheel_filename(path.name)
+    assert project == "cpgeo", project
+    assert all(tag.interpreter == "py3" and tag.abi == "none" and tag.platform != "any" for tag in tags), tags
+    platform = next(iter(tags)).platform
+    if platform.startswith("win"):
+        filename, signatures = "cpgeo.dll", (b"MZ",)
+    elif platform.startswith("macosx"):
+        filename, signatures = "libcpgeo.dylib", (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe")
+    else:
+        filename, signatures = "libcpgeo.so", (b"\x7fELF",)
+    with ZipFile(path) as archive:
+        assert "cpgeo/cpgeomodel.py" not in archive.namelist(), "Legacy module in wheel staging"
+        metadata_path = next(name for name in archive.namelist() if name.endswith(".dist-info/WHEEL"))
+        metadata = Parser().parsestr(archive.read(metadata_path).decode())
+        assert metadata["Root-Is-Purelib"] == "false"
+        native_files = {name for name in archive.namelist() if name.startswith("cpgeo/bin/") and name.endswith((".so", ".dll", ".dylib"))}
+        assert native_files == {"cpgeo/bin/" + filename}, native_files
+        assert archive.read("cpgeo/bin/" + filename).startswith(signatures)
+    print(f"Wheel OK: {path.name}")
+
+
+if __name__ == "__main__":
+    for argument in sys.argv[1:]:
+        check_wheel(Path(argument))

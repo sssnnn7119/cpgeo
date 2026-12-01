@@ -8,6 +8,8 @@ from .capi import (
     set_max_threads,
     triangulate_reference,
     optimize_mesh_edges,
+    symmetry_mirror,
+    symmetry_rotation,
 )
 from .bspline import BSplinePatches
 
@@ -20,4 +22,6 @@ __all__ = [
     "SurfaceSnapshot",
     "triangulate_reference",
     "optimize_mesh_edges",
+    "symmetry_mirror",
+    "symmetry_rotation",
 ]

@@ -1,6 +1,6 @@
 # CPGEO C++ 内核参考
 
-本手册按类型列出 C++ 内核的声明、成员和参数约定。所有结构体位于 `include/types/`，用于承载数据及简单查询。构建、映射、重建及对称操作由类负责。各内核头文件在 `src/cpp/src/` 下都有相同相对路径和基本文件名的翻译单元。公开 C 接口见 [C API 参考](api.md)。
+本手册按类型列出 C++ 内核的声明、成员和参数约定。模块间共享的数据类型位于 `src/cpp/include/types/`；单类内部的中间数据和存储结构作为该类的私有嵌套类型。结构体承载数据及简单查询。构建、映射、重建及对称操作由类负责。各内核头文件在 `src/cpp/src/` 下都有相同相对路径和基本文件名的翻译单元。公开 C 接口见 [C API 参考](api.md)。
 
 <a id="section-overview"></a>
 
@@ -10,13 +10,13 @@
 
 ```mermaid
 classDiagram
-    Surface *-- SurfaceImpl : impl_
-    SurfaceImpl *-- SurfaceState : state_
-    SurfaceState *-- SupportIndex : support_index
-    SurfaceImpl *-- SurfaceBuilder : builder_
-    SurfaceImpl *-- SurfaceMapper : mapper_
-    SurfaceImpl *-- SurfaceReconstructor : reconstructor_
-    SurfaceImpl *-- SurfaceSymmetry : symmetry_
+    Surface *-- SurfaceImpl : m_impl
+    SurfaceImpl *-- SurfaceState : m_state
+    SurfaceState *-- SupportIndex : m_support_index
+    SurfaceImpl *-- SurfaceBuilder : m_builder
+    SurfaceImpl *-- SurfaceMapper : m_mapper
+    SurfaceImpl *-- SurfaceReconstructor : m_reconstructor
+    SurfaceImpl *-- SurfaceSymmetry : m_symmetry
     SurfaceReconstructor --> SurfaceBuilder : 借用
     SurfaceReconstructor --> SurfaceMapper : 借用
 ```
@@ -40,7 +40,6 @@ classDiagram
   - [BasisValue](#type-basisvalue)
     - [公有接口](#basis-value-public)
   - [SymmetryMap](#type-symmetrymap)
-    - [公有接口](#symmetry-map-public)
   - [NumericalError](#type-numericalerror)
     - [公有接口](#numericalerror-public)
 - [HalfEdgeMesh · 半边网格](#ref-half-edge-mesh)
@@ -69,11 +68,11 @@ classDiagram
 | 类或组件 | 相关类型 |
 | --- | --- |
 | [`Surface`](#section-surface) | [`Surface::Impl`](#section-impl)、[`SurfaceState`](#type-detail-surfacestate) |
-| [`SurfaceBuilder`](#section-builder) | [`DiskCut`](#type-detail-surfacebuilder-diskcut) |
+| [`SurfaceBuilder`](#section-builder) | [`SurfaceBuilder::DiskCut`](#type-detail-surfacebuilder-diskcut) |
 | [`SurfaceMapper`](#section-mapper) | [`EvaluationOrder`](#type-evaluationorder) |
-| [`SurfaceReconstructor`](#section-reconstructor) | [`Reconstruction`](#type-detail-reconstruction)、[`SmoothingPatch`](#type-detail-surfacereconstructor-smoothingpatch)、[`SplineTile`](#type-detail-surfacereconstructor-splinetile) |
-| [`SurfaceSymmetry`](#section-symmetry) | [`MirrorHalf`](#type-detail-surfacesymmetry-mirrorhalf)、[`RotationSector`](#type-detail-surfacesymmetry-rotationsector) |
-| [`SupportIndex`](#type-detail-supportindex) | [`SupportIndexImpl`](#ref-detail-support-index-impl)、[`SupportCell`](#type-detail-supportcell)、[`SurfaceState`](#type-detail-surfacestate) |
+| [`SurfaceReconstructor`](#section-reconstructor) | [`Reconstruction`](#type-detail-reconstruction)、[`SurfaceReconstructor::SmoothingPatch`](#type-detail-surfacereconstructor-smoothingpatch)、[`SurfaceReconstructor::SplineTile`](#type-detail-surfacereconstructor-splinetile) |
+| [`SurfaceSymmetry`](#section-symmetry) | [`SurfaceSymmetry::SymmetryPatch`](#type-symmetrypatch)、[`SurfaceSymmetry::CutRegion`](#type-cutregion)、[`SurfaceSymmetry::SeamInterface`](#type-seaminterface)、[`SurfaceSymmetry::SeamConflict`](#type-seamconflict) |
+| [`SupportIndex`](#type-detail-supportindex) | [`SupportIndex::SupportIndexImpl`](#ref-detail-support-index-impl)、[`SupportIndex::SupportCell`](#type-detail-supportcell)、[`SurfaceState`](#type-detail-surfacestate) |
 
 <a id="types"></a>
 
@@ -84,7 +83,7 @@ classDiagram
 | 坐标与网格 | [坐标、索引与导数别名](#ref-types-coordinates)、[`TriangleMesh`](#type-trianglemesh)、[`MeshView`](#type-meshview)、[`SphereFrame`](#type-utils-sphereframe) |
 | 曲面构建与求值 | [`SurfaceOptions`](#type-surfaceoptions)、[`SurfaceSnapshot`](#type-surfacesnapshot)、[`EvaluationOrder`](#type-evaluationorder)、[`EvaluationResult`](#type-evaluationresult)、[`BasisValue`](#type-basisvalue) |
 | 采样与重建 | [`SamplingOptions`](#type-samplingoptions)、[`ReconstructionOptions`](#type-reconstructionoptions) |
-| 镜面与旋转对称 | [`MirrorPlane`](#type-mirrorplane)、[`SymmetryMirrorOptions`](#type-symmetrymirroroptions)、[`SymmetryRotationalOptions`](#type-symmetryrotationaloptions)、[`SymmetryMap`](#type-symmetrymap)、[`SymmetricMesh`](#type-symmetricmesh) |
+| 镜面与旋转对称 | [`SymmetryMap`](#type-symmetrymap)、[`SymmetricMesh`](#type-symmetricmesh)、[`SymmetryGroup`](#type-symmetrygroup) |
 | B 样条拟合 | [`FitOptions`](#type-fitoptions)、[`SplinePatch`](#type-splinepatch)、[`AxialChart`](#type-axialchart)、[`SplineFit`](#type-splinefit) |
 | 共轭梯度求解 | [`CsrMatrixView`](#type-utils-csrmatrixview)、[`CgOptions`](#type-utils-cgoptions)、[`CgStop`](#type-utils-cgstop)、[`CgResult`](#type-utils-cgresult) |
 | 内核异常 | [`NumericalError`](#type-numericalerror) |
@@ -135,6 +134,14 @@ using Triangle = std::array<Index, 3>;
 
 **功能**　同一网格中三个顶点的索引，排列顺序决定面绕序。
 
+#### `AffineTransform`
+
+```cpp
+using AffineTransform = std::array<double, 12>;
+```
+
+**功能**　按行存储物理空间的 3 × 4 仿射矩阵。前三列为线性部分，第四列为平移。
+
 <a id="type-firstderivative"></a>
 
 #### `FirstDerivative`
@@ -164,8 +171,8 @@ using SecondDerivative = std::array<std::array<std::array<double, 2>, 2>, 3>;
 ```cpp
 struct TriangleMesh
 {
-    std::vector<Point3> vertices;
-    std::vector<Triangle> triangles;
+    std::vector<Point3> m_vertices;
+    std::vector<Triangle> m_triangles;
 };
 ```
 
@@ -173,8 +180,8 @@ struct TriangleMesh
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `vertices` | `std::vector<Point3>` | 顶点坐标 `[V,3]`。 |
-| `triangles` | `std::vector<Triangle>` | 三角面顶点索引 `[F,3]`，每项属于 `[0,V)`。 |
+| `m_vertices` | `std::vector<Point3>` | 顶点坐标 `[V,3]`。 |
+| `m_triangles` | `std::vector<Triangle>` | 三角面顶点索引 `[F,3]`，每项属于 `[0,V)`。 |
 
 <a id="type-meshview"></a>
 
@@ -185,8 +192,8 @@ struct TriangleMesh
 ```cpp
 struct MeshView
 {
-    std::span<const Point3> vertices;
-    std::span<const Triangle> triangles;
+    std::span<const Point3> m_vertices;
+    std::span<const Triangle> m_triangles;
 };
 ```
 
@@ -194,8 +201,8 @@ struct MeshView
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `vertices` | `std::span<const Point3>` | 顶点坐标 `[V,3]`。 |
-| `triangles` | `std::span<const Triangle>` | 三角面顶点索引 `[F,3]`，每项属于 `[0,V)`。 |
+| `m_vertices` | `std::span<const Point3>` | 顶点坐标 `[V,3]`。 |
+| `m_triangles` | `std::span<const Triangle>` | 三角面顶点索引 `[F,3]`，每项属于 `[0,V)`。 |
 
 <a id="type-utils-sphereframe"></a>
 
@@ -206,9 +213,9 @@ struct MeshView
 ```cpp
 struct SphereFrame
 {
-    Point3 tangent{1, 0, 0};
-    Point3 bitangent{0, 1, 0};
-    Point3 pole{0, 0, 1};
+    Point3 m_tangent{1, 0, 0};
+    Point3 m_bitangent{0, 1, 0};
+    Point3 m_pole{0, 0, 1};
 };
 ```
 
@@ -216,9 +223,9 @@ struct SphereFrame
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `tangent` | `Point3` | 第一切向单位基。 |
-| `bitangent` | `Point3` | 第二切向单位基。 |
-| `pole` | `Point3` | 球极投影的极点方向。 |
+| `m_tangent` | `Point3` | 第一切向单位基。 |
+| `m_bitangent` | `Point3` | 第二切向单位基。 |
+| `m_pole` | `Point3` | 球极投影的极点方向。 |
 
 <a id="type-surfaceoptions"></a>
 
@@ -229,7 +236,7 @@ struct SphereFrame
 ```cpp
 struct SurfaceOptions
 {
-    std::size_t influence_count = 20;
+    std::size_t m_influence_count = 20;
 };
 ```
 
@@ -237,7 +244,7 @@ struct SurfaceOptions
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `influence_count` | `std::size_t` | 确定支撑半径的邻居序号，范围为 1 至 V−1。 |
+| `m_influence_count` | `std::size_t` | 确定支撑半径的邻居序号，范围为 1 至 V−1。 |
 
 <a id="type-surfacesnapshot"></a>
 
@@ -248,11 +255,11 @@ struct SurfaceOptions
 ```cpp
 struct SurfaceSnapshot
 {
-    TriangleMesh control_mesh;
-    std::vector<Point3> reference_nodes;
-    std::vector<double> thresholds;
-    SymmetryMap symmetry;
-    SurfaceOptions options;
+    TriangleMesh m_control_mesh;
+    std::vector<Point3> m_reference_nodes;
+    std::vector<double> m_thresholds;
+    SymmetryMap m_symmetry;
+    SurfaceOptions m_options;
 };
 ```
 
@@ -260,11 +267,11 @@ struct SurfaceSnapshot
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `control_mesh` | `TriangleMesh` | 物理控制网格。 |
-| `reference_nodes` | `std::vector<Point3>` | 参考球节点 `[V,3]`，与物理控制点逐一对应。 |
-| `thresholds` | `std::vector<double>` | 各节点的支撑半径 `[V]`，采用单位球上的弦长。 |
-| `symmetry` | `SymmetryMap` | 当前控制网格的对称分组。 |
-| `options` | `SurfaceOptions` | 曲面的当前构建选项。 |
+| `m_control_mesh` | `TriangleMesh` | 物理控制网格。 |
+| `m_reference_nodes` | `std::vector<Point3>` | 参考球节点 `[V,3]`，与物理控制点逐一对应。 |
+| `m_thresholds` | `std::vector<double>` | 各节点的支撑半径 `[V]`，采用单位球上的弦长。 |
+| `m_symmetry` | `SymmetryMap` | 当前控制网格的对称分组。 |
+| `m_options` | `SurfaceOptions` | 曲面的当前构建选项。 |
 
 <a id="type-evaluationorder"></a>
 
@@ -298,9 +305,9 @@ enum class EvaluationOrder
 ```cpp
 struct EvaluationResult
 {
-    std::vector<Point3> positions;
-    std::vector<FirstDerivative> first;
-    std::vector<SecondDerivative> second;
+    std::vector<Point3> m_positions;
+    std::vector<FirstDerivative> m_first;
+    std::vector<SecondDerivative> m_second;
 };
 ```
 
@@ -308,9 +315,9 @@ struct EvaluationResult
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `positions` | `std::vector<Point3>` | 查询点对应的三维坐标 `[N,3]`。 |
-| `first` | `std::vector<FirstDerivative>` | 一阶导数 `[N,3,2]`，省略该阶时为空数组。 |
-| `second` | `std::vector<SecondDerivative>` | 二阶导数 `[N,3,2,2]`，省略该阶时为空数组。 |
+| `m_positions` | `std::vector<Point3>` | 查询点对应的三维坐标 `[N,3]`。 |
+| `m_first` | `std::vector<FirstDerivative>` | 一阶导数 `[N,3,2]`，省略该阶时为空数组。 |
+| `m_second` | `std::vector<SecondDerivative>` | 二阶导数 `[N,3,2,2]`，省略该阶时为空数组。 |
 
 <a id="type-basisvalue"></a>
 
@@ -321,11 +328,11 @@ struct EvaluationResult
 ```cpp
 struct BasisValue
 {
-    std::vector<std::size_t> query_point_offsets{0};
-    std::vector<Index> control_indices;
-    std::vector<double> value;
-    std::vector<double> first;
-    std::vector<double> second;
+    std::vector<std::size_t> m_query_point_offsets{0};
+    std::vector<Index> m_control_indices;
+    std::vector<double> m_value;
+    std::vector<double> m_first;
+    std::vector<double> m_second;
     [[nodiscard]] std::size_t query_count() const noexcept;
     [[nodiscard]] std::size_t nonzero_count() const noexcept;
 };
@@ -335,11 +342,11 @@ struct BasisValue
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `query_point_offsets` | `std::vector<std::size_t>` | 长度 N+1，第 i 行的起止偏移分别为第 i 项与第 i+1 项，首值为 0，末值为 K。 |
-| `control_indices` | `std::vector<Index>` | K 个活跃条目的控制点索引。 |
-| `value` | `std::vector<double>` | `[K]`。每个活跃条目对应一个归一化权重。 |
-| `first` | `std::vector<double>` | 一阶及以上填充 `[K,2]`，分量为 u、v，其余阶次为空。 |
-| `second` | `std::vector<double>` | 二阶填充 `[K,2,2]`，分量为 uu、uv、vu、vv，其余阶次为空。 |
+| `m_query_point_offsets` | `std::vector<std::size_t>` | 长度 N+1，第 i 行的起止偏移分别为第 i 项与第 i+1 项，首值为 0，末值为 K。 |
+| `m_control_indices` | `std::vector<Index>` | K 个活跃条目的控制点索引。 |
+| `m_value` | `std::vector<double>` | `[K]`。每个活跃条目对应一个归一化权重。 |
+| `m_first` | `std::vector<double>` | 一阶及以上填充 `[K,2]`，分量为 u、v，其余阶次为空。 |
+| `m_second` | `std::vector<double>` | 二阶填充 `[K,2,2]`，分量为 uu、uv、vu、vv，其余阶次为空。 |
 
 <a id="basis-value-public"></a>
 
@@ -390,8 +397,8 @@ struct BasisValue
 ```cpp
 struct SamplingOptions
 {
-    double seed_size = 1.0;
-    std::size_t smoothing_sweeps = 10;
+    double m_seed_size = 1.0;
+    std::size_t m_smoothing_sweeps = 10;
 };
 ```
 
@@ -399,8 +406,8 @@ struct SamplingOptions
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `seed_size` | `double` | 物理采样网格的目标边长。 |
-| `smoothing_sweeps` | `std::size_t` | 分片平滑轮数。取 0 仅调整种子密度。 |
+| `m_seed_size` | `double` | 物理采样网格的目标边长。 |
+| `m_smoothing_sweeps` | `std::size_t` | 分片平滑轮数。取 0 仅调整种子密度。 |
 
 <a id="type-reconstructionoptions"></a>
 
@@ -411,9 +418,9 @@ struct SamplingOptions
 ```cpp
 struct ReconstructionOptions
 {
-    SamplingOptions sampling;
-    bool fit_controls = true;
-    double matching_alpha = 0.1;
+    SamplingOptions m_sampling;
+    bool m_fit_controls = true;
+    double m_matching_alpha = 0.1;
 };
 ```
 
@@ -421,133 +428,57 @@ struct ReconstructionOptions
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `sampling` | `SamplingOptions` | 重建所用的采样选项。 |
-| `fit_controls` | `bool` | `true` 启用控制点匹配拟合。 |
-| `matching_alpha` | `double` | 控制点匹配的非负正则化权重。取 0 表示普通最小二乘。 |
+| `m_sampling` | `SamplingOptions` | 重建所用的采样选项。 |
+| `m_fit_controls` | `bool` | `true` 启用控制点匹配拟合。 |
+| `m_matching_alpha` | `double` | 控制点匹配的非负正则化权重。取 0 表示普通最小二乘。 |
 
-<a id="type-mirrorplane"></a>
+<a id="type-symmetrygroup"></a>
 
-### `MirrorPlane`
-
-[头文件](../src/cpp/include/types/mirror_plane.h)
+### `SymmetryGroup`
 
 ```cpp
-enum class MirrorPlane : std::int32_t
+struct SymmetryGroup
 {
-    xy = 0,
-    xz = 1,
-    yz = 2
+    std::vector<AffineTransform> m_generators;
+    double m_spacing = 1.;
+    std::vector<Index> m_fixed_control_indices;
+    bool m_replicate_primary = false;
+    Point3 m_primary_direction{1., .3535533905932738, .24743582965269675};
+    double m_min_triangle_angle_degrees = .1;
+    double m_max_normal_angle_degrees = 150.;
 };
 ```
 
-**功能**　枚举 `xy`、`xz`、`yz` 分别选择法向沿 Z、Y、X 轴的坐标平面。
-
-<a id="type-symmetrymirroroptions"></a>
-
-### `SymmetryMirrorOptions`
-
-[头文件](../src/cpp/include/types/symmetry_mirror_options.h)
-
-```cpp
-struct SymmetryMirrorOptions
-{
-    MirrorPlane plane = MirrorPlane::yz;
-    double plane_offset = 0.0;
-    bool keep_positive = true;
-};
-```
-
-**功能**　选择镜面位置和用于重建的物理半空间。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `plane` | `MirrorPlane` | 镜面基准坐标平面。 |
-| `plane_offset` | `double` | 沿基准平面正法向的偏移，采用模型单位。 |
-| `keep_positive` | `bool` | `true` 保留正侧，`false` 保留负侧。 |
-
-<a id="type-symmetryrotationaloptions"></a>
-
-### `SymmetryRotationalOptions`
-
-[头文件](../src/cpp/include/types/symmetry_rotational_options.h)
-
-```cpp
-struct SymmetryRotationalOptions
-{
-    std::size_t periods = 2;
-};
-```
-
-**功能**　指定绕物理 Z 轴重复的周期数。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `periods` | `std::size_t` | 一周的扇区数，相邻扇区角度为 2π/`periods`。 |
+**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、固定标记复制策略、主区域内部方向以及新增接缝的质量目标。`m_min_triangle_angle_degrees` 为最小内角目标，默认 0.1°。`m_max_normal_angle_degrees` 为相邻法向夹角目标上限，默认 150°。角度目标用于分级优选，最终候选通过网格有效性条件验收。内核生成元 `AffineTransform` 保存齐次矩阵的前三行。
 
 <a id="type-symmetrymap"></a>
 
 ### `SymmetryMap`
 
-[头文件](../src/cpp/include/types/symmetry_map.h) · [实现](../src/cpp/src/types/symmetry_map.cpp)
-
 ```cpp
 struct SymmetryMap
 {
-    std::size_t column_count = 0;
-    std::vector<Index> control_point_indices;
-    [[nodiscard]] std::size_t row_count() const noexcept;
+    std::vector<std::array<Index, 3>> m_relations; ///< Primary, image, transform index.
+    std::vector<std::array<double, 16>> m_transforms; ///< Shared row-major homogeneous isometries.
+    std::size_t m_fixed_count = 0; ///< Fixed controls occupy [0, m_fixed_count).
 };
 ```
 
-**功能**　按组保存同一控制网格中的对称控制点索引。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `column_count` | `std::size_t` | 每组控制点数。镜面对称为 2，旋转对称等于周期数，空映射为 0。 |
-| `control_point_indices` | `std::vector<Index>` | 按行保存控制点编号，元素位置为组号乘列数加成员号。 |
-
-<a id="symmetry-map-public"></a>
-
-#### 公有接口
-
-<a id="fn-cpgeo-symmetrymap-row-count"></a>
-
-##### `row_count`
-
-```cpp
-[[nodiscard]] std::size_t row_count() const noexcept;
-```
-
-**功能**　按每组列数计算完整对称分组数。
-
-**所属类**　`cpgeo::SymmetryMap`。
-
-**访问级别**　公有（`public`）。
-
-**参数**　空参数列表。
-
-**返回值**　`std::size_t`。完整组数。空映射为 0。
+**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。
 
 <a id="type-symmetricmesh"></a>
 
 ### `SymmetricMesh`
 
-[头文件](../src/cpp/include/types/symmetric_mesh.h)
-
 ```cpp
 struct SymmetricMesh
 {
-    TriangleMesh mesh;
-    SymmetryMap correspondence;
+    TriangleMesh m_mesh;
+    SymmetryMap m_correspondence;
 };
 ```
 
-**功能**　同时持有候选对称网格和引用该网格的控制点对应表。
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `mesh` | `TriangleMesh` | 本结果拥有的物理三角网格。 |
-| `correspondence` | `SymmetryMap` | 与本结果网格配套的控制点对应表。 |
+**功能**　同时持有物理网格和引用该网格的控制点对应表。固定控制点、自由控制点的编号均对应最终网格。
 
 <a id="type-fitoptions"></a>
 
@@ -558,9 +489,9 @@ struct SymmetricMesh
 ```cpp
 struct FitOptions
 {
-    double tolerance = 0.01;
-    std::size_t max_spans = 64;
-    std::size_t target_nodes = 64;
+    double m_tolerance = 0.01;
+    std::size_t m_max_spans = 64;
+    std::size_t m_target_nodes = 64;
 };
 ```
 
@@ -568,9 +499,9 @@ struct FitOptions
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `tolerance` | `double` | 验证采样点最大位置误差的公差，采用模型单位。 |
-| `max_spans` | `std::size_t` | 每张面片的单轴分段上限，取值 1 至 128。 |
-| `target_nodes` | `std::size_t` | 每张初始面片期望分配的参考球节点数。 |
+| `m_tolerance` | `double` | 验证采样点最大位置误差的公差，采用模型单位。 |
+| `m_max_spans` | `std::size_t` | 每张面片的单轴分段上限，取值 1 至 128。 |
+| `m_target_nodes` | `std::size_t` | 每张初始面片期望分配的参考球节点数。 |
 
 <a id="type-splinepatch"></a>
 
@@ -581,12 +512,12 @@ struct FitOptions
 ```cpp
 struct SplinePatch
 {
-    std::vector<double> u_breaks;
-    std::vector<double> v_breaks;
-    std::vector<Point3> poles;
-    Index root_face = 0;
-    std::array<double, 4> bounds{0, 1, 0, 1};
-    std::size_t source_node_count = 0;
+    std::vector<double> m_u_breaks;
+    std::vector<double> m_v_breaks;
+    std::vector<Point3> m_poles;
+    Index m_root_face = 0;
+    std::array<double, 4> m_bounds{0, 1, 0, 1};
+    std::size_t m_source_node_count = 0;
 };
 ```
 
@@ -594,12 +525,12 @@ struct SplinePatch
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `u_breaks` | `std::vector<double>` | u 轴分段值。 |
-| `v_breaks` | `std::vector<double>` | v 轴分段值。 |
-| `poles` | `std::vector<Point3>` | 面片控制点的物理坐标。按 u、v 排列，v 变化最快，每轴控制点数等于该轴分段值个数加 2。 |
-| `root_face` | `Index` | 根面编号 0 至 5，依次对应 +X、−X、+Y、−Y、+Z、−Z 面。 |
-| `bounds` | `std::array<double, 4>` | 面片在根面上的参数范围 `[u_min,u_max,v_min,v_max]`。 |
-| `source_node_count` | `std::size_t` | 分配到本面片的参考球节点数。 |
+| `m_u_breaks` | `std::vector<double>` | u 轴分段值。 |
+| `m_v_breaks` | `std::vector<double>` | v 轴分段值。 |
+| `m_poles` | `std::vector<Point3>` | 面片控制点的物理坐标。按 u、v 排列，v 变化最快，每轴控制点数等于该轴分段值个数加 2。 |
+| `m_root_face` | `Index` | 根面编号 0 至 5，依次对应 +X、−X、+Y、−Y、+Z、−Z 面。 |
+| `m_bounds` | `std::array<double, 4>` | 面片在根面上的参数范围 `[u_min,u_max,v_min,v_max]`。 |
+| `m_source_node_count` | `std::size_t` | 分配到本面片的参考球节点数。 |
 
 <a id="type-axialchart"></a>
 
@@ -610,12 +541,12 @@ struct SplinePatch
 ```cpp
 struct AxialChart
 {
-    Point3 north;
-    Point3 tangent;
-    Point3 bitangent;
-    double inverse_pole;
-    double north_radius;
-    double south_radius;
+    Point3 m_north;
+    Point3 m_tangent;
+    Point3 m_bitangent;
+    double m_inverse_pole;
+    double m_north_radius;
+    double m_south_radius;
 };
 ```
 
@@ -623,12 +554,12 @@ struct AxialChart
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `north` | `Point3` | 参考球上的局部北极单位方向。 |
-| `tangent` | `Point3` | 第一切向单位基。 |
-| `bitangent` | `Point3` | 第二切向单位基。 |
-| `inverse_pole` | `double` | 定位另一极的轴向映射系数。 |
-| `north_radius` | `double` | 北端参数区的投影半径参数。 |
-| `south_radius` | `double` | 南端参数区的投影半径参数。 |
+| `m_north` | `Point3` | 参考球上的局部北极单位方向。 |
+| `m_tangent` | `Point3` | 第一切向单位基。 |
+| `m_bitangent` | `Point3` | 第二切向单位基。 |
+| `m_inverse_pole` | `double` | 定位另一极的轴向映射系数。 |
+| `m_north_radius` | `double` | 北端参数区的投影半径参数。 |
+| `m_south_radius` | `double` | 南端参数区的投影半径参数。 |
 
 <a id="type-splinefit"></a>
 
@@ -639,11 +570,11 @@ struct AxialChart
 ```cpp
 struct SplineFit
 {
-    std::vector<SplinePatch> patches;
-    std::optional<AxialChart> chart;
-    double max_error = 0.0;
-    double rms_error = 0.0;
-    double max_seam_angle_deg = 0.0;
+    std::vector<SplinePatch> m_patches;
+    std::optional<AxialChart> m_chart;
+    double m_max_error = 0.0;
+    double m_rms_error = 0.0;
+    double m_max_seam_angle_deg = 0.0;
 };
 ```
 
@@ -651,11 +582,11 @@ struct SplineFit
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `patches` | `std::vector<SplinePatch>` | 拟合所得的面片序列。 |
-| `chart` | `std::optional<AxialChart>` | 轴向参数图。空值表示标准立方体球面参数图。 |
-| `max_error` | `double` | 验证点上的最大位置误差，采用模型单位。 |
-| `rms_error` | `double` | 验证点上的均方根位置误差，采用模型单位。 |
-| `max_seam_angle_deg` | `double` | 接缝两侧法向的最大夹角，单位为度。 |
+| `m_patches` | `std::vector<SplinePatch>` | 拟合所得的面片序列。 |
+| `m_chart` | `std::optional<AxialChart>` | 轴向参数图。空值表示标准立方体球面参数图。 |
+| `m_max_error` | `double` | 验证点上的最大位置误差，采用模型单位。 |
+| `m_rms_error` | `double` | 验证点上的均方根位置误差，采用模型单位。 |
+| `m_max_seam_angle_deg` | `double` | 接缝两侧法向的最大夹角，单位为度。 |
 
 <a id="type-utils-csrmatrixview"></a>
 
@@ -666,9 +597,9 @@ struct SplineFit
 ```cpp
 struct CsrMatrixView
 {
-    std::span<const std::size_t> row_offsets;
-    std::span<const Index> column_indices;
-    std::span<const double> values;
+    std::span<const std::size_t> m_row_offsets;
+    std::span<const Index> m_column_indices;
+    std::span<const double> m_values;
 };
 ```
 
@@ -676,9 +607,9 @@ struct CsrMatrixView
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `row_offsets` | `std::span<const std::size_t>` | 行的起止偏移，n 行方阵对应 n+1 个偏移量。 |
-| `column_indices` | `std::span<const Index>` | 与矩阵系数逐项对应的列索引。 |
-| `values` | `std::span<const double>` | 按 CSR 行顺序存储的矩阵系数。 |
+| `m_row_offsets` | `std::span<const std::size_t>` | 行的起止偏移，n 行方阵对应 n+1 个偏移量。 |
+| `m_column_indices` | `std::span<const Index>` | 与矩阵系数逐项对应的列索引。 |
+| `m_values` | `std::span<const double>` | 按 CSR 行顺序存储的矩阵系数。 |
 
 <a id="type-utils-cgoptions"></a>
 
@@ -689,9 +620,9 @@ struct CsrMatrixView
 ```cpp
 struct CgOptions
 {
-    std::size_t max_iterations = 1000;
-    double residual_tolerance = 1e-6;
-    double curvature_floor = 1e-20;
+    std::size_t m_max_iterations = 1000;
+    double m_residual_tolerance = 1e-6;
+    double m_curvature_floor = 1e-20;
 };
 ```
 
@@ -699,9 +630,9 @@ struct CgOptions
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `max_iterations` | `std::size_t` | 迭代次数上限。 |
-| `residual_tolerance` | `double` | 绝对残差二范数 ‖b−Ax‖₂ 的收敛阈值。 |
-| `curvature_floor` | `double` | 搜索方向曲率绝对值的数值中断阈值。 |
+| `m_max_iterations` | `std::size_t` | 迭代次数上限。 |
+| `m_residual_tolerance` | `double` | 绝对残差二范数 ‖b−Ax‖₂ 的收敛阈值。 |
+| `m_curvature_floor` | `double` | 搜索方向曲率绝对值的数值中断阈值。 |
 
 <a id="type-utils-cgstop"></a>
 
@@ -729,8 +660,8 @@ enum class CgStop
 ```cpp
 struct CgResult
 {
-    CgStop stop;
-    std::vector<double> solution;
+    CgStop m_stop;
+    std::vector<double> m_solution;
 };
 ```
 
@@ -738,8 +669,8 @@ struct CgResult
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `stop` | `CgStop` | 共轭梯度停止原因。 |
-| `solution` | `std::vector<double>` | 最后一个有限迭代解，顺序与右端项一致。 |
+| `m_stop` | `CgStop` | 共轭梯度停止原因。 |
+| `m_solution` | `std::vector<double>` | 最后一个有限迭代解，顺序与右端项一致。 |
 
 <a id="type-numericalerror"></a>
 
@@ -773,36 +704,36 @@ public:
 class HalfEdgeMesh
 {
 public:
-    static constexpr Index invalid = -1;
+    static constexpr Index m_invalid = -1;
 
-    HalfEdgeMesh(std::size_t vertex_count, std::vector<Triangle> triangles);
+    HalfEdgeMesh(std::size_t p_vertex_count, std::vector<Triangle> p_triangles);
 
     [[nodiscard]] std::span<const Triangle> triangles() const noexcept;
 
     [[nodiscard]] std::size_t vertex_count() const noexcept;
 
-    [[nodiscard]] Index outgoing(Index vertex) const;
+    [[nodiscard]] Index outgoing(Index p_vertex) const;
 
-    [[nodiscard]] Index origin(Index edge) const;
+    [[nodiscard]] Index origin(Index p_edge) const;
 
-    [[nodiscard]] static Index next(Index edge) noexcept;
+    [[nodiscard]] static Index next(Index p_edge) noexcept;
 
-    [[nodiscard]] Index twin(Index edge) const;
+    [[nodiscard]] Index twin(Index p_edge) const;
 
     [[nodiscard]] std::vector<std::vector<Index>> boundary_loops() const;
 
-    [[nodiscard]] bool flip_edge(Index edge);
+    [[nodiscard]] bool flip_edge(Index p_edge);
 
 private:
-    std::vector<Triangle> triangles_;
-    std::vector<Index> twins_;
-    std::vector<Index> outgoing_;
+    std::vector<Triangle> m_triangles;
+    std::vector<Index> m_twins;
+    std::vector<Index> m_outgoing;
 };
 ```
 
 ### 半边编号与边界约定
 
-保存有向三角网格的半边拓扑。顶点与面的编号沿用输入顺序。面 `f` 的第 `i` 条半边编号为 `3*f+i`，起点是该面的第 `i` 个顶点。各半边共享一张对偶索引表，各顶点保存一条出半边。边界顶点的入口为沿面绕序出发的边界半边。孤立顶点入口和边界半边的对偶索引取 `invalid`（−1）。
+保存有向三角网格的半边拓扑。顶点与面的编号沿用输入顺序。面 `f` 的第 `i` 条半边编号为 `3*f+i`，起点是该面的第 `i` 个顶点。各半边共享一张对偶索引表，各顶点保存一条出半边。边界顶点的入口为沿面绕序出发的边界半边。孤立顶点入口和边界半边的对偶索引取 `m_invalid`（−1）。
 
 <a id="half-edge-mesh-public"></a>
 
@@ -813,16 +744,16 @@ private:
 | `HalfEdgeMesh` | 公有（`public`） | 建立半边配对，验证边的绕序和顶点的一环连通性。 | `vertex_count` 为含孤立顶点的顶点总数，`triangles` 为按值传入的有向三角面。越界顶点、退化或重复面、绕序冲突及非流形拓扑引发 `std::invalid_argument`，索引容量溢出引发 `std::length_error`。 |
 | `triangles` | 公有（`public`） | 读取当前三角面。 | 空参数。返回借用的只读视图，有效期至对象销毁或重新赋值。 |
 | `vertex_count` | 公有（`public`） | 读取顶点总数。 | 空参数。返回含孤立顶点的顶点数。 |
-| `outgoing` | 公有（`public`） | 定位顶点的一环遍历入口。 | 输入顶点索引 `vertex`，返回出半边索引或 `invalid`。 |
+| `outgoing` | 公有（`public`） | 定位顶点的一环遍历入口。 | 输入顶点索引 `vertex`，返回出半边索引或 `m_invalid`。 |
 | `origin` | 公有（`public`） | 读取半边起点。 | 输入半边索引 `edge`，返回顶点索引。 |
 | `next` | 公有（`public`），静态（`static`） | 沿面绕序前进一条半边。 | 输入半边索引 `edge`，返回同一面内的下一条半边索引。 |
-| `twin` | 公有（`public`） | 沿共享边跨面。 | 输入半边索引 `edge`，返回反向半边索引或 `invalid`。 |
+| `twin` | 公有（`public`） | 沿共享边跨面。 | 输入半边索引 `edge`，返回反向半边索引或 `m_invalid`。 |
 | `boundary_loops` | 公有（`public`） | 沿面绕序追踪全部边界环。 | 空参数。返回各环的顶点序列，每个环的起点记录一次。闭合网格返回空序列。 |
 | `flip_edge` | 公有（`public`） | 替换内部对角线，更新两侧三角面、对偶关系和顶点入口。 | 输入半边索引 `edge`。成功返回 `true`；边界边或已存在的目标对角线返回 `false`。几何质量和参考域定向由上层算法判定。 |
 
 ### 顶点一环遍历
 
-从 `outgoing(v)` 开始，以 `twin(next(next(h)))` 访问同一顶点的下一张关联面。闭合一环以回到起始半边为终点，边界一环以 `invalid` 为终点。翻边后，半边编号仍指向同一面内的位置，该位置的端点可能改变。
+从 `outgoing(vertex_index)` 开始，以 `twin(next(next(half_edge_index)))` 访问同一顶点的下一张关联面。闭合一环以回到起始半边为终点，边界一环以 `m_invalid` 为终点。翻边后，半边编号仍指向同一面内的位置，该位置的端点可能改变。
 
 <a id="section-surface"></a>
 
@@ -839,7 +770,7 @@ private:
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `impl_` | `std::unique_ptr<Impl>` | 独占持有私有实现对象。 |
+| `m_impl` | `std::unique_ptr<Impl>` | 独占持有私有实现对象。 |
 
 <details>
 <summary>完整类声明</summary>
@@ -848,56 +779,51 @@ private:
 class Surface final
 {
 public:
-    explicit Surface(MeshView control_mesh, const SurfaceOptions &options = {});
+    explicit Surface(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
 
     ~Surface();
-    Surface(const Surface &other) = delete;
-    Surface &operator=(const Surface &other) = delete;
+    Surface(const Surface &p_other) = delete;
+    Surface &operator=(const Surface &p_other) = delete;
 
     [[nodiscard]] SurfaceSnapshot snapshot() const;
 
-    void set_control_points(std::span<const Point3> control_points);
+    void set_control_points(std::span<const Point3> p_control_points);
 
-    void replace_control_mesh(MeshView control_mesh);
+    void replace_control_mesh(MeshView p_control_mesh);
 
     [[nodiscard]] EvaluationResult evaluate_reference(
-        std::span<const Point3> reference_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        std::span<const Point3> p_reference_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
     [[nodiscard]] EvaluationResult evaluate_uv(
-        std::span<const Point2> uv_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        std::span<const Point2> p_uv_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
     [[nodiscard]] BasisValue basis_reference(
-        std::span<const Point3> reference_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        std::span<const Point3> p_reference_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
     [[nodiscard]] BasisValue basis_uv(
-        std::span<const Point2> uv_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        std::span<const Point2> p_uv_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
-    [[nodiscard]] TriangleMesh sample_reference_mesh(const SamplingOptions &options = {},
-                                                     std::span<const Point3> initial_nodes = {}, std::size_t fixed_count = 0) const;
+    [[nodiscard]] TriangleMesh sample_reference_mesh(const SamplingOptions &p_options = {},
+                                                     std::span<const Point3> p_initial_nodes = {}, std::size_t p_fixed_count = 0) const;
 
-    [[nodiscard]] TriangleMesh sample_mesh(const SamplingOptions &options = {},
-                                           std::span<const Point3> initial_nodes = {}, std::size_t fixed_count = 0) const;
+    [[nodiscard]] TriangleMesh sample_mesh(const SamplingOptions &p_options = {},
+                                           std::span<const Point3> p_initial_nodes = {}, std::size_t p_fixed_count = 0) const;
 
-    [[nodiscard]] SplineFit fit_spline_patches(const FitOptions &options = {}) const;
+    [[nodiscard]] SplineFit fit_spline_patches(const FitOptions &p_options = {}) const;
 
-    [[nodiscard]] std::vector<Index> reconstruct(const ReconstructionOptions &options = {},
-                                                 std::span<const Index> fixed_control_indices = {});
+    [[nodiscard]] std::vector<Index> reconstruct(const ReconstructionOptions &p_options = {},
+                                                 std::span<const Index> p_fixed_control_indices = {});
 
-    [[nodiscard]] SymmetricMesh symmetry_mirror_preview(const SymmetryMirrorOptions &options = {}) const;
-
-    void symmetry_mirror_apply(const SymmetryMirrorOptions &options = {});
-
-    [[nodiscard]] SymmetricMesh symmetry_rotational_preview(const SymmetryRotationalOptions &options = {}) const;
-
-    void symmetry_rotational_apply(const SymmetryRotationalOptions &options = {});
+    [[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
+    void symmetry_apply(const SymmetryGroup &p_options);
 
 private:
     class Impl;
-    std::unique_ptr<Impl> impl_;
+    std::unique_ptr<Impl> m_impl;
 };
 ```
 
@@ -924,10 +850,8 @@ private:
 | [`sample_mesh`](#fn-cpgeo-surface-sample-mesh) | 公有（`public`） | 把参考采样网格映射到物理空间。 |
 | [`reconstruct`](#fn-cpgeo-surface-reconstruct) | 公有（`public`） | 重建物理控制网格，保留指定控制点的精确物理位置并清空原对称组。 |
 | [`fit_spline_patches`](#fn-cpgeo-surface-fit-spline-patches) | 公有（`public`） | 在指定的采样位置公差内，以双三次 B 样条面片逼近曲面。 |
-| [`symmetry_mirror_preview`](#fn-cpgeo-surface-symmetry-mirror-preview) | 公有（`public`） | 按指定镜面和保留侧生成独立的预览。 |
-| [`symmetry_mirror_apply`](#fn-cpgeo-surface-symmetry-mirror-apply) | 公有（`public`） | 将镜面对称网格、对应的参考域与控制点分组一并提交。 |
-| [`symmetry_rotational_preview`](#fn-cpgeo-surface-symmetry-rotational-preview) | 公有（`public`） | 生成绕物理 Z 轴重复的扇区预览。 |
-| [`symmetry_rotational_apply`](#fn-cpgeo-surface-symmetry-rotational-apply) | 公有（`public`） | 以绕物理 Z 轴重复的扇区重建曲面，一并提交新参考域及周期对应表。 |
+| [`symmetry_preview`](#surface-symmetry-preview) | 公有 | 生成候选网格和对应表。 |
+| [`symmetry_apply`](#surface-symmetry-apply) | 公有 | 一次发布网格、参考参数化和对应表。 |
 
 #### 构造与生命周期
 
@@ -936,7 +860,7 @@ private:
 ##### `Surface`
 
 ```cpp
-explicit Surface(MeshView control_mesh, const SurfaceOptions &options = {});
+explicit Surface(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
 ```
 
 **功能**　从闭合控制网格构建曲面与参考球参数化。曲面拥有构建后的几何。
@@ -947,8 +871,8 @@ explicit Surface(MeshView control_mesh, const SurfaceOptions &options = {});
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `control_mesh` | 输入 | `MeshView` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
-| `options` | 输入 | `const SurfaceOptions &` | 参考球节点的影响邻域大小。 |
+| `p_control_mesh` | 输入 | `MeshView` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
+| `p_options` | 输入 | `const SurfaceOptions &` | 参考球节点的影响邻域大小。 |
 
 **返回值**　构造函数，结果为当前实例。
 
@@ -975,7 +899,7 @@ explicit Surface(MeshView control_mesh, const SurfaceOptions &options = {});
 ##### `Surface（复制构造）`
 
 ```cpp
-Surface(const Surface &other) = delete;
+Surface(const Surface &p_other) = delete;
 ```
 
 **功能**　复制构造已显式删除，每个曲面实例独占自己的状态与同步对象。
@@ -986,7 +910,7 @@ Surface(const Surface &other) = delete;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `other` | 输入 | `const Surface &` | 复制操作的源曲面。 |
+| `p_other` | 输入 | `const Surface &` | 复制操作的源曲面。 |
 
 **返回值**　该声明标记为 `= delete`。
 
@@ -995,7 +919,7 @@ Surface(const Surface &other) = delete;
 ##### `operator=`
 
 ```cpp
-Surface &operator=(const Surface &other) = delete;
+Surface &operator=(const Surface &p_other) = delete;
 ```
 
 **功能**　复制赋值已显式删除，替换控制网格使用 `replace_control_mesh`。
@@ -1006,7 +930,7 @@ Surface &operator=(const Surface &other) = delete;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `other` | 输入 | `const Surface &` | 复制操作的源曲面。 |
+| `p_other` | 输入 | `const Surface &` | 复制操作的源曲面。 |
 
 **返回值**　该声明标记为 `= delete`。
 
@@ -1035,7 +959,7 @@ Surface &operator=(const Surface &other) = delete;
 ##### `set_control_points`
 
 ```cpp
-void set_control_points(std::span<const Point3> control_points);
+void set_control_points(std::span<const Point3> p_control_points);
 ```
 
 **功能**　按现有控制点顺序更新物理坐标，复用参考球参数化。
@@ -1046,7 +970,7 @@ void set_control_points(std::span<const Point3> control_points);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `control_points` | 输入 | `std::span<const Point3>` | 新的物理控制点坐标 `[V,3]`，数量和索引顺序与当前网格一致。 |
+| `p_control_points` | 输入 | `std::span<const Point3>` | 新的物理控制点坐标 `[V,3]`，数量和索引顺序与当前网格一致。 |
 
 **返回值**　`void`。更新结果保存在当前曲面。
 
@@ -1055,7 +979,7 @@ void set_control_points(std::span<const Point3> control_points);
 ##### `replace_control_mesh`
 
 ```cpp
-void replace_control_mesh(MeshView control_mesh);
+void replace_control_mesh(MeshView p_control_mesh);
 ```
 
 **功能**　替换物理控制网格，重建参考域并清空原对称分组。
@@ -1066,7 +990,7 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `control_mesh` | 输入 | `MeshView` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
+| `p_control_mesh` | 输入 | `MeshView` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
 
 **返回值**　`void`。新状态在成功后提交。
 
@@ -1078,8 +1002,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 ```cpp
 [[nodiscard]] EvaluationResult evaluate_reference(
-    std::span<const Point3> reference_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    std::span<const Point3> p_reference_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　按单位球坐标一次计算物理位置及截至指定阶数的固定 UV 导数。
@@ -1090,8 +1014,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_points` | 输入 | `std::span<const Point3>` | 单位球查询点 `[N,3]`。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `position`。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 单位球查询点 `[N,3]`。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `m_position`。 |
 
 **返回值**　[`EvaluationResult`](#type-evaluationresult)。包含位置及截至 `order` 的各阶导数。
 
@@ -1103,8 +1027,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 ```cpp
 [[nodiscard]] EvaluationResult evaluate_uv(
-    std::span<const Point2> uv_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    std::span<const Point2> p_uv_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　按固定 UV 坐标一次计算物理位置及截至指定阶数的固定 UV 导数。
@@ -1115,8 +1039,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的 UV 查询点 `[N,2]`。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `position`。 |
+| `p_uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的 UV 查询点 `[N,2]`。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `m_position`。 |
 
 **返回值**　[`EvaluationResult`](#type-evaluationresult)。包含位置及截至 `order` 的各阶导数。
 
@@ -1128,8 +1052,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 ```cpp
 [[nodiscard]] BasisValue basis_reference(
-    std::span<const Point3> reference_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    std::span<const Point3> p_reference_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　计算归一化权重及截至指定阶数的固定 UV 导数。
@@ -1140,8 +1064,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。零阶支持北极查询。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。零阶支持北极查询。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
 
 **返回值**　[`BasisValue`](#type-basisvalue)。每个查询点对应一行，`value`、`first`、`second` 按最高阶连续填充。
 
@@ -1153,8 +1077,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 ```cpp
 [[nodiscard]] BasisValue basis_uv(
-    std::span<const Point2> uv_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    std::span<const Point2> p_uv_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　计算归一化权重及截至指定阶数的固定 UV 导数。
@@ -1165,8 +1089,8 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的查询点 `[N,2]`，分量依次为 u、v。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
+| `p_uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的查询点 `[N,2]`，分量依次为 u、v。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
 
 **返回值**　[`BasisValue`](#type-basisvalue)。每个查询点对应一行，`value`、`first`、`second` 按最高阶连续填充。
 
@@ -1177,8 +1101,8 @@ void replace_control_mesh(MeshView control_mesh);
 ##### `sample_reference_mesh`
 
 ```cpp
-[[nodiscard]] TriangleMesh sample_reference_mesh(const SamplingOptions &options = {},
-                                                 std::span<const Point3> initial_nodes = {}, std::size_t fixed_count = 0) const;
+[[nodiscard]] TriangleMesh sample_reference_mesh(const SamplingOptions &p_options = {},
+                                                 std::span<const Point3> p_initial_nodes = {}, std::size_t p_fixed_count = 0) const;
 ```
 
 **功能**　在参考球上调整种子密度并执行指定轮数的分片平滑。
@@ -1189,19 +1113,19 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
-| `initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
-| `fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
+| `p_initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
 
-**返回值**　`TriangleMesh`。拥有顶点和连接关系的参考球网格。前 `fixed_count` 个种子保留原坐标和索引。
+**返回值**　`TriangleMesh`。拥有顶点和连接关系的参考球网格。前 `p_fixed_count` 个种子保留原坐标和索引。
 
 <a id="fn-cpgeo-surface-sample-mesh"></a>
 
 ##### `sample_mesh`
 
 ```cpp
-[[nodiscard]] TriangleMesh sample_mesh(const SamplingOptions &options = {},
-                                       std::span<const Point3> initial_nodes = {}, std::size_t fixed_count = 0) const;
+[[nodiscard]] TriangleMesh sample_mesh(const SamplingOptions &p_options = {},
+                                       std::span<const Point3> p_initial_nodes = {}, std::size_t p_fixed_count = 0) const;
 ```
 
 **功能**　把参考采样网格映射到物理空间。
@@ -1212,9 +1136,9 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
-| `initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
-| `fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
+| `p_initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
 
 **返回值**　`TriangleMesh`。物理采样网格，相同输入产生与 `sample_reference_mesh` 相同的顶点顺序和连接关系。
 
@@ -1223,8 +1147,8 @@ void replace_control_mesh(MeshView control_mesh);
 ##### `reconstruct`
 
 ```cpp
-[[nodiscard]] std::vector<Index> reconstruct(const ReconstructionOptions &options = {},
-                                             std::span<const Index> fixed_control_indices = {});
+[[nodiscard]] std::vector<Index> reconstruct(const ReconstructionOptions &p_options = {},
+                                             std::span<const Index> p_fixed_control_indices = {});
 ```
 
 **功能**　重建物理控制网格，保留指定控制点的精确物理位置并清空原对称组。
@@ -1237,17 +1161,17 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `options` | 输入 | `const ReconstructionOptions &` | 采样选项、物理控制点拟合开关及正则化权重。 |
-| `fixed_control_indices` | 输入 | `std::span<const Index>` | 原控制网格中需要精确保留物理位置的控制点索引，顺序决定返回索引的顺序。 |
+| `p_options` | 输入 | `const ReconstructionOptions &` | 采样选项、物理控制点拟合开关及正则化权重。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 原控制网格中需要精确保留物理位置的控制点索引，顺序决定返回索引的顺序。 |
 
-**返回值**　`std::vector<Index>`。按 `fixed_control_indices` 顺序排列的新控制点索引。
+**返回值**　`std::vector<Index>`。按 `p_fixed_control_indices` 顺序排列的新控制点索引。
 
 <a id="fn-cpgeo-surface-fit-spline-patches"></a>
 
 ##### `fit_spline_patches`
 
 ```cpp
-[[nodiscard]] SplineFit fit_spline_patches(const FitOptions &options = {}) const;
+[[nodiscard]] SplineFit fit_spline_patches(const FitOptions &p_options = {}) const;
 ```
 
 **功能**　在指定的采样位置公差内，以双三次 B 样条面片逼近曲面。
@@ -1258,91 +1182,31 @@ void replace_control_mesh(MeshView control_mesh);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
+| `p_options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
 
 **返回值**　`SplineFit`。拟合面片、参数图以及位置误差与接缝误差统计。
 
 #### 对称预览与提交
 
-<a id="fn-cpgeo-surface-symmetry-mirror-preview"></a>
+<a id="surface-symmetry-preview"></a>
 
-##### `symmetry_mirror_preview`
-
-```cpp
-[[nodiscard]] SymmetricMesh symmetry_mirror_preview(const SymmetryMirrorOptions &options = {}) const;
-```
-
-**功能**　按指定镜面和保留侧生成独立的预览。
-
-**所属类**　`cpgeo::Surface`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
-
-**返回值**　`SymmetricMesh`。镜面对称物理网格及成对的控制点索引。
-
-<a id="fn-cpgeo-surface-symmetry-mirror-apply"></a>
-
-##### `symmetry_mirror_apply`
+##### `symmetry_preview`（公有）
 
 ```cpp
-void symmetry_mirror_apply(const SymmetryMirrorOptions &options = {});
+[[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
 ```
 
-**功能**　将镜面对称网格、对应的参考域与控制点分组一并提交。
+**功能**　以读锁生成独立的候选网格。`p_options` 为输入的有限群和固定点选项。返回值 `SymmetricMesh` 包含固定前缀、对应三元组与齐次矩阵。
 
-**所属类**　`cpgeo::Surface`。
+<a id="surface-symmetry-apply"></a>
 
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
-
-**返回值**　`void`。提交结果保存在当前曲面。
-
-<a id="fn-cpgeo-surface-symmetry-rotational-preview"></a>
-
-##### `symmetry_rotational_preview`
+##### `symmetry_apply`（公有）
 
 ```cpp
-[[nodiscard]] SymmetricMesh symmetry_rotational_preview(const SymmetryRotationalOptions &options = {}) const;
+void symmetry_apply(const SymmetryGroup &p_options);
 ```
 
-**功能**　生成绕物理 Z 轴重复的扇区预览。
-
-**所属类**　`cpgeo::Surface`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
-
-**返回值**　`SymmetricMesh`。独立的旋转对称物理网格及按周期分列的控制点分组。
-
-<a id="fn-cpgeo-surface-symmetry-rotational-apply"></a>
-
-##### `symmetry_rotational_apply`
-
-```cpp
-void symmetry_rotational_apply(const SymmetryRotationalOptions &options = {});
-```
-
-**功能**　以绕物理 Z 轴重复的扇区重建曲面，一并提交新参考域及周期对应表。
-
-**所属类**　`cpgeo::Surface`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
-
-**返回值**　`void`。提交结果保存在当前曲面。
+**功能**　以写锁构建并发布候选几何状态。`p_options` 与预览相同，返回类型为 `void`。已提交的网格和对应表可由 `snapshot()` 读取。
 
 <a id="section-impl"></a>
 
@@ -1359,12 +1223,12 @@ void symmetry_rotational_apply(const SymmetryRotationalOptions &options = {});
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `state_mutex_` | `std::shared_mutex` | 当前曲面实例的读写锁。 |
-| `builder_` | `const detail::SurfaceBuilder` | 负责构建参考域和候选状态的组件。 |
-| `mapper_` | `const detail::SurfaceMapper` | 负责曲面求值及基函数查询的组件。 |
-| `reconstructor_` | `const detail::SurfaceReconstructor` | 执行采样、重建和拟合的组件。 |
-| `symmetry_` | `const detail::SurfaceSymmetry` | 构造对称候选网格的组件。 |
-| `state_` | `detail::SurfaceState` | 由读写锁保护的当前曲面状态。 |
+| `m_state_mutex` | `std::shared_mutex` | 当前曲面实例的读写锁。 |
+| `m_builder` | `const detail::SurfaceBuilder` | 负责构建参考域和候选状态的组件。 |
+| `m_mapper` | `const detail::SurfaceMapper` | 负责曲面求值及基函数查询的组件。 |
+| `m_reconstructor` | `const detail::SurfaceReconstructor` | 执行采样、重建和拟合的组件。 |
+| `m_symmetry` | `const detail::SurfaceSymmetry` | 构造对称候选网格的组件。 |
+| `m_state` | `detail::SurfaceState` | 由读写锁保护的当前曲面状态。 |
 
 <details>
 <summary>完整类声明</summary>
@@ -1373,19 +1237,19 @@ void symmetry_rotational_apply(const SymmetryRotationalOptions &options = {});
 class Surface::Impl
 {
 public:
-    Impl(MeshView control_mesh, const SurfaceOptions &options);
+    Impl(MeshView p_control_mesh, const SurfaceOptions &p_options);
 
-    void apply_symmetry(SymmetricMesh candidate);
+    void apply_symmetry(SymmetricMesh p_candidate);
 
 private:
     friend class Surface;
 
-    mutable std::shared_mutex state_mutex_;
-    const detail::SurfaceBuilder builder_;
-    const detail::SurfaceMapper mapper_;
-    const detail::SurfaceReconstructor reconstructor_;
-    const detail::SurfaceSymmetry symmetry_;
-    detail::SurfaceState state_;
+    mutable std::shared_mutex m_state_mutex;
+    const detail::SurfaceBuilder m_builder;
+    const detail::SurfaceMapper m_mapper;
+    const detail::SurfaceReconstructor m_reconstructor;
+    const detail::SurfaceSymmetry m_symmetry;
+    detail::SurfaceState m_state;
 };
 ```
 
@@ -1405,7 +1269,7 @@ private:
 ##### `Impl`
 
 ```cpp
-Impl(MeshView control_mesh, const SurfaceOptions &options);
+Impl(MeshView p_control_mesh, const SurfaceOptions &p_options);
 ```
 
 **功能**　构建初始曲面状态，建立四个组件间的依赖关系。
@@ -1416,8 +1280,8 @@ Impl(MeshView control_mesh, const SurfaceOptions &options);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `control_mesh` | 输入 | `MeshView` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
-| `options` | 输入 | `const SurfaceOptions &` | 参考球节点的影响邻域大小。 |
+| `p_control_mesh` | 输入 | `MeshView` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
+| `p_options` | 输入 | `const SurfaceOptions &` | 参考球节点的影响邻域大小。 |
 
 **返回值**　构造函数，结果为当前实例。
 
@@ -1426,7 +1290,7 @@ Impl(MeshView control_mesh, const SurfaceOptions &options);
 ##### `apply_symmetry`
 
 ```cpp
-void apply_symmetry(SymmetricMesh candidate);
+void apply_symmetry(SymmetricMesh p_candidate);
 ```
 
 **功能**　在调用方持有写锁期间，一并发布候选网格、重建后的参考域及控制点对应表。
@@ -1437,7 +1301,7 @@ void apply_symmetry(SymmetricMesh candidate);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `candidate` | 输入 | `SymmetricMesh` | 待提交的对称网格与控制点对应表。 |
+| `p_candidate` | 输入 | `SymmetricMesh` | 待提交的对称网格与控制点对应表。 |
 
 **返回值**　`void`。更新当前实现对象的曲面状态。
 
@@ -1458,31 +1322,40 @@ void apply_symmetry(SymmetricMesh candidate);
 ```cpp
 class SurfaceBuilder
 {
-public:
-    [[nodiscard]] SurfaceState build(TriangleMesh control_mesh, const SurfaceOptions &options,
-                                     SymmetryMap correspondence = {}) const;
+  public:
+    [[nodiscard]] SurfaceState build(TriangleMesh p_control_mesh, const SurfaceOptions &p_options,
+                                     SymmetryMap p_correspondence = {}) const;
 
-private:
+  private:
+    struct DiskCut
+    {
+        std::vector<std::uint8_t> m_inside;
+        std::vector<Index> m_boundary;
+    };
 
-    static void validate_control_mesh(const HalfEdgeMesh &topology);
+    static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 
-    [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &topology);
+    [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &p_topology);
 
-    [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &topology);
+    [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology, Index p_seed);
 
-    [[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &cut,
-                                                                      const HalfEdgeMesh &topology);
+    [[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &p_cut,
+                                                                      const HalfEdgeMesh &p_topology);
 
-    [[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &topology);
+    [[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &p_topology);
 
-    [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(const HalfEdgeMesh &topology, std::span<const std::uint8_t> free_vertices,
-                                                                  std::vector<Point2> initial_uv);
+    [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(
+        const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
+        std::vector<Point2> p_initial_uv);
 
-    [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(std::vector<Point3> knots,
-                                                                           std::span<const Triangle> triangles);
+    [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(
+        std::vector<Point3> p_knots, std::span<const Triangle> p_triangles);
 
-    [[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> knots,
-                                                                        std::size_t influence_count);
+    [[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
+                                                                     const HalfEdgeMesh &p_topology);
+
+    [[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> p_knots,
+                                                                        std::size_t p_influence_count);
 };
 ```
 
@@ -1503,8 +1376,8 @@ private:
 ##### `build`
 
 ```cpp
-[[nodiscard]] SurfaceState build(TriangleMesh control_mesh, const SurfaceOptions &options,
-                                 SymmetryMap correspondence = {}) const;
+[[nodiscard]] SurfaceState build(TriangleMesh p_control_mesh, const SurfaceOptions &p_options,
+                                 SymmetryMap p_correspondence = {}) const;
 ```
 
 **功能**　构建候选参数化，保留控制点索引及一致的物理绕序。应用对称时传入预览对应表。
@@ -1515,9 +1388,9 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `control_mesh` | 输入 | `TriangleMesh` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
-| `options` | 输入 | `const SurfaceOptions &` | 参考球节点的影响邻域大小。 |
-| `correspondence` | 输入 | `SymmetryMap` | 候选网格上的对称控制点分组。空映射表示常规构建。 |
+| `p_control_mesh` | 输入 | `TriangleMesh` | 物理空间中闭合、亏格为零的控制网格。三角面索引引用网格顶点。 |
+| `p_options` | 输入 | `const SurfaceOptions &` | 参考球节点的影响邻域大小。 |
+| `p_correspondence` | 输入 | `SymmetryMap` | 候选网格上的对称控制点分组。空映射表示常规构建。 |
 
 **返回值**　`SurfaceState`。拥有定向参考域、支撑半径、搜索索引及对称关系的曲面状态。
 
@@ -1534,6 +1407,7 @@ private:
 | [`embed_polar_disk`](#fn-cpgeo-detail-surfacebuilder-embed-polar-disk) | 私有（`private`），静态（`static`） | 利用极区盘形参数图构造备用球面嵌入。 |
 | [`solve_harmonic_chart`](#fn-cpgeo-detail-surfacebuilder-solve-harmonic-chart) | 私有（`private`），静态（`static`） | 固定边界条件，求解自由顶点的调和 UV 坐标。 |
 | [`orient_reference_mesh`](#fn-cpgeo-detail-surfacebuilder-orient-reference-mesh) | 私有（`private`），静态（`static`） | 检查单次球面覆盖，协调参考域定向与物理绕序。 |
+| [`relax_hemisphere_charts`](#fn-cpgeo-detail-surfacebuilder-relax-hemisphere-charts) | 私有（`private`），静态（`static`） | 以球面 Z 坐标阈值交替求解南北重叠 harmonic 参数图。 |
 | [`compute_support_thresholds`](#fn-cpgeo-detail-surfacebuilder-compute-support-thresholds) | 私有（`private`），静态（`static`） | 以第 k 个最近邻确定每个控制节点的支撑半径。 |
 
 #### 网格校验与参考节点初始化
@@ -1543,7 +1417,7 @@ private:
 ##### `validate_control_mesh`
 
 ```cpp
-static void validate_control_mesh(const HalfEdgeMesh &topology);
+static void validate_control_mesh(const HalfEdgeMesh &p_topology);
 ```
 
 **功能**　校验控制网格的连通性、闭合性及零亏格拓扑。
@@ -1554,7 +1428,7 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
 
 **返回值**　`void`。正常返回表示通过校验。
 
@@ -1565,10 +1439,21 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 ##### `initialize_knots`
 
 ```cpp
-[[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &topology);
+[[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &p_topology);
 ```
 
-**功能**　用重叠调和参数图构建参考节点。参数图退化时采用极区盘形参数化。
+**功能**　通过赤道公共边界与南北重叠 harmonic 参数图建立参考节点。
+
+**流程**
+
+1. 闭合半边拓扑校验与 BFS 图距离分区。距离层按区域点数接近一半排序，必要时更换 BFS 起点。
+2. 单一闭环切口校验与实际盘形顶点集合重建。赤道上的三顶点面对应退化球面三角形，此类切口进入后续候选重试。
+3. 公共边界等角排列在赤道上；球极投影中的圆半径为 2，球面 Z 坐标为 0。
+4. 固定公共边界，分别求解南、北两张 harmonic 参数图。UV 方程采用无权图 Laplacian，对应边长平方弹簧能量；两半球独立求解并提升到对应半球。
+5. 按 `z < 0.7` 和 `z > -0.7` 交替选择自由点，固定另一端球冠，重新求解 harmonic 方程。重叠区参与两次求解。
+6. 逐轮评估参考三角形的平均形状畸变。形状相对变化阈值为 `1e-4`，坐标变化阈值为 `1e-8`，最多 16 轮，采用质量最好的有效 harmonic 结果。
+7. 逐面定向及总立体角 `4π` 验证。小规模特殊拓扑采用 harmonic 极区盘形备用嵌入。
+8. 按最终参考节点计算第 k 近邻弦长支撑半径，构建支撑域搜索索引。
 
 **所属类**　`cpgeo::detail::SurfaceBuilder`。
 
@@ -1576,7 +1461,7 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
 
 **返回值**　`TriangleMesh`。按控制点顺序排列的参考球节点及其定向三角面。
 
@@ -1589,7 +1474,7 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 ##### `split_into_disks`
 
 ```cpp
-[[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &topology);
+[[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology, Index p_seed);
 ```
 
 **功能**　在控制拓扑上寻找两个盘形参数区的公共边界。
@@ -1600,7 +1485,8 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_seed` | 输入 | `Index` | 图距离分区的 BFS 起点编号。 |
 
 **返回值**　`std::optional<DiskCut>`。分区及有序边界。划分失败返回空值。
 
@@ -1609,8 +1495,8 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 ##### `embed_overlapping_charts`
 
 ```cpp
-[[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &cut,
-                                                                  const HalfEdgeMesh &topology);
+[[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &p_cut,
+                                                                  const HalfEdgeMesh &p_topology);
 ```
 
 **功能**　将共享边界的两个盘形参数图嵌入单位球。
@@ -1621,8 +1507,8 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `cut` | 输入 | `const DiskCut &` | 两个盘形参数区的划分及公共有序边界。 |
-| `topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_cut` | 输入 | `const DiskCut &` | 两个盘形参数区的划分及公共有序边界。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
 
 **返回值**　`std::vector<Point3>`。按控制点顺序排列的单位球节点。
 
@@ -1631,7 +1517,7 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 ##### `embed_polar_disk`
 
 ```cpp
-[[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &topology);
+[[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &p_topology);
 ```
 
 **功能**　利用极区盘形参数图构造备用球面嵌入。
@@ -1642,7 +1528,7 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
 
 **返回值**　`std::vector<Point3>`。按控制点顺序排列的单位球节点。
 
@@ -1651,8 +1537,8 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 ##### `solve_harmonic_chart`
 
 ```cpp
-[[nodiscard]] static std::vector<Point2> solve_harmonic_chart(const HalfEdgeMesh &topology, std::span<const std::uint8_t> free_vertices,
-                                                              std::vector<Point2> initial_uv);
+[[nodiscard]] static std::vector<Point2> solve_harmonic_chart(const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
+                                                              std::vector<Point2> p_initial_uv);
 ```
 
 **功能**　固定边界条件，求解自由顶点的调和 UV 坐标。
@@ -1663,11 +1549,11 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
-| `free_vertices` | 输入 | `std::span<const std::uint8_t>` | 按顶点排列的标记。非零项表示对应顶点的两个 UV 坐标参与求解。 |
-| `initial_uv` | 输入 | `std::vector<Point2>` | 所有顶点的初始 UV 坐标，包含固定边界值。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_free_vertices` | 输入 | `std::span<const std::uint8_t>` | 按顶点排列的标记。非零项表示对应顶点的两个 UV 坐标参与求解。 |
+| `p_initial_uv` | 输入 | `std::vector<Point2>` | 所有顶点的初始 UV 坐标，包含固定边界值。 |
 
-**返回值**　`std::vector<Point2>`。按顶点排列的全体 UV 坐标，其中固定顶点取 `initial_uv` 的原值。
+**返回值**　`std::vector<Point2>`。按顶点排列的全体 UV 坐标，其中固定顶点取 `p_initial_uv` 的原值。
 
 #### 参考域定向与支撑半径
 
@@ -1676,8 +1562,8 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 ##### `orient_reference_mesh`
 
 ```cpp
-[[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(std::vector<Point3> knots,
-                                                                       std::span<const Triangle> triangles);
+[[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(std::vector<Point3> p_knots,
+                                                                       std::span<const Triangle> p_triangles);
 ```
 
 **功能**　检查单次球面覆盖，协调参考域定向与物理绕序。整体参数图反向时反射参考节点。
@@ -1688,18 +1574,42 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `knots` | 输入 | `std::vector<Point3>` | 按控制点索引排列的参考球节点。 |
-| `triangles` | 输入 | `std::span<const Triangle>` | 由三个零基顶点索引组成的三角面序列。 |
+| `p_knots` | 输入 | `std::vector<Point3>` | 按控制点索引排列的参考球节点。 |
+| `p_triangles` | 输入 | `std::span<const Triangle>` | 由三个零基顶点索引组成的三角面序列。 |
 
 **返回值**　`std::optional<TriangleMesh>`。定向后的节点和三角面。覆盖检查失败返回空值。
+
+<a id="fn-cpgeo-detail-surfacebuilder-relax-hemisphere-charts"></a>
+
+##### `relax_hemisphere_charts`
+
+```cpp
+[[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
+                                                               const HalfEdgeMesh &p_topology);
+```
+
+**功能**　南北交替进行重叠 harmonic 松弛。南侧自由集为 `z < 0.7`，北侧自由集为 `z > -0.7`，另一侧球冠提供固定边界。参数图使用相反球极，投影奇点位于求解边界上时采用轻微倾斜的球极。
+
+**所属类**　`cpgeo::detail::SurfaceBuilder`。
+
+**访问级别**　私有（`private`），静态（`static`）。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_nodes` | 输入 | `std::vector<Point3>` | 已通过定向及单覆盖校验的初始参考节点。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 原控制点索引及有向三角面连接。 |
+
+**迭代**　每次 harmonic 方程由 CG 求解到残差收敛。UV 步长回退用于保持参考面的方向及球面单覆盖。每轮按 `mean(1/q²)` 评估三角形形状，其中 `q = 4√3 A / Σl²`，`A` 为参考三角形弦平面面积、`l` 为弦边长。轮次终止使用形状变化或坐标变化，质量最好的 harmonic 结果作为输出。全部节点更新均来自 harmonic 方程。
+
+**返回值**　`std::vector<Point3>`。按原控制点索引排列的参考球节点。
 
 <a id="fn-cpgeo-detail-surfacebuilder-compute-support-thresholds"></a>
 
 ##### `compute_support_thresholds`
 
 ```cpp
-[[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> knots,
-                                                                    std::size_t influence_count);
+[[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> p_knots,
+                                                                    std::size_t p_influence_count);
 ```
 
 **功能**　以第 k 个最近邻确定每个控制节点的支撑半径。
@@ -1710,31 +1620,35 @@ static void validate_control_mesh(const HalfEdgeMesh &topology);
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `knots` | 输入 | `std::span<const Point3>` | 按控制点索引排列的参考球节点。 |
-| `influence_count` | 输入 | `std::size_t` | 邻居序号，取值为 1 至其他节点总数。 |
+| `p_knots` | 输入 | `std::span<const Point3>` | 按控制点索引排列的参考球节点。 |
+| `p_influence_count` | 输入 | `std::size_t` | 邻居序号，取值为 1 至其他节点总数。 |
 
-**返回值**　`std::vector<double>`。按节点排列的弦长距离，k 取 `influence_count`。
+**返回值**　`std::vector<double>`。按节点排列的弦长距离，k 取 `p_influence_count`。
 
 <a id="type-detail-surfacebuilder-diskcut"></a>
 
-### `detail::DiskCut`
+### 私有类型
 
-[头文件](../src/cpp/include/types/disk_cut.h)
+#### `SurfaceBuilder::DiskCut`
+
+[头文件](../src/cpp/include/detail/surface_builder.h)
 
 ```cpp
 struct DiskCut
 {
-    std::vector<std::uint8_t> inside;
-    std::vector<Index> boundary;
+    std::vector<std::uint8_t> m_inside;
+    std::vector<Index> m_boundary;
 };
 ```
+
+**访问级别**　`SurfaceBuilder` 的私有（`private`）嵌套结构体。
 
 **功能**　构建器的内部中间结果，描述两个盘形参数区和公共边界。
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `inside` | `std::vector<std::uint8_t>` | 盘形参数区的归属标记。 |
-| `boundary` | `std::vector<Index>` | 两区共用的有序边界顶点。 |
+| `m_inside` | `std::vector<std::uint8_t>` | 盘形参数区的归属标记。 |
+| `m_boundary` | `std::vector<Index>` | 两区共用的有序边界顶点。 |
 
 <a id="section-mapper"></a>
 
@@ -1755,33 +1669,33 @@ class SurfaceMapper
 {
 public:
     [[nodiscard]] EvaluationResult evaluate_reference(
-        const SurfaceState &state, std::span<const Point3> reference_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        const SurfaceState &p_state, std::span<const Point3> p_reference_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
     [[nodiscard]] EvaluationResult evaluate_uv(
-        const SurfaceState &state, std::span<const Point2> uv_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        const SurfaceState &p_state, std::span<const Point2> p_uv_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
     [[nodiscard]] BasisValue basis_reference(
-        const SurfaceState &state, std::span<const Point3> reference_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        const SurfaceState &p_state, std::span<const Point3> p_reference_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
     [[nodiscard]] BasisValue basis_uv(
-        const SurfaceState &state, std::span<const Point2> uv_points,
-        EvaluationOrder order = EvaluationOrder::position) const;
+        const SurfaceState &p_state, std::span<const Point2> p_uv_points,
+        EvaluationOrder p_order = EvaluationOrder::position) const;
 
-    [[nodiscard]] EvaluationResult evaluate_in_chart(const SurfaceState &state,
-                                                     std::span<const Point3> reference_points, const SphereFrame &frame,
-                                                     EvaluationOrder order = EvaluationOrder::position) const;
+    [[nodiscard]] EvaluationResult evaluate_in_chart(const SurfaceState &p_state,
+                                                     std::span<const Point3> p_reference_points, const SphereFrame &p_frame,
+                                                     EvaluationOrder p_order = EvaluationOrder::position) const;
 
 private:
 
-    [[nodiscard]] BasisValue assemble_basis(const SurfaceState &state, std::span<const Point3> reference_points,
-                                            const SphereFrame &frame, EvaluationOrder order) const;
+    [[nodiscard]] BasisValue assemble_basis(const SurfaceState &p_state, std::span<const Point3> p_reference_points,
+                                            const SphereFrame &p_frame, EvaluationOrder p_order) const;
 
-    [[nodiscard]] static BasisValue compute_basis_row(const SurfaceSnapshot &geometry,
-                                                      const Point3 &reference_point, std::vector<Index> control_indices,
-                                                      const SphereFrame &frame, EvaluationOrder order);
+    [[nodiscard]] static BasisValue compute_basis_row(const SurfaceSnapshot &p_geometry,
+                                                      const Point3 &p_reference_point, std::vector<Index> p_control_indices,
+                                                      const SphereFrame &p_frame, EvaluationOrder p_order);
 };
 ```
 
@@ -1807,8 +1721,8 @@ private:
 
 ```cpp
 [[nodiscard]] EvaluationResult evaluate_reference(
-    const SurfaceState &state, std::span<const Point3> reference_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    const SurfaceState &p_state, std::span<const Point3> p_reference_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　按单位球坐标一次计算物理位置及截至指定阶数的固定 UV 导数。
@@ -1819,9 +1733,9 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `state` | 输入 | `const SurfaceState &` | 同一版曲面的几何与搜索索引。 |
-| `reference_points` | 输入 | `std::span<const Point3>` | 单位球查询点 `[N,3]`。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `position`。 |
+| `p_state` | 输入 | `const SurfaceState &` | 同一版曲面的几何与搜索索引。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 单位球查询点 `[N,3]`。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `m_position`。 |
 
 **返回值**　[`EvaluationResult`](#type-evaluationresult)。包含位置及截至 `order` 的各阶导数。
 
@@ -1833,8 +1747,8 @@ private:
 
 ```cpp
 [[nodiscard]] BasisValue basis_reference(
-    const SurfaceState &state, std::span<const Point3> reference_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    const SurfaceState &p_state, std::span<const Point3> p_reference_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　计算归一化权重及截至指定阶数的固定 UV 导数。
@@ -1845,9 +1759,9 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
-| `reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。零阶支持北极查询。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
+| `p_state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。零阶支持北极查询。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
 
 **返回值**　[`BasisValue`](#type-basisvalue)。每个查询点对应一行，`value`、`first`、`second` 按最高阶连续填充。
 
@@ -1861,8 +1775,8 @@ private:
 
 ```cpp
 [[nodiscard]] EvaluationResult evaluate_uv(
-    const SurfaceState &state, std::span<const Point2> uv_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    const SurfaceState &p_state, std::span<const Point2> p_uv_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　按固定 UV 坐标一次计算物理位置及截至指定阶数的固定 UV 导数。
@@ -1873,9 +1787,9 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `state` | 输入 | `const SurfaceState &` | 同一版曲面的几何与搜索索引。 |
-| `uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的 UV 查询点 `[N,2]`。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `position`。 |
+| `p_state` | 输入 | `const SurfaceState &` | 同一版曲面的几何与搜索索引。 |
+| `p_uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的 UV 查询点 `[N,2]`。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认值为 `m_position`。 |
 
 **返回值**　[`EvaluationResult`](#type-evaluationresult)。包含位置及截至 `order` 的各阶导数。
 
@@ -1885,8 +1799,8 @@ private:
 
 ```cpp
 [[nodiscard]] BasisValue basis_uv(
-    const SurfaceState &state, std::span<const Point2> uv_points,
-    EvaluationOrder order = EvaluationOrder::position) const;
+    const SurfaceState &p_state, std::span<const Point2> p_uv_points,
+    EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　计算归一化权重及截至指定阶数的固定 UV 导数。
@@ -1897,9 +1811,9 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
-| `uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的查询点 `[N,2]`，分量依次为 u、v。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
+| `p_state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
+| `p_uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的查询点 `[N,2]`，分量依次为 u、v。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，默认返回零阶权重。 |
 
 **返回值**　[`BasisValue`](#type-basisvalue)。每个查询点对应一行，`value`、`first`、`second` 按最高阶连续填充。
 
@@ -1910,9 +1824,9 @@ private:
 ##### `evaluate_in_chart`
 
 ```cpp
-[[nodiscard]] EvaluationResult evaluate_in_chart(const SurfaceState &state,
-                                                 std::span<const Point3> reference_points, const SphereFrame &frame,
-                                                 EvaluationOrder order = EvaluationOrder::position) const;
+[[nodiscard]] EvaluationResult evaluate_in_chart(const SurfaceState &p_state,
+                                                 std::span<const Point3> p_reference_points, const SphereFrame &p_frame,
+                                                 EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
 **功能**　使用分片自身的球极投影标架求值。
@@ -1923,10 +1837,10 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
-| `reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。 |
-| `frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，返回零阶至该阶的全部结果。 |
+| `p_state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。 |
+| `p_frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，返回零阶至该阶的全部结果。 |
 
 **返回值**　`EvaluationResult`。物理位置及对该局部参数图的指定阶次导数。
 
@@ -1946,8 +1860,8 @@ private:
 ##### `assemble_basis`
 
 ```cpp
-[[nodiscard]] BasisValue assemble_basis(const SurfaceState &state, std::span<const Point3> reference_points,
-                                        const SphereFrame &frame, EvaluationOrder order) const;
+[[nodiscard]] BasisValue assemble_basis(const SurfaceState &p_state, std::span<const Point3> p_reference_points,
+                                        const SphereFrame &p_frame, EvaluationOrder p_order) const;
 ```
 
 **功能**　按指定阶次装配一批参考点的稀疏基函数。
@@ -1958,10 +1872,10 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
-| `reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。 |
-| `frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
-| `order` | 输入 | `EvaluationOrder` | 最高阶数，包含零阶至该阶的全部结果。 |
+| `p_state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。 |
+| `p_frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高阶数，包含零阶至该阶的全部结果。 |
 
 **返回值**　`BasisValue`。每个查询点占一行，权重与各阶导数共享稀疏索引。
 
@@ -1970,9 +1884,9 @@ private:
 ##### `compute_basis_row`
 
 ```cpp
-[[nodiscard]] static BasisValue compute_basis_row(const SurfaceSnapshot &geometry,
-                                                  const Point3 &reference_point, std::vector<Index> control_indices,
-                                                  const SphereFrame &frame, EvaluationOrder order);
+[[nodiscard]] static BasisValue compute_basis_row(const SurfaceSnapshot &p_geometry,
+                                                  const Point3 &p_reference_point, std::vector<Index> p_control_indices,
+                                                  const SphereFrame &p_frame, EvaluationOrder p_order);
 ```
 
 **功能**　在一个参考球点计算归一化权重及截至指定阶数的局部导数。
@@ -1983,13 +1897,13 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `geometry` | 输入 | `const SurfaceSnapshot &` | 提供参考节点和支撑半径的曲面快照。 |
-| `reference_point` | 输入 | `const Point3 &` | 单位参考球上的一个查询方向。 |
-| `control_indices` | 输入 | `std::vector<Index>` | 移入结果行的候选控制点索引，顺序决定结果的排列。 |
-| `frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
-| `order` | 输入 | `EvaluationOrder` | 最高阶数，包含零阶至该阶的全部结果。 |
+| `p_geometry` | 输入 | `const SurfaceSnapshot &` | 提供参考节点和支撑半径的曲面快照。 |
+| `p_reference_point` | 输入 | `const Point3 &` | 单位参考球上的一个查询方向。 |
+| `p_control_indices` | 输入 | `std::vector<Index>` | 移入结果行的候选控制点索引，顺序决定结果的排列。 |
+| `p_frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高阶数，包含零阶至该阶的全部结果。 |
 
-**返回值**　`BasisValue`。单行结果，权重和导数按 `control_indices` 顺序排列。
+**返回值**　`BasisValue`。单行结果，权重和导数按 `p_control_indices` 顺序排列。
 
 <a id="section-reconstructor"></a>
 
@@ -2006,8 +1920,8 @@ private:
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `builder_` | `const SurfaceBuilder &` | 负责构建参考域和候选状态的组件。 |
-| `mapper_` | `const SurfaceMapper &` | 负责曲面求值及基函数查询的组件。 |
+| `m_builder` | `const SurfaceBuilder &` | 负责构建参考域和候选状态的组件。 |
+| `m_mapper` | `const SurfaceMapper &` | 负责曲面求值及基函数查询的组件。 |
 
 <details>
 <summary>完整类声明</summary>
@@ -2016,44 +1930,110 @@ private:
 class SurfaceReconstructor
 {
 public:
-    SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper);
+    SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_mapper);
 
-    [[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &source,
-                                                     const SamplingOptions &options, std::span<const Point3> initial_nodes, std::size_t fixed_count) const;
+    [[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &p_source,
+                                                     const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
 
-    [[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &source,
-                                           const SamplingOptions &options, std::span<const Point3> initial_nodes, std::size_t fixed_count) const;
+    [[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &p_source,
+                                           const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
 
-    [[nodiscard]] SplineFit fit_spline_patches(const SurfaceState &source, const FitOptions &options) const;
+    [[nodiscard]] SplineFit fit_spline_patches(const SurfaceState &p_source, const FitOptions &p_options) const;
 
-    [[nodiscard]] Reconstruction reconstruct(const SurfaceState &source,
-                                             const ReconstructionOptions &options, std::span<const Index> fixed_control_indices) const;
+    [[nodiscard]] Reconstruction reconstruct(const SurfaceState &p_source,
+                                             const ReconstructionOptions &p_options, std::span<const Index> p_fixed_control_indices) const;
 
 private:
+    struct SmoothingPatch
+    {
+        std::vector<Index> m_vertex_indices;
+        std::size_t m_active_count{};
+        std::vector<std::array<Index, 2>> m_edges;
+        std::vector<Triangle> m_faces;
+        std::vector<Index> m_source_faces;
+        double m_volume_budget6{};
+    };
 
-    [[nodiscard]] TriangleMesh adapt_seed_density(const SurfaceState &source, TriangleMesh reference_mesh,
-                                                  double seed_size, std::size_t fixed_count) const;
+    struct SplineTile
+    {
+        Index m_face{};
+        std::array<double, 4> m_bounds{};
+        std::vector<Point2> m_nodes;
+    };
 
-    [[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> reference_vertices,
-                                                                             const HalfEdgeMesh &topology, std::size_t fixed_count);
+    struct CubicBasis
+    {
+        Index m_first;
+        std::array<double,4> m_value;
+        std::array<double,4> m_derivative;
+    };
 
-    [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &source,
-                                                      std::span<const SmoothingPatch> patches, std::vector<Point3> reference_vertices) const;
+    struct PatchEvaluation
+    {
+        Point3 m_position;
+        Point3 m_tangent_u;
+        Point3 m_tangent_v;
+    };
 
-    [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &source, const SmoothingPatch &patch,
-                                                   std::vector<Point3> local_vertices) const;
+    [[nodiscard]] TriangleMesh refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
+                                                     TriangleMesh p_mesh, std::size_t p_fixed) const;
 
-    [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &candidate,
-                                                         std::span<const Point3> targets, std::span<const Point3> fixed_positions, double matching_alpha) const;
+    [[nodiscard]] TriangleMesh adapt_seed_density(const SurfaceState &p_source, TriangleMesh p_reference_mesh,
+                                                  double p_seed_size, std::size_t p_fixed_count) const;
 
-    [[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &source,
-                                                                 const std::optional<AxialChart> &chart, const FitOptions &options) const;
+    [[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> p_reference_vertices,
+                                                                             const HalfEdgeMesh &p_topology, std::size_t p_fixed_count);
 
-    [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &source, std::vector<SplineTile> tiles,
-                                             const std::optional<AxialChart> &chart, const FitOptions &options) const;
+    [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &p_source,
+                                                      std::span<const SmoothingPatch> p_patches, std::vector<Point3> p_reference_vertices) const;
 
-    const SurfaceBuilder &builder_;
-    const SurfaceMapper &mapper_;
+    [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &p_source, const SmoothingPatch &p_patch,
+                                                   std::vector<Point3> p_local_vertices) const;
+
+    [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
+                                                         std::span<const Point3> p_targets, std::span<const Point3> p_fixed_positions, double p_matching_alpha) const;
+
+    [[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &p_source,
+                                                                 const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
+
+    [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &p_source, std::vector<SplineTile> p_tiles,
+                                             const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
+
+    [[nodiscard]] static SphereFrame choose_patch_frame(std::span<const Point3> p_movable_vertices);
+
+    [[nodiscard]] static Point3 normalize_chart_axis(Point3 p_direction);
+
+    [[nodiscard]] static std::vector<SplineTile> split_strip(std::vector<SplineTile> p_tiles,
+                                                             int p_axis, double p_split_coordinate);
+
+    [[nodiscard]] static std::optional<AxialChart> select_axial_chart(const SurfaceSnapshot &p_geometry);
+    [[nodiscard]] static Point3 to_cube(const Point3 &p_reference_point, const std::optional<AxialChart> &p_chart);
+    [[nodiscard]] static Point3 from_cube(const Point3 &p_cube, const std::optional<AxialChart> &p_chart);
+    [[nodiscard]] static std::array<int, 2> face_axes(Index p_face);
+    [[nodiscard]] static Point3 cube_site(Index p_face, double p_u_parameter, double p_v_parameter);
+    [[nodiscard]] static std::vector<double> spline_sites(std::span<const double> p_breaks);
+    [[nodiscard]] static std::vector<Point3> interpolate_grid(std::span<const double> p_u_breaks,
+                                                       std::span<const double> p_v_breaks,
+                                                       std::vector<Point3> p_samples);
+    [[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, double p_u_parameter,
+                                                 double p_v_parameter);
+
+    [[nodiscard]] static double spline_dot_product(const Point3 &p_first_vector,
+                                                    const Point3 &p_second_vector);
+
+    [[nodiscard]] static Point3 normalize_spline_direction(Point3 p_direction);
+
+    [[nodiscard]] static double spline_knot(std::span<const double> p_breaks, int p_knot_index);
+
+    [[nodiscard]] static CubicBasis evaluate_cubic_basis(std::span<const double> p_breaks,
+                                                         double p_parameter);
+
+    [[nodiscard]] static std::vector<Point3> solve_spline_axis(std::span<const double> p_breaks,
+                                                               std::vector<Point3> p_values,
+                                                               int p_stride, int p_lines);
+
+    const SurfaceBuilder &m_builder;
+    const SurfaceMapper &m_mapper;
 };
 ```
 
@@ -2078,7 +2058,7 @@ private:
 ##### `SurfaceReconstructor`
 
 ```cpp
-SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper);
+SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_mapper);
 ```
 
 **功能**　借用构建器和映射器，建立供采样、拟合及重建使用的组件。
@@ -2089,8 +2069,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `builder` | 输入 | `const SurfaceBuilder &` | 借用的构建器。其生命周期覆盖本重建器。 |
-| `mapper` | 输入 | `const SurfaceMapper &` | 借用的映射器。其生命周期覆盖本重建器。 |
+| `p_builder` | 输入 | `const SurfaceBuilder &` | 借用的构建器。其生命周期覆盖本重建器。 |
+| `p_mapper` | 输入 | `const SurfaceMapper &` | 借用的映射器。其生命周期覆盖本重建器。 |
 
 **返回值**　构造函数，结果为当前实例。
 
@@ -2103,8 +2083,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `sample_reference_mesh`
 
 ```cpp
-[[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &source,
-                                                 const SamplingOptions &options, std::span<const Point3> initial_nodes, std::size_t fixed_count) const;
+[[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &p_source,
+                                                 const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
 ```
 
 **功能**　在参考球上调整种子密度并执行指定轮数的分片平滑。
@@ -2115,20 +2095,20 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
-| `initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
-| `fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
+| `p_initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
 
-**返回值**　`TriangleMesh`。拥有顶点和连接关系的参考球网格。前 `fixed_count` 个种子保留原坐标和索引。
+**返回值**　`TriangleMesh`。拥有顶点和连接关系的参考球网格。前 `p_fixed_count` 个种子保留原坐标和索引。
 
 <a id="fn-cpgeo-detail-surfacereconstructor-sample-mesh"></a>
 
 ##### `sample_mesh`
 
 ```cpp
-[[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &source,
-                                       const SamplingOptions &options, std::span<const Point3> initial_nodes, std::size_t fixed_count) const;
+[[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &p_source,
+                                       const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
 ```
 
 **功能**　把参考采样网格映射到物理空间。
@@ -2139,10 +2119,10 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
-| `initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
-| `fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
+| `p_initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
 
 **返回值**　`TriangleMesh`。物理采样网格，相同输入产生与 `sample_reference_mesh` 相同的顶点顺序和连接关系。
 
@@ -2155,8 +2135,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `reconstruct`
 
 ```cpp
-[[nodiscard]] Reconstruction reconstruct(const SurfaceState &source,
-                                         const ReconstructionOptions &options, std::span<const Index> fixed_control_indices) const;
+[[nodiscard]] Reconstruction reconstruct(const SurfaceState &p_source,
+                                         const ReconstructionOptions &p_options, std::span<const Index> p_fixed_control_indices) const;
 ```
 
 **功能**　从原曲面构建候选状态，精确保留指定控制点的物理位置，供主类提交。
@@ -2169,9 +2149,9 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `options` | 输入 | `const ReconstructionOptions &` | 采样选项、物理控制点拟合开关及正则化权重。 |
-| `fixed_control_indices` | 输入 | `std::span<const Index>` | 原控制网格中需要精确保留物理位置的控制点索引，顺序决定返回索引的顺序。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_options` | 输入 | `const ReconstructionOptions &` | 采样选项、物理控制点拟合开关及正则化权重。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 原控制网格中需要精确保留物理位置的控制点索引，顺序决定返回索引的顺序。 |
 
 **返回值**　`Reconstruction`。候选状态和按输入顺序排列的固定控制点新索引。
 
@@ -2182,7 +2162,7 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `fit_spline_patches`
 
 ```cpp
-[[nodiscard]] SplineFit fit_spline_patches(const SurfaceState &source, const FitOptions &options) const;
+[[nodiscard]] SplineFit fit_spline_patches(const SurfaceState &p_source, const FitOptions &p_options) const;
 ```
 
 **功能**　在指定的采样位置公差内，以双三次 B 样条面片逼近曲面。
@@ -2193,8 +2173,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
 
 **返回值**　`SplineFit`。拟合面片、参数图以及位置误差与接缝误差统计。
 
@@ -2221,8 +2201,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `adapt_seed_density`
 
 ```cpp
-[[nodiscard]] TriangleMesh adapt_seed_density(const SurfaceState &source, TriangleMesh reference_mesh,
-                                              double seed_size, std::size_t fixed_count) const;
+[[nodiscard]] TriangleMesh adapt_seed_density(const SurfaceState &p_source, TriangleMesh p_reference_mesh,
+                                              double p_seed_size, std::size_t p_fixed_count) const;
 ```
 
 **功能**　根据物理边长分裂长边、收缩短边，同时保留固定种子前缀。
@@ -2233,10 +2213,10 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `reference_mesh` | 输入 | `TriangleMesh` | 由参考球种子及其连接关系组成的网格。 |
-| `seed_size` | 输入 | `double` | 物理表面上的目标边长，采用模型单位。 |
-| `fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_reference_mesh` | 输入 | `TriangleMesh` | 由参考球种子及其连接关系组成的网格。 |
+| `p_seed_size` | 输入 | `double` | 物理表面上的目标边长，采用模型单位。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
 
 **返回值**　`TriangleMesh`。调整密度后的参考球网格。
 
@@ -2247,8 +2227,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `build_smoothing_patches`
 
 ```cpp
-[[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> reference_vertices,
-                                                                         const HalfEdgeMesh &topology, std::size_t fixed_count);
+[[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> p_reference_vertices,
+                                                                         const HalfEdgeMesh &p_topology, std::size_t p_fixed_count);
 ```
 
 **功能**　建立重叠分片。每个共有三角面的体积额度按涉及的分片数分摊。
@@ -2259,9 +2239,9 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_vertices` | 输入 | `std::span<const Point3>` | 按拓扑顶点索引排列的参考球种子坐标。 |
-| `topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
-| `fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_reference_vertices` | 输入 | `std::span<const Point3>` | 按拓扑顶点索引排列的参考球种子坐标。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 按原顶点和面索引组织的有向半边拓扑。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
 
 **返回值**　`std::vector<SmoothingPatch>`。按调度顺序排列的分片，各片包含活动顶点、只读邻域和局部体积额度。
 
@@ -2270,8 +2250,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `run_patch_sweep`
 
 ```cpp
-[[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &source,
-                                                  std::span<const SmoothingPatch> patches, std::vector<Point3> reference_vertices) const;
+[[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &p_source,
+                                                  std::span<const SmoothingPatch> p_patches, std::vector<Point3> p_reference_vertices) const;
 ```
 
 **功能**　在翻边前执行一轮平滑。独立片共享线程预算，冲突片按序提交。以轮次入口的连接关系计量参考网格体积相对变化，整轮上限为 5%。
@@ -2282,19 +2262,53 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `patches` | 输入 | `std::span<const SmoothingPatch>` | 按提交顺序排列的平滑分片，包含读写邻域及体积额度。 |
-| `reference_vertices` | 输入 | `std::vector<Point3>` | 轮次入口处按网格顶点索引排列的单位球坐标。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_patches` | 输入 | `std::span<const SmoothingPatch>` | 按提交顺序排列的平滑分片，包含读写邻域及体积额度。 |
+| `p_reference_vertices` | 输入 | `std::vector<Point3>` | 轮次入口处按网格顶点索引排列的单位球坐标。 |
 
 **返回值**　`std::vector<Point3>`。按原网格顶点顺序排列的一轮更新结果。
+
+<a id="fn-cpgeo-detail-surfacereconstructor-choose-patch-frame"></a>
+
+##### `choose_patch_frame`
+
+```cpp
+[[nodiscard]] static SphereFrame choose_patch_frame(std::span<const Point3> p_movable_vertices);
+```
+
+**功能**　为分片选择局部球极投影标架。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_movable_vertices` | 输入 | `std::span<const Point3>` | 参与局部优化的参考球顶点。 |
+
+**返回值**　`SphereFrame`。正交标架，极点选在远离活动顶点的位置。
+
+##### `normalize_chart_axis`
+
+```cpp
+[[nodiscard]] static Point3 normalize_chart_axis(Point3 p_direction);
+```
+
+**功能**　采用三维欧氏范数归一化分片球极图坐标轴。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_direction` | 输入 | `Point3` | 按值传入的非零参考空间方向。 |
+
+**返回值**　`Point3`，单位坐标轴。
 
 <a id="fn-cpgeo-detail-surfacereconstructor-smooth-patch"></a>
 
 ##### `smooth_patch`
 
 ```cpp
-[[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &source, const SmoothingPatch &patch,
-                                               std::vector<Point3> local_vertices) const;
+[[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &p_source, const SmoothingPatch &p_patch,
+                                               std::vector<Point3> p_local_vertices) const;
 ```
 
 **功能**　在分片自身的投影图中，用带回溯的牛顿迭代优化活动顶点。
@@ -2305,9 +2319,9 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `patch` | 输入 | `const SmoothingPatch &` | 本片的活动种子、固定邻域、关联边与面以及体积额度。 |
-| `local_vertices` | 输入 | `std::vector<Point3>` | 按分片局部顺序排列的单位球顶点，可移动顶点位于前缀。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_patch` | 输入 | `const SmoothingPatch &` | 本片的活动种子、固定邻域、关联边与面以及体积额度。 |
+| `p_local_vertices` | 输入 | `std::vector<Point3>` | 按分片局部顺序排列的单位球顶点，可移动顶点位于前缀。 |
 
 **返回值**　`std::vector<Point3>`。按局部顺序排列的可移动顶点坐标，供调度器提交。
 
@@ -2318,8 +2332,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `fit_control_points`
 
 ```cpp
-[[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &candidate,
-                                                     std::span<const Point3> targets, std::span<const Point3> fixed_positions, double matching_alpha) const;
+[[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
+                                                     std::span<const Point3> p_targets, std::span<const Point3> p_fixed_positions, double p_matching_alpha) const;
 ```
 
 **功能**　在候选基函数上进行正则化最小二乘拟合，并精确保持固定控制点位置。
@@ -2330,12 +2344,12 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `candidate` | 输入 | `const SurfaceState &` | 提供拟合基函数的候选曲面状态。 |
-| `targets` | 输入 | `std::span<const Point3>` | 按拟合方程的行序排列的原曲面物理目标位置。 |
-| `fixed_positions` | 输入 | `std::span<const Point3>` | 候选网格前缀控制点的精确物理坐标。 |
-| `matching_alpha` | 输入 | `double` | 非负正则化权重。0 表示普通最小二乘。 |
+| `p_candidate` | 输入 | `const SurfaceState &` | 提供拟合基函数的候选曲面状态。 |
+| `p_targets` | 输入 | `std::span<const Point3>` | 按拟合方程的行序排列的原曲面物理目标位置。 |
+| `p_fixed_positions` | 输入 | `std::span<const Point3>` | 候选网格前缀控制点的精确物理坐标。 |
+| `p_matching_alpha` | 输入 | `double` | 非负正则化权重。0 表示普通最小二乘。 |
 
-**返回值**　`std::vector<Point3>`。按候选网格索引排列的物理控制点，前缀取 `fixed_positions` 的值。
+**返回值**　`std::vector<Point3>`。按候选网格索引排列的物理控制点，前缀取 `p_fixed_positions` 的值。
 
 #### B 样条面片拟合
 
@@ -2344,8 +2358,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `partition_spline_tiles`
 
 ```cpp
-[[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &source,
-                                                             const std::optional<AxialChart> &chart, const FitOptions &options) const;
+[[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &p_source,
+                                                             const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
 ```
 
 **功能**　按每片目标控制节点数对参考域进行分片。
@@ -2356,9 +2370,9 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `chart` | 输入 | `const std::optional<AxialChart> &` | 轴向参数图，空值选择标准立方体球面参数图。 |
-| `options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_chart` | 输入 | `const std::optional<AxialChart> &` | 轴向参数图，空值选择标准立方体球面参数图。 |
+| `p_options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
 
 **返回值**　`std::vector<SplineTile>`。分配了节点的参数子区，各子区记录根面和 UV 范围。
 
@@ -2367,8 +2381,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ##### `fit_spline_tiles`
 
 ```cpp
-[[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &source, std::vector<SplineTile> tiles,
-                                         const std::optional<AxialChart> &chart, const FitOptions &options) const;
+[[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &p_source, std::vector<SplineTile> p_tiles,
+                                         const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
 ```
 
 **功能**　拟合带公共边界曲线的相邻面片，并在规定分段上限内细化。
@@ -2379,12 +2393,262 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
-| `tiles` | 输入 | `std::vector<SplineTile>` | 待拟合参数子区及各自的范围和参考节点。 |
-| `chart` | 输入 | `const std::optional<AxialChart> &` | 轴向参数图，空值选择标准立方体球面参数图。 |
-| `options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
+| `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
+| `p_tiles` | 输入 | `std::vector<SplineTile>` | 待拟合参数子区及各自的范围和参考节点。 |
+| `p_chart` | 输入 | `const std::optional<AxialChart> &` | 轴向参数图，空值选择标准立方体球面参数图。 |
+| `p_options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
 
 **返回值**　`SplineFit`。双三次面片及独立验证采样点上的误差。
+
+#### 样条参数域与配点辅助函数
+
+##### `select_axial_chart`
+
+```cpp
+[[nodiscard]] static std::optional<AxialChart> select_axial_chart(const SurfaceSnapshot &p_geometry);
+```
+
+**功能**　根据参考节点二阶矩和两极支撑半径，选择适合节点分布的轴向参数图。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_geometry` | 输入 | `const SurfaceSnapshot &` | 参考节点及其支撑半径。 |
+
+**返回值**　`std::optional<AxialChart>`，轴向参数图或标准立方体球面图标记。
+
+##### `to_cube`
+
+```cpp
+[[nodiscard]] static Point3 to_cube(const Point3 &p_reference_point, const std::optional<AxialChart> &p_chart);
+```
+
+**功能**　将参考球方向转换为拟合所用的立方体表面坐标。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_reference_point` | 输入 | `const Point3 &` | 世界坐标系中的单位参考球方向。 |
+| `p_chart` | 输入 | `const std::optional<AxialChart> &` | 轴向参数图；空值选择标准立方体球面参数图。 |
+
+**返回值**　`Point3`，位于 `[-1,1]³` 边界上的坐标。
+
+##### `from_cube`
+
+```cpp
+[[nodiscard]] static Point3 from_cube(const Point3 &p_cube, const std::optional<AxialChart> &p_chart);
+```
+
+**功能**　将立方体表面坐标转换为参考球方向。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_cube` | 输入 | `const Point3 &` | 位于 `[-1,1]³` 边界上的坐标。 |
+| `p_chart` | 输入 | `const std::optional<AxialChart> &` | 轴向参数图；空值选择标准立方体球面参数图。 |
+
+**返回值**　`Point3`，参考球上的单位向量。
+
+##### `face_axes`
+
+```cpp
+[[nodiscard]] static std::array<int, 2> face_axes(Index p_face);
+```
+
+**功能**　确定根面的两个面内坐标轴及其正向顺序。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_face` | 输入 | `Index` | 按 +X、−X、+Y、−Y、+Z、−Z 排列的根面编号。 |
+
+**返回值**　`std::array<int,2>`，递增 U、V 对应的坐标轴编号。
+
+##### `cube_site`
+
+```cpp
+[[nodiscard]] static Point3 cube_site(Index p_face, double p_u_parameter, double p_v_parameter);
+```
+
+**功能**　将归一化根面参数嵌入立方体表面。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_face` | 输入 | `Index` | 根面编号。 |
+| `p_u_parameter` | 输入 | `double` | 根面 U 参数，范围 `[0,1]`。 |
+| `p_v_parameter` | 输入 | `double` | 根面 V 参数，范围 `[0,1]`。 |
+
+**返回值**　`Point3`，立方体表面坐标。
+
+##### `spline_sites`
+
+```cpp
+[[nodiscard]] static std::vector<double> spline_sites(std::span<const double> p_breaks);
+```
+
+**功能**　计算夹持三次 B 样条的 Greville 配点。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_breaks` | 输入 | `std::span<const double>` | 单参数轴的有序互异节点，包含区间首尾值。 |
+
+**返回值**　`std::vector<double>`，每个控制点对应一个配点参数。
+
+##### `interpolate_grid`
+
+```cpp
+[[nodiscard]] static std::vector<Point3> interpolate_grid(std::span<const double> p_u_breaks,
+                                                   std::span<const double> p_v_breaks,
+                                                   std::vector<Point3> p_samples);
+```
+
+**功能**　沿两个参数方向求解配点方程，生成双三次控制点阵。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_u_breaks` | 输入 | `std::span<const double>` | U 轴归一化互异节点。 |
+| `p_v_breaks` | 输入 | `std::span<const double>` | V 轴归一化互异节点。 |
+| `p_samples` | 输入 | `std::vector<Point3>` | 按值转移的物理采样网格，V 下标变化最快。 |
+
+**返回值**　`std::vector<Point3>`，按采样点阵顺序排列的样条控制点。
+
+##### `evaluate_patch`
+
+```cpp
+[[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, double p_u_parameter,
+                                             double p_v_parameter);
+```
+
+**功能**　在面片局部参数中计算位置与两个一阶切向量。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_patch` | 输入 | `const SplinePatch &` | 拟合面片及其两轴节点。 |
+| `p_u_parameter` | 输入 | `double` | 局部 U 参数。 |
+| `p_v_parameter` | 输入 | `double` | 局部 V 参数。 |
+
+**返回值**　`PatchEvaluation`，位置、U 切向量和 V 切向量。
+
+##### `spline_dot_product`
+
+```cpp
+[[nodiscard]] static double spline_dot_product(const Point3 &p_first_vector,
+                                                const Point3 &p_second_vector);
+```
+
+**功能**　按坐标轴顺序计算轴向参数图使用的向量内积。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_first_vector` | 输入 | `const Point3 &` | 第一个参考空间向量。 |
+| `p_second_vector` | 输入 | `const Point3 &` | 第二个参考空间向量。 |
+
+**返回值**　`double`，逐坐标乘积之和。
+
+##### `normalize_spline_direction`
+
+```cpp
+[[nodiscard]] static Point3 normalize_spline_direction(Point3 p_direction);
+```
+
+**功能**　按轴向样条参数图的范数计算顺序归一化方向。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_direction` | 输入 | `Point3` | 按值传入的非零参考空间方向。 |
+
+**返回值**　`Point3`，归一化方向。
+
+##### `spline_knot`
+
+```cpp
+[[nodiscard]] static double spline_knot(std::span<const double> p_breaks, int p_knot_index);
+```
+
+**功能**　从互异节点读取含重复端点的完整夹持三次节点向量。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_breaks` | 输入 | `std::span<const double>` | 单参数轴的有序互异节点，包含区间首尾值。 |
+| `p_knot_index` | 输入 | `int` | 完整节点向量中的节点编号。 |
+
+**返回值**　`double`，对应节点值。
+
+##### `evaluate_cubic_basis`
+
+```cpp
+[[nodiscard]] static CubicBasis evaluate_cubic_basis(std::span<const double> p_breaks,
+                                                     double p_parameter);
+```
+
+**功能**　通过 Cox–de Boor 递推计算四个活动三次基函数及其一阶导数。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_breaks` | 输入 | `std::span<const double>` | 单参数轴的有序互异节点，包含区间首尾值。 |
+| `p_parameter` | 输入 | `double` | 该参数轴上的归一化查询坐标。 |
+
+**返回值**　`CubicBasis`，首个活动基函数编号、四个基函数值及一阶导数。
+
+##### `solve_spline_axis`
+
+```cpp
+[[nodiscard]] static std::vector<Point3> solve_spline_axis(std::span<const double> p_breaks,
+                                                           std::vector<Point3> p_values,
+                                                           int p_stride, int p_lines);
+```
+
+**功能**　对一个参数轴分解带状配点矩阵，依次求解各条坐标线。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_breaks` | 输入 | `std::span<const double>` | 单参数轴的有序互异节点，包含区间首尾值。 |
+| `p_values` | 输入 | `std::vector<Point3>` | 按值转移的物理采样点阵。 |
+| `p_stride` | 输入 | `int` | 同一条线相邻采样点的存储间隔。 |
+| `p_lines` | 输入 | `int` | 共享配点矩阵的采样线数量。 |
+
+**返回值**　`std::vector<Point3>`，完成该轴求解的点阵。
+
+##### `split_strip`
+
+```cpp
+[[nodiscard]] static std::vector<SplineTile> split_strip(std::vector<SplineTile> p_tiles,
+                                                         int p_axis, double p_split_coordinate);
+```
+
+**功能**　沿公共立方体坐标切分经过该坐标的参数子区，维持相邻分片的共形分区。
+
+**访问级别**　`SurfaceReconstructor` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_tiles` | 输入 | `std::vector<SplineTile>` | 按值转移的当前参数子区。 |
+| `p_axis` | 输入 | `int` | 立方体坐标轴编号。 |
+| `p_split_coordinate` | 输入 | `double` | 范围 `[0,1]` 内的根面切分位置。 |
+
+**返回值**　`std::vector<SplineTile>`，各参考节点归属唯一子片的更新分区。
 
 <a id="type-detail-reconstruction"></a>
 
@@ -2395,8 +2659,8 @@ SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper)
 ```cpp
 struct Reconstruction
 {
-    SurfaceState candidate;
-    std::vector<Index> new_fixed_control_indices;
+    SurfaceState m_candidate;
+    std::vector<Index> m_new_fixed_control_indices;
 };
 ```
 
@@ -2404,316 +2668,801 @@ struct Reconstruction
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `candidate` | `SurfaceState` | 重建得到的候选状态。 |
-| `new_fixed_control_indices` | `std::vector<Index>` | 各固定控制点在候选网格中的索引，顺序与输入一致。 |
+| `m_candidate` | `SurfaceState` | 重建得到的候选状态。 |
+| `m_new_fixed_control_indices` | `std::vector<Index>` | 各固定控制点在候选网格中的索引，顺序与输入一致。 |
 
 <a id="type-detail-surfacereconstructor-smoothingpatch"></a>
 
-### `detail::SmoothingPatch`
+### 私有类型
 
-[头文件](../src/cpp/include/types/smoothing_patch.h)
+#### `SurfaceReconstructor::SmoothingPatch`
+
+[头文件](../src/cpp/include/detail/surface_reconstructor.h)
 
 ```cpp
 struct SmoothingPatch
 {
-    std::vector<Index> ids;
-    std::size_t active_count{};
-    std::vector<std::array<Index, 2>> edges;
-    std::vector<Triangle> faces;
-    std::vector<Index> source_faces;
-    double volume_budget6{};
+    std::vector<Index> m_vertex_indices;
+    std::size_t m_active_count{};
+    std::vector<std::array<Index, 2>> m_edges;
+    std::vector<Triangle> m_faces;
+    std::vector<Index> m_source_faces;
+    double m_volume_budget6{};
 };
 ```
+
+**访问级别**　`SurfaceReconstructor` 的私有（`private`）嵌套结构体。
 
 **功能**　记录分片的可移动种子、只读邻点、边、关联三角面和体积额度。
 
 <a id="type-detail-surfacereconstructor-splinetile"></a>
 
-### `detail::SplineTile`
+#### `SurfaceReconstructor::SplineTile`
 
-[头文件](../src/cpp/include/types/spline_tile.h)
+[头文件](../src/cpp/include/detail/surface_reconstructor.h)
 
 ```cpp
 struct SplineTile
 {
-    Index face{};
-    std::array<double, 4> bounds{};
-    std::vector<Point2> nodes;
+    Index m_face{};
+    std::array<double, 4> m_bounds{};
+    std::vector<Point2> m_nodes;
 };
 ```
 
+**访问级别**　`SurfaceReconstructor` 的私有（`private`）嵌套结构体。
+
 **功能**　记录根面上的 UV 子区及分配给它的参考球节点。
+
+#### `SurfaceReconstructor::CubicBasis`
+
+```cpp
+struct CubicBasis
+{
+    Index m_first;
+    std::array<double, 4> m_value;
+    std::array<double, 4> m_derivative;
+};
+```
+
+**访问级别**　`SurfaceReconstructor` 的私有（`private`）嵌套结构体。
+
+**功能**　记录查询参数所在区间的首个活动基函数索引及四个三次基函数的值和一阶导数。
+
+#### `SurfaceReconstructor::PatchEvaluation`
+
+```cpp
+struct PatchEvaluation
+{
+    Point3 m_position;
+    Point3 m_tangent_u;
+    Point3 m_tangent_v;
+};
+```
+
+**访问级别**　`SurfaceReconstructor` 的私有（`private`）嵌套结构体。
+
+**功能**　记录单个面片参数点的位置与沿 U、V 方向的切向量。
+
 
 <a id="section-symmetry"></a>
 
 <a id="type-detail-surfacesymmetry"></a>
 
-## `SurfaceSymmetry` · 镜面与旋转对称
+## `SurfaceSymmetry` · 对称处理
 
-[头文件](../src/cpp/include/detail/surface_symmetry.h)
-
-对称组件从曲面快照读取物理控制网格。切割以完整三角形为单位，保留侧使用原控制点。镜面操作反射半网格，沿两条边界环补三角带。旋转操作绕物理 Z 轴复制扇区，逐段缝合相邻边界链并封闭极区。两条路径均返回 [`SymmetricMesh`](#type-symmetricmesh)，供 `Surface` 预览或提交。
-
-
-<details>
-<summary>完整类声明</summary>
-
-```cpp
-class SurfaceSymmetry
-{
-public:
-    [[nodiscard]] SymmetricMesh mirror(const SurfaceSnapshot &source,
-                                       const SymmetryMirrorOptions &options) const;
-
-    [[nodiscard]] SymmetricMesh rotational(const SurfaceSnapshot &source,
-                                           const SymmetryRotationalOptions &options) const;
-
-private:
-
-    [[nodiscard]] static MirrorHalf extract_mirror_half(MeshView mesh, const SymmetryMirrorOptions &options);
-
-    [[nodiscard]] static SymmetricMesh reflect_and_stitch(const MirrorHalf &half,
-                                                          const SymmetryMirrorOptions &options);
-
-    [[nodiscard]] static RotationSector extract_rotation_sector(MeshView mesh,
-                                                                const SymmetryRotationalOptions &options);
-
-    [[nodiscard]] static SymmetricMesh rotate_and_stitch(const RotationSector &sector,
-                                                         const SymmetryRotationalOptions &options);
-};
-```
-
-</details>
+[头文件](../src/cpp/include/detail/surface_symmetry.h) · [实现](../src/cpp/src/detail/surface_symmetry.cpp)
 
 <a id="symmetry-public"></a>
 
 ### 公有接口
 
-| 成员函数 | 访问级别 | 用途 |
-| --- | --- | --- |
-| [`mirror`](#fn-cpgeo-detail-surfacesymmetry-mirror) | 公有（`public`） | 对保留半网格进行镜面反射。 |
-| [`rotational`](#fn-cpgeo-detail-surfacesymmetry-rotational) | 公有（`public`） | 绕物理 Z 轴重复一个基本扇区。 |
-
-#### 镜面裁切与拼合
-
-<a id="fn-cpgeo-detail-surfacesymmetry-mirror"></a>
-
-##### `mirror`
+#### `build_group`
 
 ```cpp
-[[nodiscard]] SymmetricMesh mirror(const SurfaceSnapshot &source,
-                                   const SymmetryMirrorOptions &options) const;
+[[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source, const SymmetryGroup &p_options) const;
 ```
 
-**功能**　对保留半网格进行镜面反射。
-
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　公有（`public`）。
+**功能**　对镜面、旋转和组合生成元求有限闭包。保留主区域的原控制点和完整三角形，按群元素复制。镜面两侧用三角带连接对应边，周期边界用有序边界链缝合，交汇处使用已有边界点封口。创建副本顶点的同时写入主点、目标点和变换编号。最终按固定前缀排列顶点，同步重编号三角面和对应三元组。输入固定点按 X 坐标排序，通过范围查找和三维距离核对验证固定轨道。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceSnapshot &` | 提供原物理控制网格的曲面快照。 |
-| `options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
+| `p_source` | 输入 | `const SurfaceSnapshot &` | 原物理曲面。 |
+| `p_options` | 输入 | `const SymmetryGroup &` | 生成元、主区域和固定点选项。 |
 
-**返回值**　`SymmetricMesh`。对称物理网格及成对的控制点索引。
-
-[MirrorHalf](#type-detail-surfacesymmetry-mirrorhalf)
-
-#### 旋转扇区与周期接缝
-
-<a id="fn-cpgeo-detail-surfacesymmetry-rotational"></a>
-
-##### `rotational`
-
-```cpp
-[[nodiscard]] SymmetricMesh rotational(const SurfaceSnapshot &source,
-                                       const SymmetryRotationalOptions &options) const;
-```
-
-**功能**　绕物理 Z 轴重复一个基本扇区。
-
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `source` | 输入 | `const SurfaceSnapshot &` | 提供原物理控制网格的曲面快照。 |
-| `options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
-
-**返回值**　`SymmetricMesh`。周期物理网格及各周期之间的控制点分组。
-
-[RotationSector](#type-detail-surfacesymmetry-rotationsector)
+**返回值**　`SymmetricMesh`，包含成果网格和共享变换表。
 
 <a id="symmetry-private"></a>
 
 ### 私有函数
 
-| 成员函数 | 访问级别 | 用途 |
+#### `planar_features`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<PlanarSeamFeature> planar_features(const TriangleMesh &p_mesh);
+```
+
+**功能**　从源面中提取至少四个三角面共同支撑的物理平面，供共面交口连接使用。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+
+**返回值**　`std::vector<PlanarSeamFeature>`，单位法向及平面偏移。
+
+#### `seam_conflict`（私有静态函数）
+
+```cpp
+[[nodiscard]] static SeamConflict seam_conflict(const TriangleMesh &p_mesh, std::span<const Triangle> p_triangles);
+```
+
+**功能**　定位候选片内首对相交三角面，并检查共享控制点的相交情况。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_triangles` | 输入 | `std::span<const Triangle>` | 待检查的候选三角面，采用网格控制点编号。 |
+
+**返回值**　`SeamConflict`，冲突面的局部编号；通过检查的结果包含两个无效编号。
+
+#### `stitching_context`（私有静态函数）
+
+```cpp
+[[nodiscard]] static StitchingContext stitching_context(const TriangleMesh &p_mesh, std::span<const Index> p_first,
+                                   std::span<const Index> p_second = {});
+```
+
+**功能**　按接缝边界的包围区域整理已有面的关联和碰撞范围，供同一局部求解复用。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_first` | 输入 | `std::span<const Index>` | 第一个面或第一侧有序边界，具体类型与函数声明一致。 |
+| `p_second` | 输入 | `std::span<const Index>` | 第二个面或第二侧有序边界；接缝上下文的空边界表示单侧输入。 |
+
+**返回值**　`StitchingContext`，边关联、候选源面编号及对应包围盒。
+
+#### `boundary_compatible`（私有静态函数）
+
+```cpp
+[[nodiscard]] static bool boundary_compatible(const TriangleMesh &p_mesh, const StitchingContext &p_context,
+                         const Triangle &p_triangle, const StitchingLimits &p_limits);
+```
+
+**功能**　检查候选三角面的正面积、已有边关联、绕序和局部几何相交。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_context` | 输入 | `const StitchingContext &` | 本次局部求解复用的边关联及相邻面范围。 |
+| `p_triangle` | 输入 | `const Triangle &` | 采用最终物理绕序的候选三角面。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
+
+**返回值**　`bool`，候选面连接的可行标记。
+
+#### `normal_transition_cost`（私有静态函数）
+
+```cpp
+[[nodiscard]] static double normal_transition_cost(const TriangleMesh &p_mesh, const Triangle &p_first,
+                              const Triangle &p_second, const StitchingLimits &p_limits);
+```
+
+**功能**　对相邻面法向与软目标的差距进行连续评分，近反折区域采用有限增强代价。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_first` | 输入 | `const Triangle &` | 第一个面或第一侧有序边界，具体类型与函数声明一致。 |
+| `p_second` | 输入 | `const Triangle &` | 第二个面或第二侧有序边界；接缝上下文的空边界表示单侧输入。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
+
+**返回值**　`double`，相邻面法向的软代价。
+
+#### `candidate_cost`（私有静态函数）
+
+```cpp
+[[nodiscard]] static double candidate_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
+                      const Triangle &p_triangle, const StitchingLimits &p_limits);
+```
+
+**功能**　组合物理形状、最小角及已有边两侧法向的软代价。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_context` | 输入 | `const StitchingContext &` | 本次局部求解复用的边关联及相邻面范围。 |
+| `p_triangle` | 输入 | `const Triangle &` | 采用最终物理绕序的候选三角面。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
+
+**返回值**　`double`，正面积候选面的累计代价；退化面对应无穷大。
+
+#### `stitch_strip_path`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<Triangle> stitch_strip_path(std::span<const Index> p_first,
+                                        std::span<const Index> p_second, const TriangleMesh &p_mesh,
+                                        const bool p_reverse, const StitchingLimits &p_limits);
+```
+
+**功能**　采用包含前驱面状态的动态规划搜索条带连接，并检查闭环法向与边关联。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_first` | 输入 | `std::span<const Index>` | 第一个面或第一侧有序边界，具体类型与函数声明一致。 |
+| `p_second` | 输入 | `std::span<const Index>` | 第二个面或第二侧有序边界；接缝上下文的空边界表示单侧输入。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_reverse` | 输入 | `const bool` | 反射副本的面绕序调整标记。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
+
+**返回值**　`std::vector<Triangle>`，条带的三角形连接。
+
+#### `stitch_small_disk`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<Triangle> stitch_small_disk(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
+                                        const StitchingLimits &p_limits,
+                                        const std::set<Triangle> &p_forbidden_triangles,
+                                        const StitchingContext &p_context);
+```
+
+**功能**　采用根三角形状态搜索小型圆盘连接，累计形状和相邻面法向代价。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_loop` | 输入 | `std::span<const Index>` | 按源面绕序排列的完整有序边界。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
+| `p_forbidden_triangles` | 输入 | `const std::set<Triangle> &` | 前序局部冲突排除的规范三角形编号集合。 |
+| `p_context` | 输入 | `const StitchingContext &` | 本次局部求解复用的边关联及相邻面范围。 |
+
+**返回值**　`std::vector<Triangle>`，沿原边界反向填补圆盘的三角形。
+
+#### `stitch_complete_loop`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<Triangle> stitch_complete_loop(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
+                                           const StitchingLimits &p_limits);
+```
+
+**功能**　对完整接缝边界进行区间动态规划，选择累计物理畸变代价最小的连接。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_loop` | 输入 | `std::span<const Index>` | 按源面绕序排列的完整有序边界。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
+
+**返回值**　`std::vector<Triangle>`，覆盖完整边界的三角形。
+
+#### `validate_seams`（私有静态函数）
+
+```cpp
+static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces,
+                    const StitchingLimits &p_limits);
+```
+
+**功能**　验收完成网格的闭合流形、连通性、源面前缀、新增面正面积及几何相交。
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
+| `p_preserved_faces` | 输入 | `const std::size_t` | 受保护的源面与固定连接前缀长度。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
+
+**异常**　`NumericalError` 表示候选连接的拓扑、面积或相交验收失败。
+
+#### `cutting_planes`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<CuttingPlane> cutting_planes(
+    std::span<const AffineTransform> p_group, const Point3 &p_center, const Point3 &p_direction);
+```
+
+**功能**　根据有限群 `p_group`、公共中心 `p_center` 和主区域内部方向 `p_direction` 构造有向边界平面。返回 `std::vector<CuttingPlane>`，其顺序对应各非恒等群元素。
+
+#### `active_boundaries`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<char> active_boundaries(
+    std::span<const CuttingPlane> p_planes, const Point3 &p_direction);
+```
+
+**功能**　在 `p_planes` 中识别主区域的实际边界，`p_direction` 为区域内部方向。返回 `std::vector<char>`，逐平面记录其边界标记。
+
+#### `cut_primary_region`（私有静态函数）
+
+```cpp
+[[nodiscard]] static CutRegion cut_primary_region(const TriangleMesh &p_mesh,
+    std::span<const double> p_clearance, double p_margin, double p_tolerance,
+    std::span<const Index> p_fixed_indices);
+```
+
+**访问级别**　私有（`private`）。
+
+**功能**　先按主区域半空间标记完整原面，再从保留区域的实际开放边界生长删除条带。距离较近的内部区域保持原面。条带扩展检查剩余顶点扇形、边界接触和固定点支撑，细颈处保留较窄条带。强制切割产生的多接口顶点作为交口保留，最终曲面的顶点扇形由完整接缝恢复。粗网格中的源边保留两侧接口来源，供镜面与旋转连接使用。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 闭合、有向原控制网格。 |
+| `p_clearance` | 输入 | `std::span<const double>` | 每个原控制点到主区域边界平面的最小有向距离，正值表示主区域内部。 |
+| `p_margin` | 输入 | `double` | 可选边界条带的目标宽度，单位沿用物理网格。 |
+| `p_tolerance` | 输入 | `double` | 切缝点的距离判定值。 |
+| `p_fixed_indices` | 输入 | `std::span<const Index>` | 原控制点编号，参与条带扩展的保留检查。 |
+
+**返回值**　`CutRegion`，包含完整面标记、使用中的控制点标记和有向边界来源。
+
+#### `parameterize_seam_disk`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<Point2> parameterize_seam_disk(std::span<const Point3> p_vertices,
+    std::span<const Index> p_boundary,
+    std::span<const Triangle> p_reference_triangles = {});
+```
+
+**访问级别**　私有（`private`）。
+
+**功能**　将普通条带局部片、Y 形交口、十字交口及多接口片作为圆盘参数化。边界按物理弧长分配到凸圆周。参考三角形分别通过共享边中点和重心分解成三个四边形参数块。块之间共用节点编号，公共边界坐标由一次计算确定。内部节点采用正单位弹簧权重，分别求解两个 harmonic 坐标；CG 残差目标为 `1e-12`，求解结束检查四边形的四个角向。重心、边中点和四边形连接仅供函数内部计算及校验。最终三角形采用真实控制点编号，物理坐标沿用输入。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_vertices` | 输入 | `std::span<const Point3>` | 物理控制点坐标，调用期间借用。 |
+| `p_boundary` | 输入 | `std::span<const Index>` | 单个圆盘的有序边界控制点，逐点唯一。 |
+| `p_reference_triangles` | 输入 | `std::span<const Triangle>` | 采用局部边界编号的圆盘参考剖分；空值采用有序扇形参考剖分。 |
+
+**返回值**　`std::vector<Point2>`，形状为 `[p_boundary.size(),2]`，按输入边界次序排列的 UV 坐标。
+
+**异常**　`NumericalError` 表示参考圆盘、harmonic 收敛或块方向检查失败。局部优化保留该片入场时的连接，候选构建阶段采用后续区域候选。
+
+#### `extract_patch`
+
+```cpp
+[[nodiscard]] SymmetryPatch extract_patch(const SurfaceSnapshot &p_source,
+    std::span<const AffineTransform> p_group, const Point3 &p_center, const Point3 &p_direction,
+    double p_spacing, double p_margin, std::span<const Index> p_fixed_indices) const;
+```
+
+**功能**　调用私有函数 `cut_primary_region` 进行面区域切割，保护内部小区域和细颈。按原舍弃面的来源标记接口所属的相邻群元素，保留多通路交口；同一条粗网格边的两侧接口采用各自的群标签。根据实际使用的面和接口整理控制点编号。
+
+| 参数 | C++ 类型 | 说明 |
 | --- | --- | --- |
-| [`extract_mirror_half`](#fn-cpgeo-detail-surfacesymmetry-extract-mirror-half) | 私有（`private`），静态（`static`） | 按镜面裁切物理网格。 |
-| [`reflect_and_stitch`](#fn-cpgeo-detail-surfacesymmetry-reflect-and-stitch) | 私有（`private`），静态（`static`） | 将保留侧与镜像侧沿接缝拼合，保持物理面绕序一致。 |
-| [`extract_rotation_sector`](#fn-cpgeo-detail-surfacesymmetry-extract-rotation-sector) | 私有（`private`），静态（`static`） | 提取一个基本旋转扇区。 |
-| [`rotate_and_stitch`](#fn-cpgeo-detail-surfacesymmetry-rotate-and-stitch) | 私有（`private`），静态（`static`） | 沿 Z 轴复制扇区并拼合相邻接缝，包括最后一个扇区与首扇区的接缝。 |
+| `p_source` | `const SurfaceSnapshot &` | 原曲面物理控制网格。 |
+| `p_group` | `std::span<const AffineTransform>` | 有限群变换，恒等变换位于首项。 |
+| `p_center` | `const Point3 &` | 群的公共中心。 |
+| `p_direction` | `const Point3 &` | 主区域的内部方向。 |
+| `p_spacing` | `double` | 标称物理点间距。 |
+| `p_margin` | `double` | 边界条带的目标宽度，局部拓扑保护决定实际宽度。 |
+| `p_fixed_indices` | `std::span<const Index>` | 原网格的固定点编号，缝外固定点参与保留。 |
 
-#### 镜面裁切与拼合
+**返回值**　`SymmetryPatch`，包含原控制点、完整原三角形、源编号及开放边界信息。
 
-<a id="fn-cpgeo-detail-surfacesymmetry-extract-mirror-half"></a>
-
-##### `extract_mirror_half`
+#### `minimum_assignment`（私有静态函数）
 
 ```cpp
-[[nodiscard]] static MirrorHalf extract_mirror_half(MeshView mesh, const SymmetryMirrorOptions &options);
+[[nodiscard]] static std::vector<Index> minimum_assignment(
+    std::span<const double> p_costs, std::size_t p_count);
 ```
 
-**功能**　以平均边长的 0.1 倍为初始切割间距，选取三个顶点均位于保留侧且超过间距的原始面。逐步缩小间距，直至保留网格具有一条简单边界环。
+**访问级别**　私有（`private`）。
 
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　私有（`private`），静态（`static`）。
+**功能**　采用增广路和行列势求解最小费用一一匹配，统一确定多条接缝通路的对应伙伴。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `mesh` | 输入 | `MeshView` | 物理空间三角网格的只读视图。 |
-| `options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
+| `p_costs` | 输入 | `std::span<const double>` | 按行存储的方阵 `[p_count,p_count]`，无穷大表示禁用的配对。 |
+| `p_count` | 输入 | `std::size_t` | 两侧接口数量。 |
 
-**返回值**　`MirrorHalf`。保留侧网格以及按局部顶点编号排列的有序边界环。
+**返回值**　`std::vector<Index>`，第 `i` 项为源接口 `i` 的目标接口编号。计算复杂度为 `O(p_count³)`。缺少完整有限费用匹配时抛出 `NumericalError`。
 
-<a id="fn-cpgeo-detail-surfacesymmetry-reflect-and-stitch"></a>
-
-##### `reflect_and_stitch`
+#### `pair_interfaces`（私有函数）
 
 ```cpp
-[[nodiscard]] static SymmetricMesh reflect_and_stitch(const MirrorHalf &half,
-                                                      const SymmetryMirrorOptions &options);
+[[nodiscard]] std::vector<SeamInterface> pair_interfaces(const SymmetryPatch &p_patch,
+    std::span<const AffineTransform> p_group, const TriangleMesh &p_mesh) const;
 ```
 
-**功能**　按原顶点顺序复制半网格并反射坐标，反转副本的三角形绕序。每条边界边与镜像边之间补两个三角形，随后优化翻边。
-
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　私有（`private`），静态（`static`）。
+**功能**　按群乘法确定相邻副本，按逆变换确定目标接口。镜面接口匹配同一条源边界的镜像；旋转接口匹配相邻扇区的逆向边界。180° 旋转采用旋转接口规则。各副本的三角形绕序依据变换行列式调整。多条边界通过最小费用一一匹配确定伙伴。闭环采用物理位置采样排序，每对接口保留最多三个相位；镜面同源闭环直接使用控制点对应相位。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `half` | 输入 | `const MirrorHalf &` | 保留侧的物理网格及其有序边界。 |
-| `options` | 输入 | `const SymmetryMirrorOptions &` | 基准镜面、物理偏移和保留侧。 |
+| `p_patch` | 输入 | `const SymmetryPatch &` | 主区域完整面、边界链及相邻群元素。 |
+| `p_group` | 输入 | `std::span<const AffineTransform>` | 有限群变换，恒等变换位于首项。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 副本原面、固定连接和已建立的共面交口。 |
 
-**返回值**　`SymmetricMesh`。闭合物理网格及镜面对称对应表。
+**返回值**　`std::vector<SeamInterface>`，每项表示唯一的一对接口及其有序相位候选。
 
-#### 旋转扇区与周期接缝
-
-<a id="fn-cpgeo-detail-surfacesymmetry-extract-rotation-sector"></a>
-
-##### `extract_rotation_sector`
+#### `stitch_disk_candidate`（私有静态函数）
 
 ```cpp
-[[nodiscard]] static RotationSector extract_rotation_sector(MeshView mesh,
-                                                            const SymmetryRotationalOptions &options);
+[[nodiscard]] static std::vector<Triangle> stitch_disk_candidate(
+    std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
+    std::span<const Triangle> p_reference_triangles = {});
 ```
 
-**功能**　按平均物理边长设置角度余量，比较多个起始角下由完整源三角形组成的连通扇区。优先考虑内部孔数量、两条边界链的节点数差及保留面积，利用旋转轴与源网格的交点确定两条链的端点。
-
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　私有（`private`），静态（`static`）。
+**功能**　在已验证的圆盘参数图上生成连接。最多 16 个边界点采用根三角形状态；较大圆盘采用区间费用表。候选重复占边或三维相交后，通过规范三角形键排除冲突并局部重求。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `mesh` | 输入 | `MeshView` | 物理空间三角网格的只读视图。 |
-| `options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
+| `p_loop` | 输入 | `std::span<const Index>` | 按已有面绕序排列的完整圆盘边界。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用现有物理控制点及已建立的连接。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 软角度目标、支撑平面及固定连接选项。 |
+| `p_reference_triangles` | 输入 | `std::span<const Triangle>` | 局部边界编号下的可选圆盘参考连接。 |
 
-**返回值**　`RotationSector`。扇区网格及其左右两条接缝的有序顶点索引。
+**返回值**　`std::vector<Triangle>`，按原边界绕序反向填补圆盘的真实控制点三角形。
 
-<a id="fn-cpgeo-detail-surfacesymmetry-rotate-and-stitch"></a>
-
-##### `rotate_and_stitch`
+#### `stitch_polygon`（私有静态函数）
 
 ```cpp
-[[nodiscard]] static SymmetricMesh rotate_and_stitch(const RotationSector &sector,
-                                                     const SymmetryRotationalOptions &options);
+[[nodiscard]] static std::vector<Triangle> stitch_polygon(
+    std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
+    std::span<const Triangle> p_reference_triangles = {});
 ```
 
-**功能**　按周期连续排列扇区副本，在每条右边界链与下一副本的左边界链之间添加三角带。缝合按相邻三角形的二面角与最小内角选择推进顺序，最后封闭极区并优化翻边。
-
-**所属类**　`cpgeo::detail::SurfaceSymmetry`。
-
-**访问级别**　私有（`private`），静态（`static`）。
+**功能**　组织单个圆盘的参数化及连接搜索。法向质量搜索的候选耗尽后，以形状主导评分恢复几何可行连接。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `sector` | 输入 | `const RotationSector &` | 含左右有序接缝的基本扇区。 |
-| `options` | 输入 | `const SymmetryRotationalOptions &` | 绕物理 Z 轴重复的周期数。 |
+| `p_loop` | 输入 | `std::span<const Index>` | 按已有面绕序排列的完整圆盘边界。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用现有物理控制点及已建立的连接。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 软角度目标、支撑平面及固定连接选项。 |
+| `p_reference_triangles` | 输入 | `std::span<const Triangle>` | 局部边界编号下的可选圆盘参考连接。 |
 
-**返回值**　`SymmetricMesh`。闭合的周期物理网格及控制点对应表。
+**返回值**　`std::vector<Triangle>`，通过局部拓扑与三维相交检查的圆盘连接。
 
-### `detail::MeshCut`
-
-[头文件](../src/cpp/include/types/mesh_cut.h)
+#### `stitch_rectangular_blocks`（私有静态函数）
 
 ```cpp
-struct MeshCut
+[[nodiscard]] static std::vector<Triangle> stitch_rectangular_blocks(std::span<const Index> p_first,
+                                                                     std::span<const Index> p_second,
+                                                                     const TriangleMesh &p_mesh,
+                                                                     const bool p_reverse,
+                                                                     const StitchingLimits &p_limits);
+```
+
+**功能**　沿两条接口边界建立对应锚点，按小矩形圆盘块依次求解。公共边界复用同一对真实控制点，局部失败处调整块宽。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_first` | 输入 | `std::span<const Index>` | 源侧有序边界。 |
+| `p_second` | 输入 | `std::span<const Index>` | 目标侧按反向边界遍历排列的控制点。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用现有物理控制点及已建立的连接。 |
+| `p_reverse` | 输入 | `const bool` | 反射副本的面绕序调整标记。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 软角度目标、支撑平面及固定连接选项。 |
+
+**返回值**　`std::vector<Triangle>`，覆盖两侧全部边界边的连接。
+
+#### `stitch_strip`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<Triangle> stitch_strip(std::span<const Index> p_first,
+                                                        std::span<const Index> p_second,
+                                                        const TriangleMesh &p_mesh,
+                                                        const bool p_reverse,
+                                                        const StitchingLimits &p_limits);
+```
+
+**功能**　组织普通条带、矩形分块及完整圆盘候选，共面端部采用区间 DP。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_first` | 输入 | `std::span<const Index>` | 源侧有序边界。 |
+| `p_second` | 输入 | `std::span<const Index>` | 目标侧按反向边界遍历排列的控制点。 |
+| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用现有物理控制点及已建立的连接。 |
+| `p_reverse` | 输入 | `const bool` | 反射副本的面绕序调整标记。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 软角度目标、支撑平面及固定连接选项。 |
+
+**返回值**　`std::vector<Triangle>`，当前接口的几何可行连接。
+
+#### `close_junctions`（私有静态函数）
+
+```cpp
+[[nodiscard]] static TriangleMesh close_junctions(TriangleMesh p_mesh, const SymmetryPatch &p_patch,
+                                                  std::span<const AffineTransform> p_group,
+                                                  const StitchingLimits &p_limits);
+```
+
+**功能**　在相邻条带建立后提取完整交口边界，统一处理镜面环配对和多接口圆盘填补，并检查闭合关联及球面拓扑的面数关系。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `TriangleMesh` | 现有物理控制点及已建立的连接；按值参数转移候选网格所有权。 |
+| `p_patch` | 输入 | `const SymmetryPatch &` | 源控制点及接口来源。 |
+| `p_group` | 输入 | `std::span<const AffineTransform>` | 恒等变换位于首项的有限群变换表。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 软角度目标、支撑平面及固定连接选项。 |
+
+**返回值**　`TriangleMesh`，含完整交口连接的候选网格。
+
+#### `optimize_network`（私有静态函数）
+
+```cpp
+[[nodiscard]] static TriangleMesh optimize_network(TriangleMesh p_mesh,
+                                                   const std::size_t p_preserved_faces,
+                                                   const StitchingLimits &p_limits);
+```
+
+**功能**　采用重叠圆盘片改善交口与相邻条带的共同连接。每片最多八个新增面，完成两轮质量优化，源面前缀及物理控制点保持输入值。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `TriangleMesh` | 现有物理控制点及已建立的连接；按值参数转移候选网格所有权。 |
+| `p_preserved_faces` | 输入 | `const std::size_t` | 受保护的源面及固定连接前缀长度。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 软角度目标、支撑平面及固定连接选项。 |
+
+**返回值**　`TriangleMesh`，局部优化后的候选连接。
+
+#### `triangulate_constrained`（私有静态函数）
+
+```cpp
+[[nodiscard]] static std::vector<Triangle> triangulate_constrained(
+    std::span<const Point2> p_points, std::span<const std::array<Index, 2>> p_segments);
+```
+
+**访问级别**　私有（`private`）。
+
+**功能**　先构造平面 Delaunay 剖分，再逐条插入约束边。约束上的中间控制点参与分段；穿越约束的三角形形成局部空腔，空腔两侧分别重剖分。已有约束边继续作为固定连接。方向与相交检查复用 `utils::planar_determinant` 的双精度乘积补偿。返回区域为输入点凸包，具体交口的面选择由接缝组件完成。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_points` | 输入 | `std::span<const Point2>` | 互异、有限的二维控制点，输出沿用输入编号。 |
+| `p_segments` | 输入 | `std::span<const std::array<Index,2>>` | 约束线段的两个端点编号。 |
+
+**返回值**　`std::vector<Triangle>`，逆时针三角形。输出采用原控制点；几何相交的约束抛出 `NumericalError`。
+
+#### `complete_planar_junctions`
+
+```cpp
+[[nodiscard]] static TriangleMesh complete_planar_junctions(TriangleMesh p_mesh,
+                                                            const StitchingLimits &p_limits);
+```
+
+**功能**　为受支撑平面上的多接口交口建立保留约束边的连接，再将选中的面附接到开放边界。
+
+**访问级别**　`SurfaceSymmetry` 的私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入 | `TriangleMesh` | 按值转移的副本原面和固定连接。 |
+| `p_limits` | 输入 | `const StitchingLimits &` | 源支撑平面及软三角形质量目标。 |
+
+**返回值**　`TriangleMesh`，原面与共面交口面组成的候选网格。
+
+#### `copy_and_stitch`
+
+```cpp
+[[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
+    std::span<const AffineTransform> p_group, const StitchingLimits &p_limits) const;
+```
+
+**功能**　复制主区域原控制点和完整原面，依据变换行列式设置绕序。对应表在创建副本顶点时写入。共面交口优先使用保留源边的约束剖分建立连接，再由 `pair_interfaces` 统一配对镜面、旋转和组合接口。
+
+接口控制点总数超过 256 的长条带按两侧控制点次序建立对应锚点，优先以六段锚点间隔组成矩形圆盘块，并在局部几何检查失败处调整块宽。每块通过 harmonic 图与区间 DP 求解，公共边界复用同一对真实控制点。条带采用动态规划生成初始网络。开放锯齿区域采用完整圆盘求解，较短的交口接口参与相邻条带建立后的完整交口组装。圆盘经私有函数 `parameterize_seam_disk` 分解为临时共享四边形块，再以真实边界控制点进行区间 DP。最多 16 个边界点的局部片使用根三角形状态，累计物理畸变和内部相邻法向代价。完整网络采用两轮重叠圆盘片优化，每片最多八个新增面，允许连接跨越初始条带与交口的分界。
+
+最小角和相邻法向目标采用有限软代价，基本形状代价为 `1/q²`，`q = 4√3 A / Σlᵢ²`。法向罚项在接近完全反折处连续增强。候选面检查原边关联、绕序、尺度相关正面积和三维相交。局部候选的重复用边与内部相交触发最多八次重求，排除项使用控制点编号的规范三角形键。局部法向评分的候选耗尽后，该片采用形状主导评分恢复几何可行连接，随后继续参与网络质量优化。最终验收包括闭合流形、连通性及新增面之间和新增面与保留面之间的相交检查。
+
+几何候选采用 `0.18、0.09、0、0.36、0.54` 倍间距的条带宽度；相同源控制点集合共用首次求解结果。跨切缝固定连接先参与复用候选，再参与重缝候选，固定坐标由两类候选共同保留。固定前缀和对应表在候选验收后统一重编号。
+
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_patch` | `const SymmetryPatch &` | 持有原网格连接的主区域。 |
+| `p_group` | `std::span<const AffineTransform>` | 各副本的变换，镜像副本调整面绕序。 |
+| `p_limits` | `const StitchingLimits &` | 本次缝合的软角度目标、支撑平面和固定连接选项。 |
+
+**返回值**　`SymmetricMesh`，含闭合的候选网格与复制时生成的对应表。
+
+### 私有类型
+
+<a id="type-cuttingplane"></a>
+
+#### `SurfaceSymmetry::CuttingPlane`
+
+[声明](../src/cpp/include/detail/surface_symmetry.h) · [实现](../src/cpp/src/detail/surface_symmetry.cpp)
+
+```cpp
+struct CuttingPlane
 {
-    TriangleMesh mesh;
-    std::vector<Index> source_indices;
-    std::vector<Index> local_indices;
+    Point3 m_normal{1., 0., 0.};
+    double m_offset = 0.;
+    [[nodiscard]] double signed_distance(const Point3 &p_point) const noexcept;
 };
 ```
 
-**功能**　保存由选定源三角形组成的紧凑网格及双向控制点索引。
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）内部结构。
+
+**功能**　表示物理空间中的有向切割平面，用于镜面、旋转和组合对称的主区域选取与切缝距离计算。平面方程为 `dot(m_normal, point) = m_offset`，正侧为保留侧。默认值表示通过原点、保留正 X 侧的 YZ 平面。
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `mesh` | `TriangleMesh` | 使用局部顶点编号的切割结果。 |
-| `source_indices` | `std::vector<Index>` | 按局部编号查询源控制点编号。 |
-| `local_indices` | `std::vector<Index>` | 按源编号查询局部编号，切割范围外取 `-1`。 |
+| `m_normal` | `Point3` | 指向保留侧的单位法向。 |
+| `m_offset` | `double` | 沿该法向的有符号物理偏移。反选保留侧时，同时取反法向和偏移。 |
 
-<a id="type-detail-surfacesymmetry-mirrorhalf"></a>
+| 公有成员函数 | 输入 | 返回值与功能 |
+| --- | --- | --- |
+| `signed_distance` | `const Point3 &p_point`，物理点坐标。 | `double`，点到切割平面的有符号距离，保留侧取正。 |
 
-### `detail::MirrorHalf`
+#### `SurfaceSymmetry::StitchingLimits`
 
-[头文件](../src/cpp/include/types/mirror_half.h)
+[头文件](../src/cpp/include/detail/surface_symmetry.h)
 
 ```cpp
-struct MirrorHalf
+struct StitchingLimits
 {
-    TriangleMesh mesh;
-    std::vector<Index> boundary_loop;
+    double m_minimum_angle = 0.;
+    double m_normal_cosine = -1.;
+    std::vector<PlanarSeamFeature> m_planar_features;
+    bool m_preserve_fixed_connectivity = true;
 };
 ```
 
-**功能**　对称组件的内部裁切结果，记录镜面保留侧。
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
 
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `mesh` | `TriangleMesh` | 本结果拥有的物理三角网格。 |
-| `boundary_loop` | `std::vector<Index>` | 保留半网格的有序边界环，采用局部顶点索引。 |
+**功能**　持有缝合过程的软质量目标、共面交口支撑平面和固定连接选项。`m_minimum_angle` 使用弧度，`m_normal_cosine` 保存目标法向夹角的余弦。`m_planar_features` 用于共面交口的约束剖分；参考约束冲突或支撑区域退化成线段时，空间接缝求解继续承担该区域的连接。`m_preserve_fixed_connectivity` 控制跨切缝固定面连接的复用。
 
-<a id="type-detail-surfacesymmetry-rotationsector"></a>
+#### `SurfaceSymmetry::StitchingContext`
 
-### `detail::RotationSector`
-
-[头文件](../src/cpp/include/types/rotation_sector.h)
+[头文件](../src/cpp/include/detail/surface_symmetry.h)
 
 ```cpp
-struct RotationSector
+struct StitchingContext
 {
-    TriangleMesh mesh;
-    std::vector<Index> left_seam;
-    std::vector<Index> right_seam;
-    double mean_edge_length = 0;
+    std::map<std::pair<Index, Index>, std::vector<Index>> m_incident_faces;
+    std::vector<Index> m_face_indices;
+    std::vector<std::array<double, 6>> m_face_bounds;
 };
 ```
 
-**功能**　对称组件的私有单周期扇区，包含两条有序接缝。
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
 
-| 字段 | C++ 类型 | 含义与约定 |
+**功能**　为单个条带或开放边界的动态规划保存局部边关联表及碰撞候选。查询包围盒覆盖两侧全部候选控制点。组件先筛选包围盒相交的已有面，再建立这些面的边关联表；面编号继续采用原网格编号。候选边位于查询包围盒内，其全部已有相邻面参与局部建表，因此保留边关联数、绕序及法向评分。小圆盘 DP 复用调用方准备的同一份上下文。条带候选的几何检查与分值按网格状态懒缓存，在首片状态和局部修复之间复用。缓存生命周期限定于单次、几何及评分参数固定的求解。完整边界的区间 DP 按区间宽度分层，同层各行写入独立费用和分割位置，层间同步后读取较短区间结果。OpenMP 构建按库级线程预算执行大边界并行，小边界和嵌套并行调用采用单线程；每个计算单元保留原分割点遍历顺序。
+
+| 字段 | C++ 类型 | 说明 |
 | --- | --- | --- |
-| `mesh` | `TriangleMesh` | 本结果拥有的物理三角网格。 |
-| `left_seam` | `std::vector<Index>` | 扇区左接缝顶点的有序局部索引。 |
-| `right_seam` | `std::vector<Index>` | 扇区右接缝顶点的有序局部索引。 |
-| `mean_edge_length` | `double` | 完整源网格的平均物理边长，用于极区封口。 |
+| `m_incident_faces` | `std::map<std::pair<Index, Index>, std::vector<Index>>` | 局部已有面的无向边端点编号及原网格相邻面编号。 |
+| `m_face_indices` | `std::vector<Index>` | 包围盒与当前缝合区域重叠的已有面编号。 |
+| `m_face_bounds` | `std::vector<std::array<double,6>>` | 与候选面编号一一对应的包围盒，每项依次保存最小 X/Y/Z 和最大 X/Y/Z。 |
+
+#### `SurfaceSymmetry::PlanarSeamFeature`
+
+[头文件](../src/cpp/include/detail/surface_symmetry.h)
+
+```cpp
+struct PlanarSeamFeature
+{
+    Point3 m_normal{};
+    double m_offset = 0.;
+};
+```
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
+
+**功能**　记录至少四个共面原三角形构成的支撑平面，供交口初始约束剖分使用。
+
+| 字段 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `m_normal` | `Point3` | 平面的有向单位法向。 |
+| `m_offset` | `double` | 平面方程 `dot(m_normal, point) = m_offset` 的常数项，单位沿用模型。 |
+
+<a id="type-symmetrypatch"></a>
+
+#### `SurfaceSymmetry::SymmetryPatch`
+
+[头文件](../src/cpp/include/detail/surface_symmetry.h)
+
+```cpp
+struct SymmetryPatch
+{
+    TriangleMesh m_mesh;
+    std::vector<Index> m_source_indices;
+    std::vector<Triangle> m_fixed_triangles;
+    std::vector<std::array<Index, 3>> m_boundary_edges;
+    std::vector<std::array<Index, 2>> m_corner_neighbors;
+};
+```
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
+
+**功能**　持有主区域的原网格拓扑与边界信息。
+
+| 字段 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `m_mesh` | `TriangleMesh` | 主区域原控制点和完整原面。 |
+| `m_source_indices` | `std::vector<Index>` | 主区域顶点对应的源控制点编号。 |
+| `m_fixed_triangles` | `std::vector<Triangle>` | 已完整对称的输入固定面跨切缝时优先复用的连接，采用确定的副本编号。 |
+| `m_boundary_edges` | `std::vector<std::array<Index,3>>` | 有向边起点、终点、相邻群元素编号。 |
+| `m_corner_neighbors` | `std::vector<std::array<Index,2>>` | 原顶点邻域到达切割边界的记录，包含主顶点编号与相邻群元素编号。 |
+
+<a id="type-cutregion"></a>
+
+#### `SurfaceSymmetry::CutRegion`
+
+[头文件](../src/cpp/include/detail/surface_symmetry.h)
+
+```cpp
+struct CutRegion
+{
+    std::vector<char> m_retained_faces;
+    std::vector<char> m_retained_vertices;
+    std::vector<std::array<Index, 3>> m_boundary_edges;
+};
+```
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
+
+**功能**　保存面区域切割结果。
+
+| 字段 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `m_retained_faces` | `std::vector<char>` | 按原三角形顺序记录完整面的保留标记。 |
+| `m_retained_vertices` | `std::vector<char>` | 按原控制点顺序记录面和接口使用的顶点。 |
+| `m_boundary_edges` | `std::vector<std::array<Index,3>>` | 舍弃面绕序中的边起点、边终点及对角顶点，均采用原编号。 |
+
+<a id="type-seaminterface"></a>
+
+#### `SurfaceSymmetry::SeamInterface`
+
+[头文件](../src/cpp/include/detail/surface_symmetry.h)
+
+```cpp
+struct SeamInterface
+{
+    Index m_source_copy = -1;
+    Index m_target_copy = -1;
+    Index m_source_neighbor = -1;
+    Index m_target_neighbor = -1;
+    bool m_reverse_faces = false;
+    std::vector<Index> m_first_chain;
+    std::vector<std::vector<Index>> m_second_candidates;
+};
+```
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
+
+**功能**　记录有限对称群下成对接缝的有序边界、逆变换标签及相位候选。
+
+| 字段 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `m_source_copy`、`m_target_copy` | `Index` | 相邻两片的群元素编号。 |
+| `m_source_neighbor`、`m_target_neighbor` | `Index` | 源侧相对变换和目标侧逆变换编号。 |
+| `m_reverse_faces` | `bool` | 源副本的反射绕序标记。 |
+| `m_first_chain` | `std::vector<Index>` | 第一条有序边界，采用复制后的控制点编号。 |
+| `m_second_candidates` | `std::vector<std::vector<Index>>` | 目标边界的有序相位候选，最多三项；闭环重复首点表示闭合。 |
+
+<a id="type-seamconflict"></a>
+
+#### `SurfaceSymmetry::SeamConflict`
+
+[头文件](../src/cpp/include/detail/surface_symmetry.h)
+
+```cpp
+struct SeamConflict
+{
+    Index m_first_face = -1;
+    Index m_second_face = -1;
+};
+```
+
+**访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
+
+**功能**　保存局部候选中重复占边、绕序冲突或三维内部相交的两个面位置。有效候选的两个字段取 `-1`。冲突面按物理代价选择局部排除项，随后重新运行该片的 DP。
+
 
 <a id="section-search"></a>
 
@@ -2728,8 +3477,8 @@ struct RotationSector
 ```cpp
 struct SurfaceState
 {
-    SurfaceSnapshot geometry;
-    SupportIndex support_index;
+    SurfaceSnapshot m_geometry;
+    SupportIndex m_support_index;
 };
 ```
 
@@ -2737,8 +3486,8 @@ struct SurfaceState
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `geometry` | `SurfaceSnapshot` | 一版曲面的几何快照。 |
-| `support_index` | `SupportIndex` | 与当前参考节点及支撑半径配套的搜索索引。 |
+| `m_geometry` | `SurfaceSnapshot` | 一版曲面的几何快照。 |
+| `m_support_index` | `SupportIndex` | 与当前参考节点及支撑半径配套的搜索索引。 |
 
 <a id="type-detail-supportindex"></a>
 
@@ -2753,7 +3502,7 @@ struct SurfaceState
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `impl_` | `std::unique_ptr<SupportIndexImpl>` | 独占持有私有实现对象。 |
+| `m_impl` | `std::unique_ptr<SupportIndexImpl>` | 独占持有私有实现对象。 |
 
 <details>
 <summary>完整类声明</summary>
@@ -2762,18 +3511,34 @@ struct SurfaceState
 class SupportIndex
 {
 public:
-    SupportIndex(std::span<const Point3> reference_nodes, std::span<const double> thresholds);
+    SupportIndex(std::span<const Point3> p_reference_nodes, std::span<const double> p_thresholds);
 
     ~SupportIndex();
 
-    SupportIndex(SupportIndex &&other) noexcept;
+    SupportIndex(SupportIndex &&p_other) noexcept;
 
-    SupportIndex &operator=(SupportIndex &&other) noexcept;
+    SupportIndex &operator=(SupportIndex &&p_other) noexcept;
 
-    [[nodiscard]] std::vector<Index> candidates(const Point3 &reference_point) const;
+    [[nodiscard]] std::vector<Index> candidates(const Point3 &p_reference_point) const;
 
 private:
-    std::unique_ptr<SupportIndexImpl> impl_;
+    struct SupportCell
+    {
+        std::size_t m_first_child = 0;
+        std::size_t m_begin = 0;
+        std::size_t m_end = 0;
+    };
+
+    struct SupportIndexImpl
+    {
+        std::vector<Point3> m_nodes;
+        std::vector<double> m_radii;
+        std::vector<double> m_squared_radii;
+        std::vector<SupportCell> m_cells;
+        std::vector<Index> m_leaf_indices;
+    };
+
+    std::unique_ptr<SupportIndexImpl> m_impl;
 };
 ```
 
@@ -2796,7 +3561,7 @@ private:
 ##### `SupportIndex`
 
 ```cpp
-SupportIndex(std::span<const Point3> reference_nodes, std::span<const double> thresholds);
+SupportIndex(std::span<const Point3> p_reference_nodes, std::span<const double> p_thresholds);
 ```
 
 **功能**　根据参考球节点及支撑半径建立独立持有的搜索索引。
@@ -2807,8 +3572,8 @@ SupportIndex(std::span<const Point3> reference_nodes, std::span<const double> th
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_nodes` | 输入 | `std::span<const Point3>` | 与控制点逐一对应的单位参考球节点。 |
-| `thresholds` | 输入 | `std::span<const double>` | 按节点排列的支撑半径，采用单位球弦长。 |
+| `p_reference_nodes` | 输入 | `std::span<const Point3>` | 与控制点逐一对应的单位参考球节点。 |
+| `p_thresholds` | 输入 | `std::span<const double>` | 按节点排列的支撑半径，采用单位球弦长。 |
 
 **返回值**　构造函数，结果为当前实例。
 
@@ -2835,7 +3600,7 @@ SupportIndex(std::span<const Point3> reference_nodes, std::span<const double> th
 ##### `SupportIndex（移动构造）`
 
 ```cpp
-SupportIndex(SupportIndex &&other) noexcept;
+SupportIndex(SupportIndex &&p_other) noexcept;
 ```
 
 **功能**　从源索引转移加速结构的所有权。
@@ -2846,7 +3611,7 @@ SupportIndex(SupportIndex &&other) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `other` | 输入 | `SupportIndex &&` | 提供加速结构的源索引，所有权转入当前实例。 |
+| `p_other` | 输入 | `SupportIndex &&` | 提供加速结构的源索引，所有权转入当前实例。 |
 
 **返回值**　移动构造函数，结果为当前实例。
 
@@ -2855,7 +3620,7 @@ SupportIndex(SupportIndex &&other) noexcept;
 ##### `operator=`
 
 ```cpp
-SupportIndex &operator=(SupportIndex &&other) noexcept;
+SupportIndex &operator=(SupportIndex &&p_other) noexcept;
 ```
 
 **功能**　将源索引的加速结构转移给当前索引。
@@ -2866,7 +3631,7 @@ SupportIndex &operator=(SupportIndex &&other) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `other` | 输入 | `SupportIndex &&` | 提供加速结构的源索引，所有权转入当前实例。 |
+| `p_other` | 输入 | `SupportIndex &&` | 提供加速结构的源索引，所有权转入当前实例。 |
 
 **返回值**　`SupportIndex &`。完成所有权转移后的当前索引引用。
 
@@ -2875,7 +3640,7 @@ SupportIndex &operator=(SupportIndex &&other) noexcept;
 ##### `candidates`
 
 ```cpp
-[[nodiscard]] std::vector<Index> candidates(const Point3 &reference_point) const;
+[[nodiscard]] std::vector<Index> candidates(const Point3 &p_reference_point) const;
 ```
 
 **功能**　查询一个单位球点所在区域的候选控制节点。
@@ -2886,57 +3651,63 @@ SupportIndex &operator=(SupportIndex &&other) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_point` | 输入 | `const Point3 &` | 单位参考球上的一个查询方向。 |
+| `p_reference_point` | 输入 | `const Point3 &` | 单位参考球上的一个查询方向。 |
 
 **返回值**　`std::vector<Index>`。独立持有的候选索引列表，多次并发查询各自拥有结果。
 
 <a id="ref-detail-support-index-impl"></a>
 
-### `detail::SupportIndexImpl`
+### 私有类型
 
-[头文件](../src/cpp/include/types/support_index_impl.h)
+#### `SupportIndex::SupportIndexImpl`
+
+[头文件](../src/cpp/include/detail/support_index.h)
 
 ```cpp
 struct SupportIndexImpl
 {
-    std::vector<Point3> nodes;
-    std::vector<double> radii;
-    std::vector<double> squared_radii;
-    std::vector<SupportCell> cells;
-    std::vector<Index> leaf_indices;
+    std::vector<Point3> m_nodes;
+    std::vector<double> m_radii;
+    std::vector<double> m_squared_radii;
+    std::vector<SupportCell> m_cells;
+    std::vector<Index> m_leaf_indices;
 };
 ```
+
+**访问级别**　`SupportIndex` 的私有（`private`）嵌套结构体。
 
 **功能**　保存一版参考参数化的八叉树。构建时将支撑球登记到与其相交的子块，点查询沿一条路径进入叶块。叶块中的控制点按原编号排列，该顺序用于位置、权重和导数的累加。划分深度和索引复制总量设有上限。
 
 | 字段 | 作用 |
 | --- | --- |
-| `nodes`、`radii` | 参考节点及弦长支撑半径，按控制点编号排列。 |
-| `squared_radii` | 平方距离筛选使用的半径平方。支撑边界附近使用弦长与原半径作严格比较。 |
-| `cells` | 根块及按八个一组连续存储的子块。 |
-| `leaf_indices` | 各叶块的候选控制点编号，按块连续存储。 |
+| `m_nodes`、`m_radii` | 参考节点及弦长支撑半径，按控制点编号排列。 |
+| `m_squared_radii` | 平方距离筛选使用的半径平方。支撑边界附近使用弦长与原半径作严格比较。 |
+| `m_cells` | 根块及按八个一组连续存储的子块。 |
+| `m_leaf_indices` | 各叶块的候选控制点编号，按块连续存储。 |
 
 <a id="type-detail-supportcell"></a>
 
-### `detail::SupportCell`
+#### `SupportIndex::SupportCell`
 
-[头文件](../src/cpp/include/types/support_cell.h)
+[头文件](../src/cpp/include/detail/support_index.h)
 
 ```cpp
 struct SupportCell
 {
-    std::size_t first_child = 0;
-    std::size_t begin = 0;
-    std::size_t end = 0;
+    std::size_t m_first_child = 0;
+    std::size_t m_begin = 0;
+    std::size_t m_end = 0;
 };
 ```
+
+**访问级别**　`SupportIndex` 的私有（`private`）嵌套结构体。
 
 **功能**　记录一个八叉树块的子块或叶块索引区间。
 
 | 字段 | 作用 |
 | --- | --- |
-| `first_child` | 分支的第一个子块编号，零表示叶块。 |
-| `begin`、`end` | 叶块在 `leaf_indices` 中的半开区间。 |
+| `m_first_child` | 分支的第一个子块编号，零表示叶块。 |
+| `m_begin`、`m_end` | 叶块在 `m_leaf_indices` 中的半开区间。 |
 
 <a id="section-utils"></a>
 
@@ -2962,14 +3733,14 @@ struct SupportCell
 #### `set_max_threads`
 
 ```cpp
-void set_max_threads(std::size_t max_threads) noexcept;
+void set_max_threads(std::size_t p_max_threads) noexcept;
 ```
 
 **功能**　设置所有曲面共享的线程上限。每次并行操作在入口读取一次配置，将本次预算分配给子任务。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `max_threads` | 输入 | `std::size_t` | 0 表示运行时默认值，1 表示串行，大于 1 表示单次操作的线程数上限，含调用线程。 |
+| `p_max_threads` | 输入 | `std::size_t` | 0 表示运行时默认值，1 表示串行，大于 1 表示单次操作的线程数上限，含调用线程。 |
 
 **返回值**　`void`。
 
@@ -3008,7 +3779,7 @@ void set_max_threads(std::size_t max_threads) noexcept;
 #### `reference_to_uv`
 
 ```cpp
-[[nodiscard]] std::vector<Point2> reference_to_uv(std::span<const Point3> reference_points);
+[[nodiscard]] std::vector<Point2> reference_to_uv(std::span<const Point3> p_reference_points);
 ```
 
 **功能**　用 (2x,2y)/(1−z) 将单位球点投影到固定 UV 参数图。
@@ -3017,7 +3788,7 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。 |
 
 **返回值**　`std::vector<Point2>`。按查询顺序排列的 UV 坐标 `[N,2]`。
 
@@ -3028,8 +3799,8 @@ void set_max_threads(std::size_t max_threads) noexcept;
 #### `uv_to_reference`
 
 ```cpp
-[[nodiscard]] EvaluationResult uv_to_reference(std::span<const Point2> uv_points,
-                                               EvaluationOrder order = EvaluationOrder::position);
+[[nodiscard]] EvaluationResult uv_to_reference(std::span<const Point2> p_uv_points,
+                                               EvaluationOrder p_order = EvaluationOrder::position);
 ```
 
 **功能**　从固定 UV 参数图提升到参考球，并计算指定阶次的导数。
@@ -3038,8 +3809,8 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的查询点 `[N,2]`，分量依次为 u、v。 |
-| `order` | 输入 | `EvaluationOrder` | 最高导数阶数，返回零阶至该阶的全部结果。 |
+| `p_uv_points` | 输入 | `std::span<const Point2>` | 固定参数图上的查询点 `[N,2]`，分量依次为 u、v。 |
+| `p_order` | 输入 | `EvaluationOrder` | 最高导数阶数，返回零阶至该阶的全部结果。 |
 
 **返回值**　`EvaluationResult`。参考球位置及截至指定阶数的导数。省略的导数对应空数组。
 
@@ -3054,8 +3825,8 @@ void set_max_threads(std::size_t max_threads) noexcept;
 #### `conjugate_gradient`
 
 ```cpp
-[[nodiscard]] CgResult conjugate_gradient(CsrMatrixView matrix, std::span<const double> rhs,
-                                          const CgOptions &options);
+[[nodiscard]] CgResult conjugate_gradient(CsrMatrixView p_matrix, std::span<const double> p_right_hand_side,
+                                          const CgOptions &p_options);
 ```
 
 **功能**　从零初值用共轭梯度法求解 CSR 方程组 Ax=b。
@@ -3064,9 +3835,9 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `matrix` | 输入 | `CsrMatrixView` | 对称正定系数方阵的 CSR 视图。 |
-| `rhs` | 输入 | `std::span<const double>` | 右端向量，每个矩阵行对应一个分量。 |
-| `options` | 输入 | `const CgOptions &` | 绝对残差容限、曲率阈值和迭代上限。 |
+| `p_matrix` | 输入 | `CsrMatrixView` | 对称正定系数方阵的 CSR 视图。 |
+| `p_right_hand_side` | 输入 | `std::span<const double>` | 右端向量，每个矩阵行对应一个分量。 |
+| `p_options` | 输入 | `const CgOptions &` | 绝对残差容限、曲率阈值和迭代上限。 |
 
 **返回值**　`CgResult`。停止原因及最后一个有限迭代解，到达迭代上限或发生数值中断时仍返回该解。
 
@@ -3076,30 +3847,12 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 [头文件](../src/cpp/include/utils/sphere_frame.h)
 
-<a id="fn-cpgeo-utils-choose-patch-frame"></a>
-
-#### `choose_patch_frame`
-
-```cpp
-[[nodiscard]] SphereFrame choose_patch_frame(std::span<const Point3> movable_vertices);
-```
-
-**功能**　为分片选择局部球极投影标架。
-
-**作用域**　`cpgeo::utils`，命名空间函数。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `movable_vertices` | 输入 | `std::span<const Point3>` | 参与局部优化的参考球顶点。 |
-
-**返回值**　`SphereFrame`。正交标架，极点选在远离活动顶点的位置。
-
 <a id="fn-cpgeo-utils-project-to-chart"></a>
 
 #### `project_to_chart`
 
 ```cpp
-[[nodiscard]] Point2 project_to_chart(const Point3 &point, const SphereFrame &frame);
+[[nodiscard]] Point2 project_to_chart(const Point3 &p_point, const SphereFrame &p_frame);
 ```
 
 **功能**　将单位球方向投影到指定的局部球极参数图。
@@ -3108,8 +3861,8 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `point` | 输入 | `const Point3 &` | 用于局部投影的单位向量，取值范围为投影极点以外的参考球点。 |
-| `frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
+| `p_point` | 输入 | `const Point3 &` | 用于局部投影的单位向量，取值范围为投影极点以外的参考球点。 |
+| `p_frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
 
 **返回值**　`Point2`。沿第一和第二切向基的两个图坐标。
 
@@ -3118,7 +3871,7 @@ void set_max_threads(std::size_t max_threads) noexcept;
 #### `lift_from_chart`
 
 ```cpp
-[[nodiscard]] Point3 lift_from_chart(const Point2 &uv, const SphereFrame &frame);
+[[nodiscard]] Point3 lift_from_chart(const Point2 &p_chart_coordinates, const SphereFrame &p_frame);
 ```
 
 **功能**　将局部球极参数图中的点提升到参考球。
@@ -3127,8 +3880,8 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `uv` | 输入 | `const Point2 &` | 给定标架下的一对局部 UV 坐标。 |
-| `frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
+| `p_chart_coordinates` | 输入 | `const Point2 &` | 给定标架下的一对局部 UV 坐标。 |
+| `p_frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
 
 **返回值**　`Point3`。参考球坐标系中的单位向量。
 
@@ -3138,21 +3891,40 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 [头文件](../src/cpp/include/utils/triangulation.h)
 
-<a id="fn-cpgeo-utils-triangulate-delaunay"></a>
-
-#### `triangulate_delaunay`
+#### `planar_determinant`
 
 ```cpp
-[[nodiscard]] std::vector<Triangle> triangulate_delaunay(std::span<const Point2> points);
+[[nodiscard]] double planar_determinant(Point2 p_first_point, Point2 p_second_point,
+                                      Point2 p_third_point);
 ```
 
-**功能**　对平面点集进行 Delaunay 三角剖分。
+**功能**　计算二维三角形的有向面积行列式，供 Delaunay 剖分和对称接缝约束剖分共同使用。坐标差和结果采用 `double`，行列式的两个乘积通过 `std::fma` 补偿乘法舍入误差。
 
 **作用域**　`cpgeo::utils`，命名空间函数。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `points` | 输入 | `std::span<const Point2>` | 平面上的顶点序列，输入顺序对应结果的顶点索引。 |
+| `p_first_point` | 输入 | `Point2` | 三角形第一个二维顶点。 |
+| `p_second_point` | 输入 | `Point2` | 三角形第二个二维顶点。 |
+| `p_third_point` | 输入 | `Point2` | 三角形第三个二维顶点。 |
+
+**返回值**　`double`，三角形有向面积两倍的双精度近似值；正值表示逆时针，负值表示顺时针，零表示计算结果共线。
+
+<a id="fn-cpgeo-utils-triangulate-delaunay"></a>
+
+#### `triangulate_delaunay`
+
+```cpp
+[[nodiscard]] std::vector<Triangle> triangulate_delaunay(std::span<const Point2> p_points);
+```
+
+**功能**　对平面点集进行 Delaunay 三角剖分。坐标按最大绝对分量归一化，所有计算采用 `double`。方向判定复用 `planar_determinant`，圆内判定采用 `std::fma` 乘积补偿。圆内行列式的容差取各项绝对值上界之和的 `64 × std::numeric_limits<double>::epsilon()`；容差范围内按共圆处理，将对应三角形纳入本次插入空腔。该规则允许近共圆四边形采用等价对角线。
+
+**作用域**　`cpgeo::utils`，命名空间函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_points` | 输入 | `std::span<const Point2>` | 平面上的顶点序列，输入顺序对应结果的顶点索引。 |
 
 **返回值**　`std::vector<Triangle>`。逆时针有向三角面，索引引用原平面点集。
 
@@ -3161,7 +3933,7 @@ void set_max_threads(std::size_t max_threads) noexcept;
 #### `triangulate_unit_sphere`
 
 ```cpp
-[[nodiscard]] std::vector<Triangle> triangulate_unit_sphere(std::span<const Point3> reference_points);
+[[nodiscard]] std::vector<Triangle> triangulate_unit_sphere(std::span<const Point3> p_reference_points);
 ```
 
 **功能**　为给定的互异单位球点建立闭合三角剖分。
@@ -3170,7 +3942,7 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_points` | 输入 | `std::span<const Point3>` | 待剖分的单位球点集，顺序决定结果使用的顶点索引。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 待剖分的单位球点集，顺序决定结果使用的顶点索引。 |
 
 **返回值**　`std::vector<Triangle>`。朝向球外的三角面。每个输入点都以原索引出现在剖分中。
 
@@ -3179,8 +3951,9 @@ void set_max_threads(std::size_t max_threads) noexcept;
 #### `optimize_edge_flips`
 
 ```cpp
-[[nodiscard]] HalfEdgeMesh optimize_edge_flips(std::span<const Point3> vertices, HalfEdgeMesh topology,
-                                               std::size_t max_iterations, std::span<const Point3> reference_points = {});
+[[nodiscard]] HalfEdgeMesh optimize_edge_flips(std::span<const Point3> p_vertices, HalfEdgeMesh p_topology,
+                                               std::size_t p_max_iterations, std::span<const Point3> p_reference_points = {},
+                                               std::size_t p_fixed_count = 0);
 ```
 
 **功能**　通过翻转内部边改善三角形质量。传入参考球坐标时校验替换面的参考绕序。
@@ -3189,14 +3962,15 @@ void set_max_threads(std::size_t max_threads) noexcept;
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `vertices` | 输入 | `std::span<const Point3>` | 计算三角形质量所用的顶点坐标。 |
-| `topology` | 输入 | `HalfEdgeMesh` | 按值传入的半边拓扑，供局部翻边更新。 |
-| `max_iterations` | 输入 | `std::size_t` | 翻边迭代上限。 |
-| `reference_points` | 输入 | `std::span<const Point3>` | 与物理顶点逐一对应的可选参考球坐标，用于校验新面绕序。 |
+| `p_vertices` | 输入 | `std::span<const Point3>` | 计算三角形质量所用的顶点坐标。 |
+| `p_topology` | 输入 | `HalfEdgeMesh` | 按值传入的半边拓扑，供局部翻边更新。 |
+| `p_max_iterations` | 输入 | `std::size_t` | 翻边迭代上限。 |
+| `p_reference_points` | 输入 | `std::span<const Point3>` | 与物理顶点逐一对应的可选参考球坐标，用于校验新面绕序。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 保护固定前缀内部的边。 |
 
 **返回值**　`HalfEdgeMesh`。完成翻边的拓扑，保留原顶点索引。
 
-## 分片工作线程与样条参数域
+## 分片工作线程
 
 ### `detail::SerialRegion`
 
@@ -3208,41 +3982,72 @@ void set_max_threads(std::size_t max_threads) noexcept;
 | `~SerialRegion()` | 恢复当前线程进入前的并行状态。 |
 | `static bool active() noexcept` | 返回当前线程的串行区状态；`thread_budget()` 在区内返回 1。 |
 
-### 样条参数域函数
+## 对称生成元公共函数
 
-[头文件](../src/cpp/include/detail/spline_atlas.h)
+[头文件](../src/cpp/include/utils/symmetry_generators.h) · [实现](../src/cpp/src/utils/symmetry_generators.cpp)
 
-| 函数 | 输入 | 返回值与作用 |
+以下函数位于 `cpgeo::utils`，返回行优先 `std::array<double,16>` 齐次变换，平移在第四列，最后一行为 [0,0,0,1]。内核归一化方向，检查有限系数。无效输入抛出 `std::invalid_argument`。
+
+### `symmetry_mirror_axis`
+
+```cpp
+[[nodiscard]] std::array<double, 16> symmetry_mirror_axis(std::size_t p_axis, double p_offset);
+```
+
+**功能**　生成坐标镜面的齐次反射矩阵。指定轴为镜面法向，X 对应 YZ 平面，Y 对应 XZ 平面，Z 对应 XY 平面。偏置为对应坐标分量的值。
+
+| 参数 | C++ 类型 | 说明 |
 | --- | --- | --- |
-| `select_axial_chart` | 曲面快照 | 可选轴向参数图，球面节点的二阶矩与两端支撑半径决定参数图类型。 |
-| `to_cube`、`from_cube` | 坐标与可选轴向参数图 | 参考球与立方体表面间的坐标变换。 |
-| `face_axes`、`cube_site` | 根面编号、根面参数 | 正向的面内坐标轴与立方体表面位置。 |
-| `spline_sites` | 单轴互异节点 | 三次夹持 B 样条的 Greville 配点。 |
-| `interpolate_grid` | 两轴的互异节点与物理采样点阵 | 沿两个参数方向分别求解带状配点方程，形成双三次控制点阵。 |
-| `evaluate_patch` | 面片与局部 UV 坐标 | 物理位置与两个切向量，供位置误差与接缝角度检查。 |
+| `p_axis` | `std::size_t` | 坐标方向编号，X 为 0，Y 为 1，Z 为 2。 |
+| `p_offset` | `double` | 平面坐标，单位为模型长度。 |
 
-### `detail::CubicBasis`
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。
+
+### `symmetry_mirror_plane`
 
 ```cpp
-struct CubicBasis
-{
-    Index first;
-    std::array<double, 4> value;
-    std::array<double, 4> derivative;
-};
+[[nodiscard]] std::array<double, 16> symmetry_mirror_plane(const Point3 &p_normal, double p_offset);
 ```
 
-**功能**　记录查询参数所在区间的首个活动基函数索引及四个三次基函数的值和一阶导数。
+**功能**　生成任意平面的齐次反射矩阵。平面方程为 dot(unit(normal), position) = offset，输入法向在内核归一化。
 
-### `detail::PatchEvaluation`
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_normal` | `const Point3 &` | 有限、非零的法向 [3]。 |
+| `p_offset` | `double` | 沿单位法向从原点量取的有符号距离，单位为模型长度。 |
+
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。
+
+### `symmetry_rotation_axis`
 
 ```cpp
-struct PatchEvaluation
-{
-    Point3 position;
-    Point3 tangent_u;
-    Point3 tangent_v;
-};
+[[nodiscard]] std::array<double, 16> symmetry_rotation_axis(std::size_t p_axis, const Point3 &p_point,
+                                                              std::size_t p_periods);
 ```
 
-**功能**　记录单个面片参数点的位置与沿 U、V 方向的切向量。
+**功能**　生成绕坐标轴方向旋转的一个周期。转角为 2π / p_periods，正向采用右手定则。轴上一点决定轴的位置。
+
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_axis` | `std::size_t` | 坐标方向编号，X 为 0，Y 为 1，Z 为 2。 |
+| `p_point` | `const Point3 &` | 旋转轴上一点的物理坐标，原点为 Point3{}。 |
+| `p_periods` | `std::size_t` | 整周等分数，至少为 2。 |
+
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。
+
+### `symmetry_rotation`
+
+```cpp
+[[nodiscard]] std::array<double, 16> symmetry_rotation(const Point3 &p_direction, const Point3 &p_point,
+                                                         std::size_t p_periods);
+```
+
+**功能**　生成绕任意物理轴旋转的一个周期。轴由方向和轴上一点确定，转角为 2π / p_periods，方向采用右手定则。
+
+| 参数 | C++ 类型 | 说明 |
+| --- | --- | --- |
+| `p_direction` | `const Point3 &` | 有限、非零的轴方向 [3]，内核自动归一化。 |
+| `p_point` | `const Point3 &` | 旋转轴上一点的物理坐标，原点为 Point3{}。 |
+| `p_periods` | `std::size_t` | 整周等分数，至少为 2。 |
+
+**返回值**　`std::array<double,16>`，本次生成的齐次变换。

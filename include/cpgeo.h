@@ -15,6 +15,7 @@
 #define CPGEO_API
 #endif
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -61,199 +62,204 @@ extern "C"
 
     /// Sets the process-wide thread limit for subsequent operations on all surfaces.
     ///
-    /// @param[in] max_threads Zero selects the runtime default, one selects serial execution,
+    /// @param[in] p_max_threads Zero selects the runtime default, one selects serial execution,
     ///     and larger values cap workers per operation, including the caller.
     /// @return CPGEO_OK.
-    CPGEO_API cpgeo_status cpgeo_set_max_threads(size_t max_threads);
+    CPGEO_API cpgeo_status cpgeo_set_max_threads(size_t p_max_threads);
 
     /// Reads the configured process-wide thread limit.
     ///
-    /// @param[out] out_max_threads Required result slot. Zero denotes the runtime default.
+    /// @param[out] p_out_max_threads Required result slot. Zero denotes the runtime default.
     /// @return CPGEO_OK on success, or CPGEO_INVALID_ARGUMENT for a null result slot.
-    CPGEO_API cpgeo_status cpgeo_get_max_threads(size_t *out_max_threads);
+    CPGEO_API cpgeo_status cpgeo_get_max_threads(size_t *p_out_max_threads);
 
     /* Passing NULL for an options pointer selects its default initializer. */
     typedef struct cpgeo_surface_options
     {
-        size_t influence_count; /* 1 <= count < number of control points */
+        size_t m_influence_count; /* 1 <= m_influence_count < number of control points */
     } cpgeo_surface_options;
 #define CPGEO_SURFACE_OPTIONS_INIT {20}
 
     typedef struct cpgeo_sampling_options
     {
-        double seed_size; /* target physical edge length in model units */
-        size_t smoothing_sweeps;
+        double m_seed_size; /* target physical edge length in model units */
+        size_t m_smoothing_sweeps;
     } cpgeo_sampling_options;
 #define CPGEO_SAMPLING_OPTIONS_INIT {1.0, 10}
 
     typedef struct cpgeo_reconstruction_options
     {
-        cpgeo_sampling_options sampling;
-        int32_t fit_controls;  /* 0 skips matching, 1 enables it */
-        double matching_alpha; /* >= 0 when matching */
+        cpgeo_sampling_options m_sampling;
+        int32_t m_fit_controls;  /* 0 skips matching, 1 enables it */
+        double m_matching_alpha; /* >= 0 when matching */
     } cpgeo_reconstruction_options;
 #define CPGEO_RECONSTRUCTION_OPTIONS_INIT {CPGEO_SAMPLING_OPTIONS_INIT, 1, 0.1}
 
     typedef struct cpgeo_fit_options
     {
-        double tolerance; /* maximum sampled distance in model units */
-        size_t max_spans; /* per patch axis, in [1,128] */
-        size_t target_nodes;
+        double m_tolerance; /* maximum sampled distance in model units */
+        size_t m_max_spans; /* per patch axis, in [1,128] */
+        size_t m_target_nodes;
     } cpgeo_fit_options;
 #define CPGEO_FIT_OPTIONS_INIT {0.01, 64, 64}
 
-    enum
+    /// Coordinate directions for mirror-plane normals and rotation axes.
+    typedef enum cpgeo_axis
     {
-        CPGEO_PLANE_XY = 0,
-        CPGEO_PLANE_XZ = 1,
-        CPGEO_PLANE_YZ = 2
-    };
-    typedef struct cpgeo_symmetry_mirror_options
-    {
-        int32_t plane;
-        double plane_offset;
-        int32_t keep_positive; /* 1 retains the positive side, 0 the negative */
-    } cpgeo_symmetry_mirror_options;
-#define CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT {CPGEO_PLANE_YZ, 0.0, 1}
+        CPGEO_AXIS_X = 0,
+        CPGEO_AXIS_Y = 1,
+        CPGEO_AXIS_Z = 2
+    } cpgeo_axis;
 
-    typedef struct cpgeo_symmetry_rotational_options
+    /// Finite physical symmetry group and its primary chamber. Cutting seams contain no output controls.
+    typedef struct cpgeo_symmetry_group
     {
-        size_t periods; /* rotation about the physical Z axis */
-    } cpgeo_symmetry_rotational_options;
-#define CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT {2}
+        const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
+        size_t m_generator_count;
+        double m_spacing; ///< Control spacing in model units.
+        const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Seam sites and their labels are discarded.
+        size_t m_fixed_count;
+        bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
+        double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
+        double m_min_triangle_angle_degrees; ///< Soft new-triangle minimum-angle target in [0,60), in degrees.
+        double m_max_normal_angle_degrees; ///< Soft adjacent-normal angle target in [0,180], in degrees.
+    } cpgeo_symmetry_group;
+#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, false, {1.0, 0.3535533905932738, 0.24743582965269675}, 0.1, 150.0}
 
     typedef struct cpgeo_mesh
     {
-        size_t vertex_count;
-        const double *vertices; /* [vertex_count,3] */
-        size_t triangle_count;
-        const int32_t *triangles; /* [triangle_count,3] vertex indices */
+        size_t m_vertex_count;
+        const double *m_vertices; /* [m_vertex_count,3] */
+        size_t m_triangle_count;
+        const int32_t *m_triangles; /* [m_triangle_count,3] vertex indices */
     } cpgeo_mesh;
 
     typedef struct cpgeo_symmetry_map
     {
-        size_t row_count;
-        size_t column_count;                  /* 2 for mirror, periods for rotation, 0 if absent */
-        const int32_t *control_point_indices; /* [group,member], indexes vertices of the associated control mesh */
+        size_t m_relation_count;
+        const int32_t *m_relations; ///< [m_relation_count,3]: primary, image, transform. Rows group by primary, then transform index.
+        size_t m_transform_count;
+        const double *m_transforms; ///< [m_transform_count,4,4], row-major, identity first.
+        size_t m_fixed_count; ///< Leading fixed vertices in the associated mesh.
     } cpgeo_symmetry_map;
 
     typedef struct cpgeo_snapshot
     {
-        cpgeo_mesh control_mesh;
-        const double *reference_nodes; /* [control_mesh.vertex_count,3] */
-        const double *thresholds;      /* [control_mesh.vertex_count] */
-        cpgeo_symmetry_map symmetry;
-        cpgeo_surface_options options;
+        cpgeo_mesh m_control_mesh;
+        const double *m_reference_nodes; /* [m_control_mesh.m_vertex_count,3] */
+        const double *m_thresholds;      /* [m_control_mesh.m_vertex_count] */
+        cpgeo_symmetry_map m_symmetry;
+        cpgeo_surface_options m_options;
     } cpgeo_snapshot;
 
     /// Builds a surface and its reference parameterization from a closed genus-zero control
     /// mesh.
     ///
-    /// @param[in] control_mesh Required physical control mesh. Its vertex and triangle arrays
+    /// @param[in] p_control_mesh Required physical control mesh. Its vertex and triangle arrays
     ///     are borrowed for this call.
-    /// @param[in] options Control influence count. NULL selects
+    /// @param[in] p_options Control influence count. NULL selects
     ///     CPGEO_SURFACE_OPTIONS_INIT.
-    /// @param[out] out_surface Receives a new handle. Release it with cpgeo_surface_destroy.
+    /// @param[out] p_out_surface Receives a new handle. Release it with cpgeo_surface_destroy.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh *control_mesh,
-                                                const cpgeo_surface_options *options, cpgeo_surface **out_surface);
+    CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh *p_control_mesh,
+                                                const cpgeo_surface_options *p_options, cpgeo_surface **p_out_surface);
 
     /// Releases a surface after its last operation. Independent result objects remain valid.
     ///
-    /// @param[in] surface Surface returned by cpgeo_surface_create or NULL.
-    CPGEO_API void cpgeo_surface_destroy(cpgeo_surface *surface);
+    /// @param[in] p_surface Surface returned by cpgeo_surface_create or NULL.
+    CPGEO_API void cpgeo_surface_destroy(cpgeo_surface *p_surface);
 
     /// Captures the geometry, options, and symmetry map from one surface state.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[out] out_snapshot Receives an independent snapshot that survives surface updates
+    /// @param[in] p_surface Required surface to query.
+    /// @param[out] p_out_snapshot Receives an independent snapshot that survives surface updates
     ///     and destruction. Release it with cpgeo_snapshot_destroy.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *surface,
-                                                 const cpgeo_snapshot **out_snapshot);
+    CPGEO_API cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface,
+                                                 const cpgeo_snapshot **p_out_snapshot);
 
     /// Releases a snapshot and its nested arrays.
     ///
-    /// @param[in] snapshot Snapshot returned by cpgeo_snapshot_create or NULL.
-    CPGEO_API void cpgeo_snapshot_destroy(const cpgeo_snapshot *snapshot);
+    /// @param[in] p_snapshot Snapshot returned by cpgeo_snapshot_create or NULL.
+    CPGEO_API void cpgeo_snapshot_destroy(const cpgeo_snapshot *p_snapshot);
 
     /// Updates the physical control positions while preserving the reference
     /// parameterization.
     ///
-    /// @param[in,out] surface Required surface to update.
-    /// @param[in] control_points Physical coordinates [point_count,3] in the current control-
+    /// @param[in,out] p_surface Required surface to update.
+    /// @param[in] p_control_points Physical coordinates [p_point_count,3] in the current control-
     ///     point order.
-    /// @param[in] point_count Number of supplied control points. Must match the current
+    /// @param[in] p_point_count Number of supplied control points. Must match the current
     ///     control mesh.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface *surface,
-                                                            const double *control_points, size_t point_count);
+    CPGEO_API cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface *p_surface,
+                                                            const double *p_control_points, size_t p_point_count);
 
     /// Rebuilds the reference parameterization and clears previous symmetry groups.
     ///
-    /// @param[in,out] surface Required surface to update.
-    /// @param[in] control_mesh Required physical control mesh. Its vertex and triangle arrays
+    /// @param[in,out] p_surface Required surface to update.
+    /// @param[in] p_control_mesh Required physical control mesh. Its vertex and triangle arrays
     ///     are borrowed for this call.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface *surface,
-                                                              const cpgeo_mesh *control_mesh);
+    CPGEO_API cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface *p_surface,
+                                                              const cpgeo_mesh *p_control_mesh);
 
-    /* Caller supplies disjoint buffers of exactly these shapes. positions is
+    /* Caller supplies disjoint buffers of exactly these shapes. m_positions is
      * required for nonempty input. Supply buffers through the highest requested
-     * order and set higher orders to NULL. A nonempty batch with second but no
-     * first buffer returns CPGEO_INVALID_ARGUMENT. At count zero all may be NULL.
+     * order and set higher orders to NULL. A nonempty batch with m_second but no
+     * m_first buffer returns CPGEO_INVALID_ARGUMENT. At count zero all may be NULL.
      * All derivatives refer to the fixed UV chart.
      */
     typedef struct cpgeo_evaluation_result
     {
-        double *positions; /* [point_count,3] */
-        double *first;     /* [point_count,3,2] */
-        double *second;    /* [point_count,3,2,2] */
+        double *m_positions; /* [p_point_count,3] */
+        double *m_first;     /* [p_point_count,3,2] */
+        double *m_second;    /* [p_point_count,3,2,2] */
     } cpgeo_evaluation_result;
 
     /// Projects each unit vector (x,y,z) to (2x,2y)/(1-z) in the fixed UV chart.
     ///
-    /// @param[in] reference_points Unit vectors [point_count,3] in query order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
+    /// @param[in] p_reference_points Unit vectors [p_point_count,3] in query order.
+    /// @param[in] p_point_count Number of query points and output rows. At zero, the point
     ///     arrays may be NULL.
-    /// @param[out] out_uv_points Caller-owned UV buffer [point_count,2] in input order.
+    /// @param[out] p_out_uv_points Caller-owned UV buffer [p_point_count,2] in input order.
     /// @return CPGEO_OK on success. A north-pole query returns CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_reference_to_uv(const double *reference_points, size_t point_count,
-                                                 double *out_uv_points);
+    CPGEO_API cpgeo_status cpgeo_reference_to_uv(const double *p_reference_points, size_t p_point_count,
+                                                 double *p_out_uv_points);
 
     /// Lifts points from the fixed UV chart to the unit reference sphere.
     ///
-    /// @param[in] uv_points Fixed-chart coordinates [point_count,2] in (u,v) order.
-    /// @param[in] point_count Number of query points and output rows. At zero, the point
+    /// @param[in] p_uv_points Fixed-chart coordinates [p_point_count,2] in (u,v) order.
+    /// @param[in] p_point_count Number of query points and output rows. At zero, the point
     ///     arrays may be NULL.
-    /// @param[out] reference_output Caller-owned, disjoint buffers. positions [point_count,3]
-    ///     is required for a nonempty batch. Supply first [point_count,3,2] through order one
-    ///     or both first and second [point_count,3,2,2] through order two.
+    /// @param[out] p_reference_output Caller-owned, disjoint buffers. m_positions [p_point_count,3]
+    ///     is required for a nonempty batch. Supply m_first [p_point_count,3,2] through order one
+    ///     or both m_first and m_second [p_point_count,3,2,2] through order two.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double *uv_points, size_t point_count,
-                                                 cpgeo_evaluation_result reference_output);
+    CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double *p_uv_points, size_t p_point_count,
+                                                 cpgeo_evaluation_result p_reference_output);
 
     /// Evaluates physical positions and their UV derivatives at unit-sphere query points.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Query coordinates [point_count,3] in input order.
-    /// @param[in] point_count Number of queries. At zero the point buffers may be NULL.
-    /// @param[out] result Caller-owned, disjoint buffers through the highest requested order.
-    ///     positions [N,3] is required for nonempty input; second [N,3,2,2] requires first [N,3,2].
+    /// @param[in] p_surface Required surface to query.
+    /// @param[in] p_reference_points Query coordinates [p_point_count,3] in input order.
+    /// @param[in] p_point_count Number of queries. At zero the point buffers may be NULL.
+    /// @param[out] p_result Caller-owned, disjoint buffers through the highest requested order.
+    ///     m_positions [N,3] is required for nonempty input; m_second [N,3,2,2] requires m_first [N,3,2].
     /// @return CPGEO_OK on success, or a cpgeo_status error code. A derivative query at the north pole returns CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference(const cpgeo_surface *surface,
-                                                            const double *reference_points, size_t point_count, cpgeo_evaluation_result result);
+    CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference(const cpgeo_surface *p_surface,
+                                                            const double *p_reference_points, size_t p_point_count, cpgeo_evaluation_result p_result);
 
     /// Evaluates physical positions and their UV derivatives at fixed-chart UV query points.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Query coordinates [point_count,2] in input order.
-    /// @param[in] point_count Number of queries. At zero the point buffers may be NULL.
-    /// @param[out] result Caller-owned, disjoint buffers through the highest requested order.
-    ///     positions [N,3] is required for nonempty input; second [N,3,2,2] requires first [N,3,2].
+    /// @param[in] p_surface Required surface to query.
+    /// @param[in] p_uv_points Query coordinates [p_point_count,2] in input order.
+    /// @param[in] p_point_count Number of queries. At zero the point buffers may be NULL.
+    /// @param[out] p_result Caller-owned, disjoint buffers through the highest requested order.
+    ///     m_positions [N,3] is required for nonempty input; m_second [N,3,2,2] requires m_first [N,3,2].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *surface,
-                                                     const double *uv_points, size_t point_count, cpgeo_evaluation_result result);
+    CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *p_surface,
+                                                     const double *p_uv_points, size_t p_point_count, cpgeo_evaluation_result p_result);
 
     typedef enum cpgeo_basis_order
 #ifdef __cplusplus
@@ -265,225 +271,234 @@ extern "C"
         CPGEO_BASIS_SECOND = 2
     } cpgeo_basis_order;
 
-    /* One CSR row per query; offsets start at zero and end at K = nonzero_count.
+    /* One CSR row per query; offsets start at zero and end at K = m_nonzero_count.
      * All fields use the same control indices. UV axes use fixed-chart row-major order.
-     * Unrequested derivative pointers are NULL. Empty batches have offsets[0] = 0. */
+     * Unrequested derivative pointers are NULL. Empty batches have m_query_point_offsets[0] = 0. */
     typedef struct cpgeo_basis_value
     {
-        size_t query_count;
-        size_t nonzero_count;
-        const size_t *query_point_offsets; /* [query_count+1] */
-        const int32_t *control_indices;    /* [nonzero_count] */
-        const double *value;               /* [K] */
-        const double *first;               /* [K,2] from order one */
-        const double *second;              /* [K,2,2] at order two */
+        size_t m_query_count;
+        size_t m_nonzero_count;
+        const size_t *m_query_point_offsets; /* [m_query_count+1] */
+        const int32_t *m_control_indices;    /* [m_nonzero_count] */
+        const double *m_value;               /* [K] */
+        const double *m_first;               /* [K,2] from order one */
+        const double *m_second;              /* [K,2,2] at order two */
     } cpgeo_basis_value;
 
     /// Computes sparse weights and their fixed-chart UV derivatives through order.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] reference_points Unit-sphere coordinates [point_count,3]. May be NULL at zero count.
-    /// @param[in] point_count Number of queries and CSR rows.
-    /// @param[in] order Highest derivative order, including all lower orders.
-    /// @param[out] out_basis Required result slot. Release the result with cpgeo_basis_value_destroy.
+    /// @param[in] p_surface Required surface to query.
+    /// @param[in] p_reference_points Unit-sphere coordinates [p_point_count,3]. May be NULL at zero count.
+    /// @param[in] p_point_count Number of queries and CSR rows.
+    /// @param[in] p_order Highest derivative order, including all lower orders.
+    /// @param[out] p_out_basis Required result slot. Release the result with cpgeo_basis_value_destroy.
     /// @return CPGEO_OK on success. Invalid arguments, including unknown orders, return
     ///     CPGEO_INVALID_ARGUMENT. A derivative query at the north pole also returns CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_reference(const cpgeo_surface *surface,
-                                                         const double *reference_points, size_t point_count, cpgeo_basis_order order,
-                                                         const cpgeo_basis_value **out_basis);
+    CPGEO_API cpgeo_status cpgeo_surface_basis_reference(const cpgeo_surface *p_surface,
+                                                         const double *p_reference_points, size_t p_point_count, cpgeo_basis_order p_order,
+                                                         const cpgeo_basis_value **p_out_basis);
 
     /// Computes sparse weights and their fixed-chart UV derivatives through order.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] uv_points Fixed-chart UV coordinates [point_count,2]. May be NULL at zero count.
-    /// @param[in] point_count Number of queries and CSR rows.
-    /// @param[in] order Highest derivative order, including all lower orders.
-    /// @param[out] out_basis Required result slot. Release the result with cpgeo_basis_value_destroy.
+    /// @param[in] p_surface Required surface to query.
+    /// @param[in] p_uv_points Fixed-chart UV coordinates [p_point_count,2]. May be NULL at zero count.
+    /// @param[in] p_point_count Number of queries and CSR rows.
+    /// @param[in] p_order Highest derivative order, including all lower orders.
+    /// @param[out] p_out_basis Required result slot. Release the result with cpgeo_basis_value_destroy.
     /// @return CPGEO_OK on success. Invalid arguments, including unknown orders, return
     ///     CPGEO_INVALID_ARGUMENT.
-    CPGEO_API cpgeo_status cpgeo_surface_basis_uv(const cpgeo_surface *surface,
-                                                  const double *uv_points, size_t point_count, cpgeo_basis_order order,
-                                                  const cpgeo_basis_value **out_basis);
+    CPGEO_API cpgeo_status cpgeo_surface_basis_uv(const cpgeo_surface *p_surface,
+                                                  const double *p_uv_points, size_t p_point_count, cpgeo_basis_order p_order,
+                                                  const cpgeo_basis_value **p_out_basis);
 
     /// Releases a sparse basis result, including its shared indices, weights and derivatives.
     ///
-    /// @param[in] basis Result returned by a surface basis query or NULL.
-    CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value *basis);
+    /// @param[in] p_basis Result returned by a surface basis query or NULL.
+    CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value *p_basis);
 
     /// Builds an outward triangulation for unit reference sites in input order.
-    /// @param[in] nodes Distinct unit directions [node_count,3] enclosing the origin.
-    /// @param[in] node_count Number of reference sites.
-    /// @param[out] out_mesh Owned result. Release with cpgeo_mesh_destroy.
+    /// @param[in] p_nodes Distinct unit directions [p_node_count,3] enclosing the origin.
+    /// @param[in] p_node_count Number of reference sites.
+    /// @param[out] p_out_mesh Owned result. Release with cpgeo_mesh_destroy.
     /// @return CPGEO_OK on success or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_triangulate_reference(const double *nodes, size_t node_count,
-                                                       const cpgeo_mesh **out_mesh);
+    CPGEO_API cpgeo_status cpgeo_triangulate_reference(const double *p_nodes, size_t p_node_count,
+                                                       const cpgeo_mesh **p_out_mesh);
 
     /// Reduces the largest local triangle angle by flipping interior edges.
-    /// @param[in] mesh Oriented physical triangle mesh.
-    /// @param[in] max_iterations Maximum number of sweeps over the edges.
-    /// @param[out] out_mesh Owned result with input vertex ordering. Release with cpgeo_mesh_destroy.
+    /// @param[in] p_mesh Oriented physical triangle mesh.
+    /// @param[in] p_max_iterations Maximum number of sweeps over the edges.
+    /// @param[out] p_out_mesh Owned result with input vertex ordering. Release with cpgeo_mesh_destroy.
     /// @return CPGEO_OK on success or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *mesh, size_t max_iterations,
-                                                     const cpgeo_mesh **out_mesh);
+    CPGEO_API cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *p_mesh, size_t p_max_iterations,
+                                                     const cpgeo_mesh **p_out_mesh);
 
     /// Samples the surface in its unit-sphere reference domain.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] options Target physical edge length and smoothing sweep count. NULL selects
+    /// @param[in] p_surface Required surface to query.
+    /// @param[in] p_options Target physical edge length and smoothing sweep count. NULL selects
     ///     CPGEO_SAMPLING_OPTIONS_INIT.
-    /// @param[in] initial_nodes Unit-sphere seeds [node_count,3]. Pass NULL and node_count = 0
+    /// @param[in] p_initial_nodes Unit-sphere seeds [p_node_count,3]. Pass NULL and p_node_count = 0
     ///     to use the current reference nodes.
-    /// @param[in] node_count Number of explicitly supplied seeds.
-    /// @param[in] fixed_count Number of leading seeds that retain their reference positions
+    /// @param[in] p_node_count Number of explicitly supplied seeds.
+    /// @param[in] p_fixed_count Number of leading seeds that retain their reference positions
     ///     and indices.
-    /// @param[out] out_mesh Receives a mesh with reference-sphere vertices. Release it with
+    /// @param[out] p_out_mesh Receives a mesh with reference-sphere vertices. Release it with
     ///     cpgeo_mesh_destroy.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_sample_reference_mesh(const cpgeo_surface *surface,
-                                                               const cpgeo_sampling_options *options, const double *initial_nodes, size_t node_count,
-                                                               size_t fixed_count, const cpgeo_mesh **out_mesh);
+    CPGEO_API cpgeo_status cpgeo_surface_sample_reference_mesh(const cpgeo_surface *p_surface,
+                                                               const cpgeo_sampling_options *p_options, const double *p_initial_nodes, size_t p_node_count,
+                                                               size_t p_fixed_count, const cpgeo_mesh **p_out_mesh);
 
     /// Samples the physical surface with the vertex order and connectivity of the
     /// corresponding reference mesh.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] options Target physical edge length and smoothing sweep count. NULL selects
+    /// @param[in] p_surface Required surface to query.
+    /// @param[in] p_options Target physical edge length and smoothing sweep count. NULL selects
     ///     CPGEO_SAMPLING_OPTIONS_INIT.
-    /// @param[in] initial_nodes Unit-sphere seeds [node_count,3]. Pass NULL and node_count = 0
+    /// @param[in] p_initial_nodes Unit-sphere seeds [p_node_count,3]. Pass NULL and p_node_count = 0
     ///     to use the current reference nodes.
-    /// @param[in] node_count Number of explicitly supplied seeds.
-    /// @param[in] fixed_count Number of leading seeds that retain their reference positions
+    /// @param[in] p_node_count Number of explicitly supplied seeds.
+    /// @param[in] p_fixed_count Number of leading seeds that retain their reference positions
     ///     and indices.
-    /// @param[out] out_mesh Receives a mesh with physical vertices. Release it with
+    /// @param[out] p_out_mesh Receives a mesh with physical vertices. Release it with
     ///     cpgeo_mesh_destroy.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_sample_mesh(const cpgeo_surface *surface,
-                                                     const cpgeo_sampling_options *options, const double *initial_nodes, size_t node_count,
-                                                     size_t fixed_count, const cpgeo_mesh **out_mesh);
+    CPGEO_API cpgeo_status cpgeo_surface_sample_mesh(const cpgeo_surface *p_surface,
+                                                     const cpgeo_sampling_options *p_options, const double *p_initial_nodes, size_t p_node_count,
+                                                     size_t p_fixed_count, const cpgeo_mesh **p_out_mesh);
 
     /// Releases a sample mesh and its vertex and triangle arrays.
     ///
-    /// @param[in] mesh Top-level mesh returned by either sampling function or NULL.
-    CPGEO_API void cpgeo_mesh_destroy(const cpgeo_mesh *mesh);
+    /// @param[in] p_mesh Top-level mesh returned by either sampling function or NULL.
+    CPGEO_API void cpgeo_mesh_destroy(const cpgeo_mesh *p_mesh);
 
     /// Rebuilds the control mesh, preserves the selected physical positions, and clears
     /// previous symmetry groups.
     ///
-    /// @param[in,out] surface Required surface to update.
-    /// @param[in] options Sampling settings, control matching flag, and regularization weight.
+    /// @param[in,out] p_surface Required surface to update.
+    /// @param[in] p_options Sampling settings, control matching flag, and regularization weight.
     ///     NULL selects CPGEO_RECONSTRUCTION_OPTIONS_INIT.
-    /// @param[in] fixed_control_indices Old control indices [fixed_count] in the desired
-    ///     correspondence order. May be NULL when fixed_count is zero.
-    /// @param[in] fixed_count Length of both index arrays. Zero selects reconstruction with
+    /// @param[in] p_fixed_control_indices Old control indices [p_fixed_count] in the desired
+    ///     correspondence order. May be NULL when p_fixed_count is zero.
+    /// @param[in] p_fixed_count Length of both index arrays. Zero selects reconstruction with
     ///     all controls free.
-    /// @param[out] out_new_indices Caller-owned buffer [fixed_count] for new indices in
-    ///     fixed_control_indices order. May be NULL when fixed_count is zero.
+    /// @param[out] p_out_new_indices Caller-owned buffer [p_fixed_count] for new indices in
+    ///     p_fixed_control_indices order. May be NULL when p_fixed_count is zero.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface *surface,
-                                                     const cpgeo_reconstruction_options *options, const int32_t *fixed_control_indices,
-                                                     size_t fixed_count, int32_t *out_new_indices);
+    CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface *p_surface,
+                                                     const cpgeo_reconstruction_options *p_options, const int32_t *p_fixed_control_indices,
+                                                     size_t p_fixed_count, int32_t *p_out_new_indices);
 
     typedef struct cpgeo_symmetric_mesh
     {
-        cpgeo_mesh mesh;
-        cpgeo_symmetry_map correspondence;
+        cpgeo_mesh m_mesh;
+        cpgeo_symmetry_map m_correspondence;
     } cpgeo_symmetric_mesh;
 
-    /// Creates an independent preview of the mirrored mesh and its control-point pairs.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] options Mirror plane, plane offset, and retained side. NULL selects
-    ///     CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT.
-    /// @param[out] out_mesh Receives the preview mesh and its correspondence. Release it with
-    ///     cpgeo_symmetric_mesh_destroy.
+    /// Builds a mirror generator for a coordinate plane.
+    /// @param[in] p_axis Plane normal axis. X selects YZ, Y selects XZ and Z selects XY.
+    /// @param[in] p_offset Plane coordinate in model units.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface *surface,
-                                                                 const cpgeo_symmetry_mirror_options *options, const cpgeo_symmetric_mesh **out_mesh);
+    CPGEO_API cpgeo_status cpgeo_symmetry_mirror_axis(cpgeo_axis p_axis, double p_offset,
+                                                     double *p_out_generator);
 
-    /// Commits the mirrored control mesh, its reference domain, and its control-point pairs.
-    ///
-    /// @param[in,out] surface Required surface to update.
-    /// @param[in] options Mirror plane, plane offset, and retained side. NULL selects
-    ///     CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT.
+    /// Builds a mirror generator for dot(unit(normal), point) = offset.
+    /// @param[in] p_normal Required finite nonzero plane normal [3], normalized internally.
+    /// @param[in] p_offset Signed physical distance from the origin along the unit normal.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_apply(cpgeo_surface *surface,
-                                                               const cpgeo_symmetry_mirror_options *options);
+    CPGEO_API cpgeo_status cpgeo_symmetry_mirror_plane(const double *p_normal, double p_offset,
+                                                      double *p_out_generator);
 
-    /// Creates an independent preview of sectors repeated about the physical Z axis.
-    ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] options Number of rotation periods about the physical Z axis. NULL selects
-    ///     CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT.
-    /// @param[out] out_mesh Receives the preview mesh and its correspondence. Release it with
-    ///     cpgeo_symmetric_mesh_destroy.
+    /// Builds one right-hand rotation step around a coordinate-axis direction.
+    /// @param[in] p_axis Positive coordinate-axis direction.
+    /// @param[in] p_point Finite physical point [3] on the axis. NULL selects the origin.
+    /// @param[in] p_periods Sector count, at least two. The angle is 2*pi/p_periods radians.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_surface *surface,
-                                                                     const cpgeo_symmetry_rotational_options *options, const cpgeo_symmetric_mesh **out_mesh);
+    CPGEO_API cpgeo_status cpgeo_symmetry_rotation_axis(cpgeo_axis p_axis, const double *p_point,
+                                                        size_t p_periods, double *p_out_generator);
 
-    /// Commits the rotationally symmetric mesh, its reference domain, and its periodic
-    /// control groups.
-    ///
-    /// @param[in,out] surface Required surface to update.
-    /// @param[in] options Number of rotation periods about the physical Z axis. NULL selects
-    ///     CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT.
+    /// Builds one right-hand rotation step around an arbitrary physical axis.
+    /// @param[in] p_direction Required finite nonzero axis direction [3], normalized internally.
+    /// @param[in] p_point Finite physical point [3] on the axis. NULL selects the origin.
+    /// @param[in] p_periods Sector count, at least two. The angle is 2*pi/p_periods radians.
+    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_apply(cpgeo_surface *surface,
-                                                                   const cpgeo_symmetry_rotational_options *options);
+    CPGEO_API cpgeo_status cpgeo_symmetry_rotation(const double *p_direction, const double *p_point,
+                                                  size_t p_periods, double *p_out_generator);
+
+    /// Computes a stitched mesh for the specified mirror and rotation generators.
+    /// Dynamic programming enforces edge incidence, winding and normal compatibility.
+    /// Infeasible seams report CPGEO_NUMERICAL_FAILURE.
+    /// @param[in] p_surface Source surface.
+    /// @param[in] p_group Finite group generators, spacing, primary direction and fixed controls.
+    /// @param[out] p_out_mesh Owned mesh and map. Release with cpgeo_symmetric_mesh_destroy.
+    /// @return CPGEO_OK on success, or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_surface_symmetry_preview(const cpgeo_surface *p_surface,
+        const cpgeo_symmetry_group *p_group, const cpgeo_symmetric_mesh **p_out_mesh);
+
+    /// Commits the stitched mesh and map in one surface update.
+    /// @param[in,out] p_surface Surface receiving the mesh and correspondence.
+    /// @param[in] p_group Finite group generators, spacing, primary direction and fixed controls.
+    /// @return CPGEO_OK on success, or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_surface_symmetry_apply(cpgeo_surface *p_surface, const cpgeo_symmetry_group *p_group);
 
     /// Releases a symmetry preview, including its mesh and correspondence.
     ///
-    /// @param[in] mesh Preview returned by a mirror or rotational preview function or NULL.
-    CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh *mesh);
+    /// @param[in] p_mesh Result of cpgeo_surface_symmetry_preview or NULL.
+    CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh *p_mesh);
 
     /* Bicubic patches use strictly increasing break values on [0,1]. Ends have
      * multiplicity four, internal knots one. Poles are in physical model units. */
     typedef struct cpgeo_spline_patch
     {
-        size_t u_break_count;
-        const double *u_breaks;
-        size_t v_break_count;
-        const double *v_breaks;
-        const double *poles; /* [u_break_count+2,v_break_count+2,3] */
-        int32_t root_face;   /* +X,-X,+Y,-Y,+Z,-Z in chart coordinates */
-        double bounds[4];    /* u_min,u_max,v_min,v_max within root face */
-        size_t source_node_count;
+        size_t m_u_break_count;
+        const double *m_u_breaks;
+        size_t m_v_break_count;
+        const double *m_v_breaks;
+        const double *m_poles; /* [m_u_break_count+2,m_v_break_count+2,3] */
+        int32_t m_root_face;   /* +X,-X,+Y,-Y,+Z,-Z in chart coordinates */
+        double m_bounds[4];    /* u_min,u_max,v_min,v_max within root face */
+        size_t m_source_node_count;
     } cpgeo_spline_patch;
 
     typedef struct cpgeo_axial_chart
     {
-        double north[3];
-        double tangent[3];
-        double bitangent[3];
-        double inverse_pole;
-        double north_radius;
-        double south_radius;
+        double m_north[3];
+        double m_tangent[3];
+        double m_bitangent[3];
+        double m_inverse_pole;
+        double m_north_radius;
+        double m_south_radius;
     } cpgeo_axial_chart;
 
     typedef struct cpgeo_spline_fit
     {
-        size_t patch_count;
-        const cpgeo_spline_patch *patches;
-        const cpgeo_axial_chart *chart; /* NULL for standard cube-sphere */
-        double max_error;
-        double rms_error;
-        double max_seam_angle_deg;
+        size_t m_patch_count;
+        const cpgeo_spline_patch *m_patches;
+        const cpgeo_axial_chart *m_chart; /* NULL for standard cube-sphere */
+        double m_max_error;
+        double m_rms_error;
+        double m_max_seam_angle_deg;
     } cpgeo_spline_fit;
 
     /// Fits bicubic patches within the requested sampled position tolerance.
     ///
-    /// @param[in] surface Required surface to query.
-    /// @param[in] options Position tolerance, span limit, and target control-node count per
+    /// @param[in] p_surface Required surface to query.
+    /// @param[in] p_options Position tolerance, span limit, and target control-node count per
     ///     patch. NULL selects CPGEO_FIT_OPTIONS_INIT.
-    /// @param[out] out_fit Receives the patches and measured fit errors. Release it with
+    /// @param[out] p_out_fit Receives the patches and measured fit errors. Release it with
     ///     cpgeo_spline_fit_destroy.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *surface,
-                                                            const cpgeo_fit_options *options, const cpgeo_spline_fit **out_fit);
+    CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface,
+                                                            const cpgeo_fit_options *p_options, const cpgeo_spline_fit **p_out_fit);
 
     /// Releases the patches, chart, and other storage owned by a fit.
     ///
-    /// @param[in] fit Fit returned by cpgeo_surface_fit_spline_patches or NULL.
-    CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit *fit);
+    /// @param[in] p_fit Fit returned by cpgeo_surface_fit_spline_patches or NULL.
+    CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit *p_fit);
 
 #ifdef __cplusplus
 }

@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=70.1"]
+requires = ["setuptools>=70.1", "cmake>=3.20"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cpgeo"
-version = "2.0.0"
+version = "2.0.1"
 description = "A library for control points-based surface."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,23 +15,33 @@ dependencies = ["numpy>=2.0.0"]
  
 [project.optional-dependencies]
 step = ["cadquery-ocp>=7.8"]
+test = ["pytest>=8", "scipy>=1.13"]
 
 [tool.setuptools]
-include-package-data = true
+include-package-data = false
 package-dir = {"" = "src/python"}
 
 [tool.setuptools.packages.find]
 where = ["src/python"]
-
-[tool.setuptools.package-data]
-# 将 DLL 文件打包进去
-cpgeo = [
-    "*.dll",           # Windows
-    "*.so",            # Linux
-    "*.dylib",         # macOS
-    "bin/*.dll",
-    "bin/*.so",
-    "bin/*.dylib",
-    "lib/*.so",
-    "lib/*.dylib",
+ 
+[tool.cibuildwheel]
+build = ["cp310-*", "cp312-*", "cp314-*"]
+# Windows ARM64 test dependencies use the Python 3.12 and 3.14 builds.
+skip = ["*-musllinux*", "*-win32", "cp310-win_arm64", "*-manylinux_i686"]
+test-extras = ["test"]
+test-command = [
+    "python {project}/tests/packaging/check_install.py",
+    "python -m pytest {project}/tests/python -q",
 ]
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+
+[tool.cibuildwheel.macos]
+before-all = "brew install libomp"
+environment = { MACOSX_DEPLOYMENT_TARGET = "15.0", CMAKE_ARGS = "-DOpenMP_CXX_FLAGS='-Xpreprocessor -fopenmp' -DOpenMP_CXX_INCLUDE_DIR=$(brew --prefix libomp)/include -DOpenMP_CXX_LIB_NAMES=omp -DOpenMP_omp_LIBRARY=$(brew --prefix libomp)/lib/libomp.dylib" }
+
+[tool.cibuildwheel.windows]
+before-build = "python -m pip install delvewheel"
+repair-wheel-command = "delvewheel repair --analyze-existing --wheel-dir {dest_dir} {wheel}"

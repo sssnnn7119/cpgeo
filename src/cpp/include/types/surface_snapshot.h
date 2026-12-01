@@ -11,10 +11,10 @@ namespace cpgeo
 {
     struct SurfaceSnapshot
     {
-        TriangleMesh control_mesh;
-        std::vector<Point3> reference_nodes; // Unit sphere, indexed like control vertices.
-        std::vector<double> thresholds;      // One support threshold per reference node.
-        SymmetryMap symmetry;
-        SurfaceOptions options;
+        TriangleMesh m_control_mesh;
+        std::vector<Point3> m_reference_nodes; // Unit sphere, indexed like control vertices.
+        std::vector<double> m_thresholds;      // One support threshold per reference node.
+        SymmetryMap m_symmetry;
+        SurfaceOptions m_options;
     };
 } // namespace cpgeo

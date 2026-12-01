@@ -3,7 +3,7 @@
 from functools import cached_property
 from threading import RLock
 
-import numpy as np
+import numpy
 
 from . import capi
 
@@ -30,8 +30,8 @@ class BSplinePatches:
         with self._lock:
             fit = self._handle.contents
             return tuple(
-                self._readonly(capi.copy(p.poles, (p.nu + 2, p.nv + 2, 3)))
-                for p in fit.patches[: fit.count]
+                self._readonly(capi.copy(patch.poles, (patch.u_break_count + 2, patch.v_break_count + 2, 3)))
+                for patch in fit.patches[: fit.count]
             )
 
     @cached_property
@@ -41,10 +41,10 @@ class BSplinePatches:
             fit = self._handle.contents
             return tuple(
                 (
-                    self._readonly(capi.copy(p.u, (p.nu,))),
-                    self._readonly(capi.copy(p.v, (p.nv,))),
+                    self._readonly(capi.copy(patch.u_breaks, (patch.u_break_count,))),
+                    self._readonly(capi.copy(patch.v_breaks, (patch.v_break_count,))),
                 )
-                for p in fit.patches[: fit.count]
+                for patch in fit.patches[: fit.count]
             )
 
     @cached_property
@@ -53,8 +53,8 @@ class BSplinePatches:
         with self._lock:
             fit = self._handle.contents
             return tuple(
-                (p.face, self._readonly(np.array(p.bounds).reshape(2, 2)), p.nodes)
-                for p in fit.patches[: fit.count]
+                (patch.face, self._readonly(numpy.array(patch.bounds).reshape(2, 2)), patch.nodes)
+                for patch in fit.patches[: fit.count]
             )
 
     @cached_property
@@ -64,16 +64,16 @@ class BSplinePatches:
             chart = self._handle.contents.chart
             if not chart:
                 return None
-            c = chart.contents
+            axial_chart = chart.contents
             return self._readonly(
-                np.array(
+                numpy.array(
                     [
-                        *c.north,
-                        *c.tangent,
-                        *c.bitangent,
-                        c.inverse_pole,
-                        c.north_radius,
-                        c.south_radius,
+                        *axial_chart.north,
+                        *axial_chart.tangent,
+                        *axial_chart.bitangent,
+                        axial_chart.inverse_pole,
+                        axial_chart.north_radius,
+                        axial_chart.south_radius,
                     ]
                 )
             )
@@ -101,7 +101,7 @@ class BSplinePatches:
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exception_details):
         self.close()
 
     def __del__(self):

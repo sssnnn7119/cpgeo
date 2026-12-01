@@ -1,44 +1,43 @@
 """Typed bindings to the public CPGEO C99 interface."""
 
-import ctypes as C
+import ctypes
 import operator
 import os
 import sys
 from typing import NamedTuple
 from pathlib import Path
 
-import numpy as np
+import numpy
 
-P = C.POINTER
-Size, Int, Double = C.c_size_t, C.c_int32, C.c_double
-Doubles, Indices, Handle = P(Double), P(Int), C.c_void_p
+Pointer = ctypes.POINTER
+Size, Int, Double = ctypes.c_size_t, ctypes.c_int32, ctypes.c_double
+Doubles, Indices, Handle = Pointer(Double), Pointer(Int), ctypes.c_void_p
 
 
-class SurfaceOptions(C.Structure):
+class SurfaceOptions(ctypes.Structure):
     _fields_ = [("influence_count", Size)]
 
 
-class Sampling(C.Structure):
+class Sampling(ctypes.Structure):
     _fields_ = [("seed_size", Double), ("sweeps", Size)]
 
 
-class Reconstruction(C.Structure):
+class Reconstruction(ctypes.Structure):
     _fields_ = [("sampling", Sampling), ("fit_controls", Int), ("alpha", Double)]
 
 
-class FitOptions(C.Structure):
+class FitOptions(ctypes.Structure):
     _fields_ = [("tolerance", Double), ("max_spans", Size), ("target_nodes", Size)]
 
 
-class Mirror(C.Structure):
-    _fields_ = [("plane", Int), ("offset", Double), ("keep_positive", Int)]
+class SymmetryGroup(ctypes.Structure):
+    _fields_ = [("generators", Doubles), ("generator_count", Size), ("spacing", Double),
+                ("fixed_control_indices", Indices), ("fixed_count", Size), ("replicate_primary", ctypes.c_bool),
+                ("primary_direction", Double * 3), ("min_triangle_angle_degrees", Double),
+                ("max_normal_angle_degrees", Double)]
 
 
-class Rotation(C.Structure):
-    _fields_ = [("periods", Size)]
-
-
-class Mesh(C.Structure):
+class Mesh(ctypes.Structure):
     _fields_ = [
         ("vertex_count", Size),
         ("vertices", Doubles),
@@ -47,11 +46,12 @@ class Mesh(C.Structure):
     ]
 
 
-class SymmetryMap(C.Structure):
-    _fields_ = [("rows", Size), ("columns", Size), ("indices", Indices)]
+class SymmetryMap(ctypes.Structure):
+    _fields_ = [("relation_count", Size), ("relations", Indices), ("transform_count", Size),
+                ("transforms", Doubles), ("fixed_count", Size)]
 
 
-class Snapshot(C.Structure):
+class Snapshot(ctypes.Structure):
     _fields_ = [
         ("mesh", Mesh),
         ("nodes", Doubles),
@@ -61,19 +61,29 @@ class Snapshot(C.Structure):
     ]
 
 
-class SymmetricMesh(C.Structure):
+class SymmetricMesh(ctypes.Structure):
     _fields_ = [("mesh", Mesh), ("symmetry", SymmetryMap)]
 
 
-class Evaluation(C.Structure):
+class SymmetryProjection(NamedTuple):
+    """Stitched mesh, (primary, image, transform) rows, shared matrices and fixed prefix length."""
+
+    control_points: numpy.ndarray
+    triangles: numpy.ndarray
+    relations: numpy.ndarray
+    transforms: numpy.ndarray
+    fixed_count: int
+
+
+class Evaluation(ctypes.Structure):
     _fields_ = [("positions", Doubles), ("first", Doubles), ("second", Doubles)]
 
 
-class Basis(C.Structure):
+class Basis(ctypes.Structure):
     _fields_ = [
         ("rows", Size),
         ("entries", Size),
-        ("offsets", P(Size)),
+        ("offsets", Pointer(Size)),
         ("indices", Indices),
         ("value", Doubles),
         ("first", Doubles),
@@ -81,12 +91,12 @@ class Basis(C.Structure):
     ]
 
 
-class Patch(C.Structure):
+class Patch(ctypes.Structure):
     _fields_ = [
-        ("nu", Size),
-        ("u", Doubles),
-        ("nv", Size),
-        ("v", Doubles),
+        ("u_break_count", Size),
+        ("u_breaks", Doubles),
+        ("v_break_count", Size),
+        ("v_breaks", Doubles),
         ("poles", Doubles),
         ("face", Int),
         ("bounds", Double * 4),
@@ -94,7 +104,7 @@ class Patch(C.Structure):
     ]
 
 
-class Chart(C.Structure):
+class Chart(ctypes.Structure):
     _fields_ = [
         ("north", Double * 3),
         ("tangent", Double * 3),
@@ -105,11 +115,11 @@ class Chart(C.Structure):
     ]
 
 
-class Fit(C.Structure):
+class Fit(ctypes.Structure):
     _fields_ = [
         ("count", Size),
-        ("patches", P(Patch)),
-        ("chart", P(Chart)),
+        ("patches", Pointer(Patch)),
+        ("chart", Pointer(Chart)),
         ("max_error", Double),
         ("rms_error", Double),
         ("max_seam_angle_deg", Double),
@@ -117,48 +127,50 @@ class Fit(C.Structure):
 
 
 def _load():
-    """Find the packaged library or the local out-of-source development build."""
+    """Load the packaged C ABI library or the explicit development override."""
     name = {"win32": "cpgeo.dll", "darwin": "libcpgeo.dylib"}.get(
         sys.platform, "libcpgeo.so"
     )
     package = Path(__file__).resolve().parent
     explicit = os.environ.get("CPGEO_LIBRARY")
-    folders = (
-        package / "bin",
-        package.parents[2] / "build/native/lib",
-        package.parents[2] / "build/native/bin",
-    )
-    candidates = [Path(explicit)] if explicit else [folder / name for folder in folders]
-    for path in candidates:
-        if path.is_file():
-            library = C.CDLL(str(path.resolve()))
-            library.cpgeo_abi_version.argtypes = []
-            library.cpgeo_abi_version.restype = C.c_uint32
-            if library.cpgeo_abi_version() != 1:
-                raise ImportError(f"Unsupported CPGEO ABI in {path}")
-            return library
-    raise ImportError("Build the CPGEO native library or set CPGEO_LIBRARY to its path")
+    path = Path(explicit).expanduser().resolve() if explicit else package / "bin" / name
+    if not path.is_file():
+        raise ImportError(
+            f"CPGEO library is missing: {path}. Install cpgeo with pip, "
+            "run 'python -m pip install -e .' for development, or set CPGEO_LIBRARY."
+        )
+    try:
+        library = ctypes.CDLL(str(path))
+    except OSError as error:
+        raise ImportError(f"Cannot load the CPGEO library {path}: {error}") from error
+    library.cpgeo_abi_version.argtypes = []
+    library.cpgeo_abi_version.restype = ctypes.c_uint32
+    if library.cpgeo_abi_version() != 1:
+        raise ImportError(f"Unsupported CPGEO ABI in {path}")
+    return library
 
 
-_lib = _load()
-FitHandle = P(Fit)
-EvaluationArrays = np.ndarray | tuple[np.ndarray, ...]
+_native_library = _load()
+FitHandle = Pointer(Fit)
+EvaluationArrays = numpy.ndarray | tuple[numpy.ndarray, ...]
 
 
 class BasisValue(NamedTuple):
-    query_point_offsets: np.ndarray
-    control_indices: np.ndarray
-    value: np.ndarray
-    first: np.ndarray | None
-    second: np.ndarray | None
+    query_point_offsets: numpy.ndarray
+    control_indices: numpy.ndarray
+    value: numpy.ndarray
+    first: numpy.ndarray | None
+    second: numpy.ndarray | None
 
 
 class SurfaceSnapshot(NamedTuple):
-    control_points: np.ndarray
-    triangles: np.ndarray
-    reference_nodes: np.ndarray
-    thresholds: np.ndarray
-    correspondence: np.ndarray
+    control_points: numpy.ndarray
+    triangles: numpy.ndarray
+    reference_nodes: numpy.ndarray
+    thresholds: numpy.ndarray
+    correspondence: numpy.ndarray
+    transforms: numpy.ndarray
+    fixed_count: int
     influence_count: int
 
 
@@ -176,145 +188,145 @@ def _check_status(status, function, arguments):
     return status
 
 
-_lib.cpgeo_set_max_threads.argtypes = [Size]
-_lib.cpgeo_set_max_threads.restype = C.c_int
-_lib.cpgeo_set_max_threads.errcheck = _check_status
+_native_library.cpgeo_set_max_threads.argtypes = [Size]
+_native_library.cpgeo_set_max_threads.restype = ctypes.c_int
+_native_library.cpgeo_set_max_threads.errcheck = _check_status
 
-_lib.cpgeo_get_max_threads.argtypes = [P(Size)]
-_lib.cpgeo_get_max_threads.restype = C.c_int
-_lib.cpgeo_get_max_threads.errcheck = _check_status
+_native_library.cpgeo_get_max_threads.argtypes = [Pointer(Size)]
+_native_library.cpgeo_get_max_threads.restype = ctypes.c_int
+_native_library.cpgeo_get_max_threads.errcheck = _check_status
 
-_lib.cpgeo_surface_create.argtypes = [P(Mesh), P(SurfaceOptions), P(Handle)]
-_lib.cpgeo_surface_create.restype = C.c_int
-_lib.cpgeo_surface_create.errcheck = _check_status
+_native_library.cpgeo_surface_create.argtypes = [Pointer(Mesh), Pointer(SurfaceOptions), Pointer(Handle)]
+_native_library.cpgeo_surface_create.restype = ctypes.c_int
+_native_library.cpgeo_surface_create.errcheck = _check_status
 
-_lib.cpgeo_surface_destroy.argtypes = [Handle]
-_lib.cpgeo_surface_destroy.restype = None
+_native_library.cpgeo_surface_destroy.argtypes = [Handle]
+_native_library.cpgeo_surface_destroy.restype = None
 
-_lib.cpgeo_snapshot_create.argtypes = [Handle, P(P(Snapshot))]
-_lib.cpgeo_snapshot_create.restype = C.c_int
-_lib.cpgeo_snapshot_create.errcheck = _check_status
+_native_library.cpgeo_snapshot_create.argtypes = [Handle, Pointer(Pointer(Snapshot))]
+_native_library.cpgeo_snapshot_create.restype = ctypes.c_int
+_native_library.cpgeo_snapshot_create.errcheck = _check_status
 
-_lib.cpgeo_snapshot_destroy.argtypes = [P(Snapshot)]
-_lib.cpgeo_snapshot_destroy.restype = None
+_native_library.cpgeo_snapshot_destroy.argtypes = [Pointer(Snapshot)]
+_native_library.cpgeo_snapshot_destroy.restype = None
 
-_lib.cpgeo_surface_set_control_points.argtypes = [Handle, Doubles, Size]
-_lib.cpgeo_surface_set_control_points.restype = C.c_int
-_lib.cpgeo_surface_set_control_points.errcheck = _check_status
+_native_library.cpgeo_surface_set_control_points.argtypes = [Handle, Doubles, Size]
+_native_library.cpgeo_surface_set_control_points.restype = ctypes.c_int
+_native_library.cpgeo_surface_set_control_points.errcheck = _check_status
 
-_lib.cpgeo_surface_replace_control_mesh.argtypes = [Handle, P(Mesh)]
-_lib.cpgeo_surface_replace_control_mesh.restype = C.c_int
-_lib.cpgeo_surface_replace_control_mesh.errcheck = _check_status
+_native_library.cpgeo_surface_replace_control_mesh.argtypes = [Handle, Pointer(Mesh)]
+_native_library.cpgeo_surface_replace_control_mesh.restype = ctypes.c_int
+_native_library.cpgeo_surface_replace_control_mesh.errcheck = _check_status
 
-_lib.cpgeo_reference_to_uv.argtypes = [Doubles, Size, Doubles]
-_lib.cpgeo_reference_to_uv.restype = C.c_int
-_lib.cpgeo_reference_to_uv.errcheck = _check_status
+_native_library.cpgeo_reference_to_uv.argtypes = [Doubles, Size, Doubles]
+_native_library.cpgeo_reference_to_uv.restype = ctypes.c_int
+_native_library.cpgeo_reference_to_uv.errcheck = _check_status
 
-_lib.cpgeo_uv_to_reference.argtypes = [Doubles, Size, Evaluation]
-_lib.cpgeo_uv_to_reference.restype = C.c_int
-_lib.cpgeo_uv_to_reference.errcheck = _check_status
+_native_library.cpgeo_uv_to_reference.argtypes = [Doubles, Size, Evaluation]
+_native_library.cpgeo_uv_to_reference.restype = ctypes.c_int
+_native_library.cpgeo_uv_to_reference.errcheck = _check_status
 
-_lib.cpgeo_surface_evaluate_reference.argtypes = [Handle, Doubles, Size, Evaluation]
-_lib.cpgeo_surface_evaluate_reference.restype = C.c_int
-_lib.cpgeo_surface_evaluate_reference.errcheck = _check_status
+_native_library.cpgeo_surface_evaluate_reference.argtypes = [Handle, Doubles, Size, Evaluation]
+_native_library.cpgeo_surface_evaluate_reference.restype = ctypes.c_int
+_native_library.cpgeo_surface_evaluate_reference.errcheck = _check_status
 
-_lib.cpgeo_surface_evaluate_uv.argtypes = [Handle, Doubles, Size, Evaluation]
-_lib.cpgeo_surface_evaluate_uv.restype = C.c_int
-_lib.cpgeo_surface_evaluate_uv.errcheck = _check_status
+_native_library.cpgeo_surface_evaluate_uv.argtypes = [Handle, Doubles, Size, Evaluation]
+_native_library.cpgeo_surface_evaluate_uv.restype = ctypes.c_int
+_native_library.cpgeo_surface_evaluate_uv.errcheck = _check_status
 
-_lib.cpgeo_surface_basis_reference.argtypes = [
+_native_library.cpgeo_surface_basis_reference.argtypes = [
     Handle,
     Doubles,
     Size,
-    C.c_int,
-    P(P(Basis)),
+    ctypes.c_int,
+    Pointer(Pointer(Basis)),
 ]
-_lib.cpgeo_surface_basis_reference.restype = C.c_int
-_lib.cpgeo_surface_basis_reference.errcheck = _check_status
+_native_library.cpgeo_surface_basis_reference.restype = ctypes.c_int
+_native_library.cpgeo_surface_basis_reference.errcheck = _check_status
 
-_lib.cpgeo_surface_basis_uv.argtypes = [Handle, Doubles, Size, C.c_int, P(P(Basis))]
-_lib.cpgeo_surface_basis_uv.restype = C.c_int
-_lib.cpgeo_surface_basis_uv.errcheck = _check_status
+_native_library.cpgeo_surface_basis_uv.argtypes = [Handle, Doubles, Size, ctypes.c_int, Pointer(Pointer(Basis))]
+_native_library.cpgeo_surface_basis_uv.restype = ctypes.c_int
+_native_library.cpgeo_surface_basis_uv.errcheck = _check_status
 
-_lib.cpgeo_basis_value_destroy.argtypes = [P(Basis)]
-_lib.cpgeo_basis_value_destroy.restype = None
+_native_library.cpgeo_basis_value_destroy.argtypes = [Pointer(Basis)]
+_native_library.cpgeo_basis_value_destroy.restype = None
 
-_lib.cpgeo_triangulate_reference.argtypes = [Doubles, Size, P(P(Mesh))]
-_lib.cpgeo_triangulate_reference.restype = C.c_int
-_lib.cpgeo_triangulate_reference.errcheck = _check_status
+_native_library.cpgeo_triangulate_reference.argtypes = [Doubles, Size, Pointer(Pointer(Mesh))]
+_native_library.cpgeo_triangulate_reference.restype = ctypes.c_int
+_native_library.cpgeo_triangulate_reference.errcheck = _check_status
 
-_lib.cpgeo_optimize_mesh_edges.argtypes = [P(Mesh), Size, P(P(Mesh))]
-_lib.cpgeo_optimize_mesh_edges.restype = C.c_int
-_lib.cpgeo_optimize_mesh_edges.errcheck = _check_status
+_native_library.cpgeo_optimize_mesh_edges.argtypes = [Pointer(Mesh), Size, Pointer(Pointer(Mesh))]
+_native_library.cpgeo_optimize_mesh_edges.restype = ctypes.c_int
+_native_library.cpgeo_optimize_mesh_edges.errcheck = _check_status
 
-_lib.cpgeo_surface_sample_reference_mesh.argtypes = [
+_native_library.cpgeo_surface_sample_reference_mesh.argtypes = [
     Handle,
-    P(Sampling),
+    Pointer(Sampling),
     Doubles,
     Size,
     Size,
-    P(P(Mesh)),
+    Pointer(Pointer(Mesh)),
 ]
-_lib.cpgeo_surface_sample_reference_mesh.restype = C.c_int
-_lib.cpgeo_surface_sample_reference_mesh.errcheck = _check_status
+_native_library.cpgeo_surface_sample_reference_mesh.restype = ctypes.c_int
+_native_library.cpgeo_surface_sample_reference_mesh.errcheck = _check_status
 
-_lib.cpgeo_surface_sample_mesh.argtypes = [
+_native_library.cpgeo_surface_sample_mesh.argtypes = [
     Handle,
-    P(Sampling),
+    Pointer(Sampling),
     Doubles,
     Size,
     Size,
-    P(P(Mesh)),
+    Pointer(Pointer(Mesh)),
 ]
-_lib.cpgeo_surface_sample_mesh.restype = C.c_int
-_lib.cpgeo_surface_sample_mesh.errcheck = _check_status
+_native_library.cpgeo_surface_sample_mesh.restype = ctypes.c_int
+_native_library.cpgeo_surface_sample_mesh.errcheck = _check_status
 
-_lib.cpgeo_mesh_destroy.argtypes = [P(Mesh)]
-_lib.cpgeo_mesh_destroy.restype = None
+_native_library.cpgeo_mesh_destroy.argtypes = [Pointer(Mesh)]
+_native_library.cpgeo_mesh_destroy.restype = None
 
-_lib.cpgeo_surface_reconstruct.argtypes = [
+_native_library.cpgeo_surface_reconstruct.argtypes = [
     Handle,
-    P(Reconstruction),
+    Pointer(Reconstruction),
     Indices,
     Size,
     Indices,
 ]
-_lib.cpgeo_surface_reconstruct.restype = C.c_int
-_lib.cpgeo_surface_reconstruct.errcheck = _check_status
+_native_library.cpgeo_surface_reconstruct.restype = ctypes.c_int
+_native_library.cpgeo_surface_reconstruct.errcheck = _check_status
 
-_lib.cpgeo_surface_symmetry_mirror_preview.argtypes = [
-    Handle,
-    P(Mirror),
-    P(P(SymmetricMesh)),
-]
-_lib.cpgeo_surface_symmetry_mirror_preview.restype = C.c_int
-_lib.cpgeo_surface_symmetry_mirror_preview.errcheck = _check_status
+_native_library.cpgeo_symmetry_mirror_axis.argtypes = [Int, Double, Doubles]
+_native_library.cpgeo_symmetry_mirror_axis.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_mirror_axis.errcheck = _check_status
 
-_lib.cpgeo_surface_symmetry_mirror_apply.argtypes = [Handle, P(Mirror)]
-_lib.cpgeo_surface_symmetry_mirror_apply.restype = C.c_int
-_lib.cpgeo_surface_symmetry_mirror_apply.errcheck = _check_status
+_native_library.cpgeo_symmetry_mirror_plane.argtypes = [Doubles, Double, Doubles]
+_native_library.cpgeo_symmetry_mirror_plane.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_mirror_plane.errcheck = _check_status
 
-_lib.cpgeo_surface_symmetry_rotational_preview.argtypes = [
-    Handle,
-    P(Rotation),
-    P(P(SymmetricMesh)),
-]
-_lib.cpgeo_surface_symmetry_rotational_preview.restype = C.c_int
-_lib.cpgeo_surface_symmetry_rotational_preview.errcheck = _check_status
+_native_library.cpgeo_symmetry_rotation_axis.argtypes = [Int, Doubles, Size, Doubles]
+_native_library.cpgeo_symmetry_rotation_axis.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_rotation_axis.errcheck = _check_status
 
-_lib.cpgeo_surface_symmetry_rotational_apply.argtypes = [Handle, P(Rotation)]
-_lib.cpgeo_surface_symmetry_rotational_apply.restype = C.c_int
-_lib.cpgeo_surface_symmetry_rotational_apply.errcheck = _check_status
+_native_library.cpgeo_symmetry_rotation.argtypes = [Doubles, Doubles, Size, Doubles]
+_native_library.cpgeo_symmetry_rotation.restype = ctypes.c_int
+_native_library.cpgeo_symmetry_rotation.errcheck = _check_status
 
-_lib.cpgeo_symmetric_mesh_destroy.argtypes = [P(SymmetricMesh)]
-_lib.cpgeo_symmetric_mesh_destroy.restype = None
+_native_library.cpgeo_surface_symmetry_preview.argtypes = [Handle, Pointer(SymmetryGroup), Pointer(Pointer(SymmetricMesh))]
+_native_library.cpgeo_surface_symmetry_preview.restype = ctypes.c_int
+_native_library.cpgeo_surface_symmetry_preview.errcheck = _check_status
 
-_lib.cpgeo_surface_fit_spline_patches.argtypes = [Handle, P(FitOptions), P(FitHandle)]
-_lib.cpgeo_surface_fit_spline_patches.restype = C.c_int
-_lib.cpgeo_surface_fit_spline_patches.errcheck = _check_status
+_native_library.cpgeo_surface_symmetry_apply.argtypes = [Handle, Pointer(SymmetryGroup)]
+_native_library.cpgeo_surface_symmetry_apply.restype = ctypes.c_int
+_native_library.cpgeo_surface_symmetry_apply.errcheck = _check_status
 
-_lib.cpgeo_spline_fit_destroy.argtypes = [FitHandle]
-_lib.cpgeo_spline_fit_destroy.restype = None
+_native_library.cpgeo_symmetric_mesh_destroy.argtypes = [Pointer(SymmetricMesh)]
+_native_library.cpgeo_symmetric_mesh_destroy.restype = None
+
+_native_library.cpgeo_surface_fit_spline_patches.argtypes = [Handle, Pointer(FitOptions), Pointer(FitHandle)]
+_native_library.cpgeo_surface_fit_spline_patches.restype = ctypes.c_int
+_native_library.cpgeo_surface_fit_spline_patches.errcheck = _check_status
+
+_native_library.cpgeo_spline_fit_destroy.argtypes = [FitHandle]
+_native_library.cpgeo_spline_fit_destroy.restype = None
 
 
 def size(value):
@@ -325,7 +337,7 @@ def size(value):
 
 
 def array(value, width=None, integer=False):
-    values = np.asarray(value)
+    values = numpy.asarray(value)
     if (
         integer
         and values.size
@@ -338,18 +350,18 @@ def array(value, width=None, integer=False):
         raise ValueError("Indices must fit nonnegative int32")
     if width is not None and (values.ndim != 2 or values.shape[1] != width):
         raise ValueError(f"Expected an (N,{width}) array")
-    return np.ascontiguousarray(values, dtype=np.int32 if integer else np.float64)
+    return numpy.ascontiguousarray(values, dtype=numpy.int32 if integer else numpy.float64)
 
 
-def ptr(a):
-    return a.ctypes.data_as(Indices if a.dtype == np.int32 else Doubles)
+def array_data_pointer(array_buffer):
+    return array_buffer.ctypes.data_as(Indices if array_buffer.dtype == numpy.int32 else Doubles)
 
 
 def copy(pointer, shape):
     """Copy a result before releasing its native owner, including empty arrays."""
     if 0 in shape:
-        return np.empty(shape, dtype=np.dtype(pointer._type_))
-    return np.ctypeslib.as_array(pointer, shape=shape).copy()
+        return numpy.empty(shape, dtype=numpy.dtype(pointer._type_))
+    return numpy.ctypeslib.as_array(pointer, shape=shape).copy()
 
 
 def unpack_mesh(mesh):
@@ -359,7 +371,8 @@ def unpack_mesh(mesh):
 
 
 def unpack_map(mapping):
-    return copy(mapping.indices, (mapping.rows, mapping.columns))
+    return (copy(mapping.relations, (mapping.relation_count, 3)),
+            copy(mapping.transforms, (mapping.transform_count, 4, 4)), mapping.fixed_count)
 
 
 def _order(order):
@@ -370,150 +383,151 @@ def _order(order):
 
 def set_max_threads(count: int) -> None:
     """Set the process-wide native worker budget. Zero selects the runtime default."""
-    _lib.cpgeo_set_max_threads(size(count))
+    _native_library.cpgeo_set_max_threads(size(count))
 
 
 def get_max_threads() -> int:
     """Return the configured process-wide native worker budget."""
     count = Size()
-    _lib.cpgeo_get_max_threads(C.byref(count))
+    _native_library.cpgeo_get_max_threads(ctypes.byref(count))
     return count.value
 
 
 def surface_create(
-    control_points: np.ndarray, triangles: np.ndarray, influence_count: int = 20
+    control_points: numpy.ndarray, triangles: numpy.ndarray, influence_count: int = 20
 ) -> Handle:
     """Create a surface from physical control points and their oriented triangles."""
     points = array(control_points, 3)
     faces = array(triangles, 3, integer=True)
-    mesh = Mesh(len(points), ptr(points), len(faces), ptr(faces))
+    mesh = Mesh(len(points), array_data_pointer(points), len(faces), array_data_pointer(faces))
     options = SurfaceOptions(size(influence_count))
     handle = Handle()
-    _lib.cpgeo_surface_create(C.byref(mesh), C.byref(options), C.byref(handle))
+    _native_library.cpgeo_surface_create(ctypes.byref(mesh), ctypes.byref(options), ctypes.byref(handle))
     return handle
 
 
 def surface_destroy(handle: Handle) -> None:
     """Release an owned surface handle."""
-    _lib.cpgeo_surface_destroy(handle)
+    _native_library.cpgeo_surface_destroy(handle)
 
 
 def snapshot_create(handle: Handle) -> SurfaceSnapshot:
     """Copy the control mesh, reference data and symmetry groups in a single read."""
-    result = P(Snapshot)()
-    _lib.cpgeo_snapshot_create(handle, C.byref(result))
+    result = Pointer(Snapshot)()
+    _native_library.cpgeo_snapshot_create(handle, ctypes.byref(result))
     try:
-        s = result.contents
-        points, faces = unpack_mesh(s.mesh)
-        n = len(points)
+        snapshot = result.contents
+        points, faces = unpack_mesh(snapshot.mesh)
+        vertex_count = len(points)
         return SurfaceSnapshot(
             points,
             faces,
-            copy(s.nodes, (n, 3)),
-            copy(s.thresholds, (n,)),
-            unpack_map(s.symmetry),
-            s.options.influence_count,
+            copy(snapshot.nodes, (vertex_count, 3)),
+            copy(snapshot.thresholds, (vertex_count,)),
+            *unpack_map(snapshot.symmetry),
+            snapshot.options.influence_count,
         )
     finally:
-        _lib.cpgeo_snapshot_destroy(result)
+        _native_library.cpgeo_snapshot_destroy(result)
 
 
-def surface_set_control_points(handle: Handle, control_points: np.ndarray) -> None:
+def surface_set_control_points(handle: Handle, control_points: numpy.ndarray) -> None:
     """Update the physical positions of the current controls."""
     points = array(control_points, 3)
-    _lib.cpgeo_surface_set_control_points(handle, ptr(points), len(points))
+    _native_library.cpgeo_surface_set_control_points(handle, array_data_pointer(points), len(points))
 
 
 def surface_replace_control_mesh(
-    handle: Handle, control_points: np.ndarray, triangles: np.ndarray
+    handle: Handle, control_points: numpy.ndarray, triangles: numpy.ndarray
 ) -> None:
     """Replace the control mesh and rebuild its reference parameterization."""
     points = array(control_points, 3)
     faces = array(triangles, 3, integer=True)
-    mesh = Mesh(len(points), ptr(points), len(faces), ptr(faces))
-    _lib.cpgeo_surface_replace_control_mesh(handle, C.byref(mesh))
+    mesh = Mesh(len(points), array_data_pointer(points), len(faces), array_data_pointer(faces))
+    _native_library.cpgeo_surface_replace_control_mesh(handle, ctypes.byref(mesh))
 
 
 def _evaluation_buffers(count, derivative):
     """Allocate the position and derivative arrays requested by the evaluation order."""
     order = _order(derivative)
-    arrays = tuple(np.empty((count, 3) + (2,) * i) for i in range(order + 1))
-    return Evaluation(*(ptr(a) for a in arrays)), arrays[0] if order == 0 else arrays
+    arrays = tuple(numpy.empty((count, 3) + (2,) * derivative_order) for derivative_order in range(order + 1))
+    buffers = Evaluation(*(array_data_pointer(derivative_buffer) for derivative_buffer in arrays))
+    return buffers, arrays[0] if order == 0 else arrays
 
 
-def reference_to_uv(points: np.ndarray) -> np.ndarray:
+def reference_to_uv(points: numpy.ndarray) -> numpy.ndarray:
     """Project unit-sphere sites to the fixed UV chart."""
     sites = array(points, 3)
-    uv = np.empty((len(sites), 2))
-    _lib.cpgeo_reference_to_uv(ptr(sites), len(sites), ptr(uv))
-    return uv
+    uv_points = numpy.empty((len(sites), 2))
+    _native_library.cpgeo_reference_to_uv(array_data_pointer(sites), len(sites), array_data_pointer(uv_points))
+    return uv_points
 
 
-def uv_to_reference(points: np.ndarray, derivative: int = 0) -> EvaluationArrays:
+def uv_to_reference(points: numpy.ndarray, derivative: int = 0) -> EvaluationArrays:
     """Lift UV sites to the reference sphere through the requested derivative order."""
-    uv = array(points, 2)
-    output, arrays = _evaluation_buffers(len(uv), derivative)
-    _lib.cpgeo_uv_to_reference(ptr(uv), len(uv), output)
+    uv_points = array(points, 2)
+    output, arrays = _evaluation_buffers(len(uv_points), derivative)
+    _native_library.cpgeo_uv_to_reference(array_data_pointer(uv_points), len(uv_points), output)
     return arrays
 
 
 def surface_evaluate_reference(
-    handle: Handle, points: np.ndarray, derivative: int = 0
+    handle: Handle, points: numpy.ndarray, derivative: int = 0
 ) -> EvaluationArrays:
     """Evaluate the physical surface at reference-sphere sites."""
     sites = array(points, 3)
     output, arrays = _evaluation_buffers(len(sites), derivative)
-    _lib.cpgeo_surface_evaluate_reference(handle, ptr(sites), len(sites), output)
+    _native_library.cpgeo_surface_evaluate_reference(handle, array_data_pointer(sites), len(sites), output)
     return arrays
 
 
 def surface_evaluate_uv(
-    handle: Handle, points: np.ndarray, derivative: int = 0
+    handle: Handle, points: numpy.ndarray, derivative: int = 0
 ) -> EvaluationArrays:
     """Evaluate the physical surface at fixed-chart UV sites."""
-    uv = array(points, 2)
-    output, arrays = _evaluation_buffers(len(uv), derivative)
-    _lib.cpgeo_surface_evaluate_uv(handle, ptr(uv), len(uv), output)
+    uv_points = array(points, 2)
+    output, arrays = _evaluation_buffers(len(uv_points), derivative)
+    _native_library.cpgeo_surface_evaluate_uv(handle, array_data_pointer(uv_points), len(uv_points), output)
     return arrays
 
 
 def _take_basis(result, order):
     """Copy a sparse basis result into NumPy arrays and release its native storage."""
     try:
-        b = result.contents
-        n = b.entries
+        basis = result.contents
+        entry_count = basis.entries
         return BasisValue(
-            copy(b.offsets, (b.rows + 1,)),
-            copy(b.indices, (n,)),
-            copy(b.value, (n,)),
-            copy(b.first, (n, 2)) if order >= 1 else None,
-            copy(b.second, (n, 2, 2)) if order >= 2 else None,
+            copy(basis.offsets, (basis.rows + 1,)),
+            copy(basis.indices, (entry_count,)),
+            copy(basis.value, (entry_count,)),
+            copy(basis.first, (entry_count, 2)) if order >= 1 else None,
+            copy(basis.second, (entry_count, 2, 2)) if order >= 2 else None,
         )
     finally:
-        _lib.cpgeo_basis_value_destroy(result)
+        _native_library.cpgeo_basis_value_destroy(result)
 
 
 def surface_basis_reference(
-    handle: Handle, points: np.ndarray, derivative: int = 0
+    handle: Handle, points: numpy.ndarray, derivative: int = 0
 ) -> BasisValue:
     """Evaluate sparse weights and UV derivatives at reference-sphere sites."""
     sites = array(points, 3)
     order = _order(derivative)
-    result = P(Basis)()
-    _lib.cpgeo_surface_basis_reference(
-        handle, ptr(sites), len(sites), order, C.byref(result)
+    result = Pointer(Basis)()
+    _native_library.cpgeo_surface_basis_reference(
+        handle, array_data_pointer(sites), len(sites), order, ctypes.byref(result)
     )
     return _take_basis(result, order)
 
 
 def surface_basis_uv(
-    handle: Handle, points: np.ndarray, derivative: int = 0
+    handle: Handle, points: numpy.ndarray, derivative: int = 0
 ) -> BasisValue:
     """Evaluate sparse weights and their derivatives at UV sites."""
-    uv = array(points, 2)
+    uv_points = array(points, 2)
     order = _order(derivative)
-    result = P(Basis)()
-    _lib.cpgeo_surface_basis_uv(handle, ptr(uv), len(uv), order, C.byref(result))
+    result = Pointer(Basis)()
+    _native_library.cpgeo_surface_basis_uv(handle, array_data_pointer(uv_points), len(uv_points), order, ctypes.byref(result))
     return _take_basis(result, order)
 
 
@@ -522,31 +536,31 @@ def _take_mesh(result):
     try:
         return unpack_mesh(result.contents)
     finally:
-        _lib.cpgeo_mesh_destroy(result)
+        _native_library.cpgeo_mesh_destroy(result)
 
 
-def triangulate_reference(sphere_points: np.ndarray) -> np.ndarray:
+def triangulate_reference(sphere_points: numpy.ndarray) -> numpy.ndarray:
     """Triangulate distinct unit-sphere sites, preserving their original indices."""
     points = array(sphere_points).reshape(-1, 3)
-    result = P(Mesh)()
-    _lib.cpgeo_triangulate_reference(ptr(points), len(points), C.byref(result))
+    result = Pointer(Mesh)()
+    _native_library.cpgeo_triangulate_reference(array_data_pointer(points), len(points), ctypes.byref(result))
     try:
         mesh = result.contents
         return copy(mesh.triangles, (mesh.triangle_count, 3))
     finally:
-        _lib.cpgeo_mesh_destroy(result)
+        _native_library.cpgeo_mesh_destroy(result)
 
 
 def optimize_mesh_edges(
-    vertices: np.ndarray, faces: np.ndarray, max_iterations: int = 100
-) -> tuple[np.ndarray, np.ndarray]:
+    vertices: numpy.ndarray, faces: numpy.ndarray, max_iterations: int = 100
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     """Improve physical triangle angles while preserving vertex order."""
     points = array(vertices, 3)
     triangles = array(faces, 3, integer=True)
-    source = Mesh(len(points), ptr(points), len(triangles), ptr(triangles))
-    result = P(Mesh)()
-    _lib.cpgeo_optimize_mesh_edges(
-        C.byref(source), size(max_iterations), C.byref(result)
+    source = Mesh(len(points), array_data_pointer(points), len(triangles), array_data_pointer(triangles))
+    result = Pointer(Mesh)()
+    _native_library.cpgeo_optimize_mesh_edges(
+        ctypes.byref(source), size(max_iterations), ctypes.byref(result)
     )
     return _take_mesh(result)
 
@@ -555,20 +569,20 @@ def surface_sample_mesh(
     handle: Handle,
     seed_size: float = 1.0,
     smoothing_sweeps: int = 10,
-    initial_nodes: np.ndarray | None = None,
+    initial_nodes: numpy.ndarray | None = None,
     fixed_count: int = 0,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     """Sample the physical surface, optionally preserving a prefix of the seeds."""
-    seeds = np.empty((0, 3)) if initial_nodes is None else array(initial_nodes, 3)
+    seeds = numpy.empty((0, 3)) if initial_nodes is None else array(initial_nodes, 3)
     options = Sampling(seed_size, size(smoothing_sweeps))
-    result = P(Mesh)()
-    _lib.cpgeo_surface_sample_mesh(
+    result = Pointer(Mesh)()
+    _native_library.cpgeo_surface_sample_mesh(
         handle,
-        C.byref(options),
-        ptr(seeds),
+        ctypes.byref(options),
+        array_data_pointer(seeds),
         len(seeds),
         size(fixed_count),
-        C.byref(result),
+        ctypes.byref(result),
     )
     return _take_mesh(result)
 
@@ -577,20 +591,20 @@ def surface_sample_reference_mesh(
     handle: Handle,
     seed_size: float = 1.0,
     smoothing_sweeps: int = 10,
-    initial_nodes: np.ndarray | None = None,
+    initial_nodes: numpy.ndarray | None = None,
     fixed_count: int = 0,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[numpy.ndarray, numpy.ndarray]:
     """Sample the reference sphere, optionally preserving a prefix of the seeds."""
-    seeds = np.empty((0, 3)) if initial_nodes is None else array(initial_nodes, 3)
+    seeds = numpy.empty((0, 3)) if initial_nodes is None else array(initial_nodes, 3)
     options = Sampling(seed_size, size(smoothing_sweeps))
-    result = P(Mesh)()
-    _lib.cpgeo_surface_sample_reference_mesh(
+    result = Pointer(Mesh)()
+    _native_library.cpgeo_surface_sample_reference_mesh(
         handle,
-        C.byref(options),
-        ptr(seeds),
+        ctypes.byref(options),
+        array_data_pointer(seeds),
         len(seeds),
         size(fixed_count),
-        C.byref(result),
+        ctypes.byref(result),
     )
     return _take_mesh(result)
 
@@ -601,81 +615,108 @@ def surface_reconstruct(
     smoothing_sweeps: int = 10,
     *,
     matching_alpha: float | None = 0.1,
-    fixed_control_indices: np.ndarray | None = None,
-) -> np.ndarray:
+    fixed_control_indices: numpy.ndarray | None = None,
+) -> numpy.ndarray:
     """Rebuild the surface and return the new indices of the prescribed fixed controls."""
     fixed = array(
         [] if fixed_control_indices is None else fixed_control_indices, integer=True
     )
     if fixed.ndim != 1:
         raise ValueError("Expected one-dimensional fixed control indices")
-    indices = np.empty_like(fixed)
+    indices = numpy.empty_like(fixed)
     options = Reconstruction(
         Sampling(seed_size, size(smoothing_sweeps)),
         matching_alpha is not None,
         0.0 if matching_alpha is None else matching_alpha,
     )
-    _lib.cpgeo_surface_reconstruct(
-        handle, C.byref(options), ptr(fixed), len(fixed), ptr(indices)
+    _native_library.cpgeo_surface_reconstruct(
+        handle, ctypes.byref(options), array_data_pointer(fixed), len(fixed), array_data_pointer(indices)
     )
     return indices
 
 
-def _take_preview(result):
-    """Copy the preview mesh and correspondence before releasing their shared owner."""
+def symmetry_mirror(plane="yz", offset=0.) -> numpy.ndarray:
+    """Build a homogeneous mirror generator through the native C API.
+
+    Args:
+        plane: Coordinate plane "xy", "xz" or "yz", or a nonzero normal vector.
+        offset: Signed distance along the unit normal, in model units.
+
+    Returns:
+        An independently owned row-major matrix with shape (4, 4).
+    """
+    result = numpy.empty((4, 4), dtype=numpy.float64)
+    if isinstance(plane, str):
+        axes = {"yz": 0, "xz": 1, "xy": 2}
+        if plane.lower() not in axes:
+            raise ValueError("Expected plane 'xy', 'xz' or 'yz'")
+        _native_library.cpgeo_symmetry_mirror_axis(axes[plane.lower()], offset, array_data_pointer(result))
+    else:
+        normal = array(plane)
+        if normal.shape != (3,):
+            raise ValueError("Expected a three-component plane normal")
+        _native_library.cpgeo_symmetry_mirror_plane(array_data_pointer(normal), offset, array_data_pointer(result))
+    return result
+
+
+def symmetry_rotation(axis="z", periods=2, point=None) -> numpy.ndarray:
+    """Build a homogeneous cyclic rotation generator through the native C API.
+
+    Args:
+        axis: Positive coordinate direction "x", "y" or "z", or a nonzero direction vector.
+        periods: Number of equal sectors per revolution, at least two.
+        point: Physical point on the axis. None selects the origin.
+
+    Returns:
+        An independently owned (4, 4) matrix for one positive right-hand rotation step.
+    """
+    origin = None if point is None else array(point)
+    if origin is not None and origin.shape != (3,):
+        raise ValueError("Expected a three-component point on the rotation axis")
+    point_pointer = None if origin is None else array_data_pointer(origin)
+    result = numpy.empty((4, 4), dtype=numpy.float64)
+    if isinstance(axis, str):
+        axes = {"x": 0, "y": 1, "z": 2}
+        if axis.lower() not in axes:
+            raise ValueError("Expected axis 'x', 'y' or 'z'")
+        _native_library.cpgeo_symmetry_rotation_axis(axes[axis.lower()], point_pointer, size(periods),
+                                                    array_data_pointer(result))
+    else:
+        direction = array(axis)
+        if direction.shape != (3,):
+            raise ValueError("Expected a three-component rotation direction")
+        _native_library.cpgeo_symmetry_rotation(array_data_pointer(direction), point_pointer, size(periods),
+                                               array_data_pointer(result))
+    return result
+
+
+def surface_symmetry(handle, generators, spacing, fixed_indices, replicate_primary, primary_direction, apply,
+                     min_triangle_angle_degrees, max_normal_angle_degrees):
+    """Call the native group preview or commit and copy the resulting mesh and shared map."""
+    generators = array(generators)
+    if generators.ndim != 3 or generators.shape[1:] != (4, 4) or len(generators) == 0:
+        raise ValueError("Expected (N,4,4) homogeneous symmetry generators")
+    fixed = array([] if fixed_indices is None else fixed_indices, integer=True)
+    if fixed.ndim != 1:
+        raise ValueError("Expected one-dimensional fixed control indices")
+    direction = array(primary_direction)
+    if direction.shape != (3,):
+        raise ValueError("Expected a three-component primary direction")
+    group = SymmetryGroup(array_data_pointer(generators), len(generators), spacing,
+                          array_data_pointer(fixed), len(fixed), bool(replicate_primary), (Double * 3)(*direction),
+                          min_triangle_angle_degrees, max_normal_angle_degrees)
+    if apply:
+        _native_library.cpgeo_surface_symmetry_apply(handle, ctypes.byref(group))
+        state = snapshot_create(handle)
+        return SymmetryProjection(state.control_points, state.triangles, state.correspondence,
+                                  state.transforms, state.fixed_count)
+    result = Pointer(SymmetricMesh)()
+    _native_library.cpgeo_surface_symmetry_preview(handle, ctypes.byref(group), ctypes.byref(result))
     try:
-        preview = result.contents
-        return (*unpack_mesh(preview.mesh), unpack_map(preview.symmetry))
+        data = result.contents
+        return SymmetryProjection(*unpack_mesh(data.mesh), *unpack_map(data.symmetry))
     finally:
-        _lib.cpgeo_symmetric_mesh_destroy(result)
-
-
-def _mirror_options(plane, plane_offset, keep_positive):
-    return Mirror(("xy", "xz", "yz").index(plane), plane_offset, bool(keep_positive))
-
-
-def surface_symmetry_mirror_preview(
-    handle: Handle,
-    plane: str = "yz",
-    plane_offset: float = 0.0,
-    keep_positive: bool = True,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Preview the mirrored mesh and its point pairs."""
-    options = _mirror_options(plane, plane_offset, keep_positive)
-    result = P(SymmetricMesh)()
-    _lib.cpgeo_surface_symmetry_mirror_preview(
-        handle, C.byref(options), C.byref(result)
-    )
-    return _take_preview(result)
-
-
-def surface_symmetry_mirror_apply(
-    handle: Handle,
-    plane: str = "yz",
-    plane_offset: float = 0.0,
-    keep_positive: bool = True,
-) -> None:
-    """Commit mirror symmetry to the surface."""
-    options = _mirror_options(plane, plane_offset, keep_positive)
-    _lib.cpgeo_surface_symmetry_mirror_apply(handle, C.byref(options))
-
-
-def surface_symmetry_rotational_preview(
-    handle: Handle, periods: int = 2
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Preview the rotated mesh and its periodic point groups."""
-    options = Rotation(size(periods))
-    result = P(SymmetricMesh)()
-    _lib.cpgeo_surface_symmetry_rotational_preview(
-        handle, C.byref(options), C.byref(result)
-    )
-    return _take_preview(result)
-
-
-def surface_symmetry_rotational_apply(handle: Handle, periods: int = 2) -> None:
-    """Commit rotational symmetry to the surface."""
-    options = Rotation(size(periods))
-    _lib.cpgeo_surface_symmetry_rotational_apply(handle, C.byref(options))
+        _native_library.cpgeo_symmetric_mesh_destroy(result)
 
 
 def surface_fit_spline_patches(
@@ -688,10 +729,10 @@ def surface_fit_spline_patches(
     """Fit spline patches and return a handle owned by the caller."""
     options = FitOptions(tolerance, size(max_spans), size(target_nodes))
     result = FitHandle()
-    _lib.cpgeo_surface_fit_spline_patches(handle, C.byref(options), C.byref(result))
+    _native_library.cpgeo_surface_fit_spline_patches(handle, ctypes.byref(options), ctypes.byref(result))
     return result
 
 
 def spline_fit_destroy(handle: FitHandle) -> None:
     """Release a native patch fit."""
-    _lib.cpgeo_spline_fit_destroy(handle)
+    _native_library.cpgeo_spline_fit_destroy(handle)

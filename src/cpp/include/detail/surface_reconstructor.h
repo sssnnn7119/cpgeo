@@ -1,13 +1,12 @@
 #pragma once
 
 #include "../types/reconstruction.h"
-#include "../types/smoothing_patch.h"
-#include "../types/spline_tile.h"
 #include "surface_builder.h"
 #include "surface_mapper.h"
 #include "../types/surface_state.h"
 #include "../half_edge_mesh.h"
 #include "../types/axial_chart.h"
+#include "../types/sphere_frame.h"
 #include "../types/coordinates.h"
 #include "../types/fit_options.h"
 #include "../types/reconstruction_options.h"
@@ -28,157 +27,290 @@ namespace cpgeo::detail
         /// Borrows builder and mapper for sampling and rebuilding. Both components must outlive
         /// this reconstructor.
         ///
-        /// @param[in] builder Borrowed construction component. Its lifetime must cover this
+        /// @param[in] p_builder Borrowed construction component. Its lifetime must cover this
         ///     reconstructor.
-        /// @param[in] mapper Borrowed mapping component. Its lifetime must cover this
+        /// @param[in] p_mapper Borrowed mapping component. Its lifetime must cover this
         ///     reconstructor.
-        SurfaceReconstructor(const SurfaceBuilder &builder, const SurfaceMapper &mapper);
+        SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_mapper);
 
         /// Samples the surface on its reference sphere.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] options Target physical edge length and number of smoothing sweeps.
-        /// @param[in] initial_nodes Ordered unit-sphere seeds. An empty span selects the
+        /// @param[in] p_options Target physical edge length and number of smoothing sweeps.
+        /// @param[in] p_initial_nodes Ordered unit-sphere seeds. An empty span selects the
         ///     current reference nodes.
-        /// @param[in] fixed_count Number of leading seeds whose reference coordinates and
+        /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
         /// @return An owned unit-sphere triangulation with the fixed seed prefix preserved.
-        [[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &source,
-                                                         const SamplingOptions &options, std::span<const Point3> initial_nodes, std::size_t fixed_count) const;
+        [[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &p_source,
+                                                         const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
 
         /// Maps the reference sampling mesh into physical space.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] options Target physical edge length and number of smoothing sweeps.
-        /// @param[in] initial_nodes Ordered unit-sphere seeds. An empty span selects the
+        /// @param[in] p_options Target physical edge length and number of smoothing sweeps.
+        /// @param[in] p_initial_nodes Ordered unit-sphere seeds. An empty span selects the
         ///     current reference nodes.
-        /// @param[in] fixed_count Number of leading seeds whose reference coordinates and
+        /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
         /// @return Physical vertices with the ordering and connectivity of
         ///     sample_reference_mesh for the same inputs.
-        [[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &source,
-                                               const SamplingOptions &options, std::span<const Point3> initial_nodes, std::size_t fixed_count) const;
+        [[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &p_source,
+                                               const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
 
         /// Approximates the surface with bicubic patches within the sampled position tolerance.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] options Position tolerance in model units, span limit, and target node
+        /// @param[in] p_options Position tolerance in model units, span limit, and target node
         ///     count per patch.
         /// @return Patches, chart information, and sampled position and seam errors.
-        [[nodiscard]] SplineFit fit_spline_patches(const SurfaceState &source, const FitOptions &options) const;
+        [[nodiscard]] SplineFit fit_spline_patches(const SurfaceState &p_source, const FitOptions &p_options) const;
 
         /// Builds a replacement model while preserving the specified physical controls.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] options Sampling settings, control-fitting switch, and regularization
+        /// @param[in] p_options Sampling settings, control-fitting switch, and regularization
         ///     weight.
-        /// @param[in] fixed_control_indices Current indices of controls to retain at their
+        /// @param[in] p_fixed_control_indices Current indices of controls to retain at their
         ///     exact physical positions.
         /// @return The candidate state and the new fixed-control indices in input order.
-        [[nodiscard]] Reconstruction reconstruct(const SurfaceState &source,
-                                                 const ReconstructionOptions &options, std::span<const Index> fixed_control_indices) const;
+        [[nodiscard]] Reconstruction reconstruct(const SurfaceState &p_source,
+                                                 const ReconstructionOptions &p_options, std::span<const Index> p_fixed_control_indices) const;
 
     private:
+        /// Local spring problem. Movable vertices precede its read-only boundary.
+        struct SmoothingPatch
+        {
+            std::vector<Index> m_vertex_indices;
+            std::size_t m_active_count{};
+            std::vector<std::array<Index, 2>> m_edges;
+            std::vector<Triangle> m_faces;
+            std::vector<Index> m_source_faces;
+            double m_volume_budget6{};
+        };
+
+        /// Rectangle on a cube face. Node coordinates use the root face's [0,1] chart.
+        struct SplineTile
+        {
+            Index m_face{};
+            std::array<double, 4> m_bounds{};
+            std::vector<Point2> m_nodes;
+        };
+
+        /// Active cubic basis indices, values and first derivatives.
+        struct CubicBasis
+        {
+            Index m_first;
+            std::array<double,4> m_value;
+            std::array<double,4> m_derivative;
+        };
+
+        /// Physical patch position and its two local tangent vectors.
+        struct PatchEvaluation
+        {
+            Point3 m_position;
+            Point3 m_tangent_u;
+            Point3 m_tangent_v;
+        };
+
         /// Adapt an already triangulated reference mesh, preserving edges between fixed controls.
-        [[nodiscard]] TriangleMesh refine_reference_mesh(const SurfaceState &state, const SamplingOptions &options,
-                                                         TriangleMesh mesh, std::size_t fixed) const;
+        [[nodiscard]] TriangleMesh refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
+                                                         TriangleMesh p_mesh, std::size_t p_fixed) const;
 
         /// Splits long edges and collapses short ones using their physical lengths.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] reference_mesh Triangulated seed mesh in unit-sphere coordinates.
-        /// @param[in] seed_size Target edge length measured on the physical surface in model
+        /// @param[in] p_reference_mesh Triangulated seed mesh in unit-sphere coordinates.
+        /// @param[in] p_seed_size Target edge length measured on the physical surface in model
         ///     units.
-        /// @param[in] fixed_count Number of leading seeds whose reference coordinates and
+        /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
         /// @return The updated reference mesh with its fixed seed prefix intact.
-        [[nodiscard]] TriangleMesh adapt_seed_density(const SurfaceState &source, TriangleMesh reference_mesh,
-                                                      double seed_size, std::size_t fixed_count) const;
+        [[nodiscard]] TriangleMesh adapt_seed_density(const SurfaceState &p_source, TriangleMesh p_reference_mesh,
+                                                      double p_seed_size, std::size_t p_fixed_count) const;
 
         /// Partitions a sweep into overlapping patches and divides each shared face allowance
         /// among its patches.
         ///
-        /// @param[in] reference_vertices Unit-sphere seed coordinates in topology vertex order.
-        /// @param[in] topology Oriented triangle connectivity in the original vertex and face order.
-        /// @param[in] fixed_count Number of leading seeds whose reference coordinates and
+        /// @param[in] p_reference_vertices Unit-sphere seed coordinates in topology vertex order.
+        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
+        /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
         /// @return Patches with movable vertices, read-only neighbors, and local volume
         ///     allowances.
-        [[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> reference_vertices,
-                                                                                 const HalfEdgeMesh &topology, std::size_t fixed_count);
+        [[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> p_reference_vertices,
+                                                                                 const HalfEdgeMesh &p_topology, std::size_t p_fixed_count);
 
         /// Runs one smoothing sweep before edge flips. Independent patches share the thread
         /// budget, and conflicting patches commit in order.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] patches Ordered smoothing patches with their conflicts and volume
+        /// @param[in] p_patches Ordered smoothing patches with their conflicts and volume
         ///     allowances.
-        /// @param[in] reference_vertices Unit-sphere vertices in mesh order at sweep entry.
+        /// @param[in] p_reference_vertices Unit-sphere vertices in mesh order at sweep entry.
         /// @return Updated reference vertices in mesh order, subject to the 5% whole-sweep
         ///     volume limit.
-        [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &source,
-                                                          std::span<const SmoothingPatch> patches, std::vector<Point3> reference_vertices) const;
+        [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &p_source,
+                                                          std::span<const SmoothingPatch> p_patches, std::vector<Point3> p_reference_vertices) const;
 
         /// Optimizes one patch in local chart coordinates with Newton steps and backtracking.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] patch Movable seed indices, fixed neighborhood, edges, and volume
+        /// @param[in] p_patch Movable seed indices, fixed neighborhood, edges, and volume
         ///     allowance for this patch.
-        /// @param[in] local_vertices Unit-sphere vertices in patch order, with the movable
+        /// @param[in] p_local_vertices Unit-sphere vertices in patch order, with the movable
         ///     vertices first.
         /// @return Updated movable vertices in patch order for the producer to commit.
-        [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &source, const SmoothingPatch &patch,
-                                                       std::vector<Point3> local_vertices) const;
+        [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &p_source, const SmoothingPatch &p_patch,
+                                                       std::vector<Point3> p_local_vertices) const;
 
         /// Fits candidate control positions to physical targets by regularized least squares.
         ///
-        /// @param[in] candidate Candidate state supplying the basis for the fitted controls.
-        /// @param[in] targets Physical positions sampled from the source surface in fitting-row
+        /// @param[in] p_candidate Candidate state supplying the basis for the fitted controls.
+        /// @param[in] p_targets Physical positions sampled from the source surface in fitting-row
         ///     order.
-        /// @param[in] fixed_positions Exact physical positions prescribed for the leading
+        /// @param[in] p_fixed_positions Exact physical positions prescribed for the leading
         ///     candidate controls.
-        /// @param[in] matching_alpha Nonnegative regularization weight. Zero selects ordinary
+        /// @param[in] p_matching_alpha Nonnegative regularization weight. Zero selects ordinary
         ///     least squares.
         /// @return Physical control positions in candidate order with fixed_positions preserved
         ///     exactly.
-        [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &candidate,
-                                                             std::span<const Point3> targets, std::span<const Point3> fixed_positions, double matching_alpha) const;
+        [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
+                                                             std::span<const Point3> p_targets, std::span<const Point3> p_fixed_positions, double p_matching_alpha) const;
 
         /// Partitions the reference domain according to the requested control-node count.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] chart Optional axial parameterization. An empty value selects the
+        /// @param[in] p_chart Optional axial parameterization. An empty value selects the
         ///     standard cube-sphere chart.
-        /// @param[in] options Position tolerance in model units, span limit, and target node
+        /// @param[in] p_options Position tolerance in model units, span limit, and target node
         ///     count per patch.
         /// @return Tiles with root faces, UV bounds, and assigned reference nodes.
-        [[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &source,
-                                                                     const std::optional<AxialChart> &chart, const FitOptions &options) const;
+        [[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &p_source,
+                                                                     const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
 
         /// Fits adjacent tiles with shared boundaries and refines them within the configured
         /// span limit.
         ///
-        /// @param[in] source Source surface supplying the geometry and mapping for this
+        /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] tiles Reference-domain tiles to fit, with their bounds and assigned
+        /// @param[in] p_tiles Reference-domain tiles to fit, with their bounds and assigned
         ///     nodes.
-        /// @param[in] chart Optional axial parameterization. An empty value selects the
+        /// @param[in] p_chart Optional axial parameterization. An empty value selects the
         ///     standard cube-sphere chart.
-        /// @param[in] options Position tolerance in model units, span limit, and target node
+        /// @param[in] p_options Position tolerance in model units, span limit, and target node
         ///     count per patch.
         /// @return Bicubic patches and errors measured on independent validation samples.
-        [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &source, std::vector<SplineTile> tiles,
-                                                 const std::optional<AxialChart> &chart, const FitOptions &options) const;
+        [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &p_source, std::vector<SplineTile> p_tiles,
+                                                 const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
 
-        const SurfaceBuilder &builder_;
-        const SurfaceMapper &mapper_;
+        /// Chooses a local stereographic frame for a patch solve.
+        ///
+        /// @param[in] p_movable_vertices Unit-sphere vertices that the patch optimizer may move.
+        /// @return An orthonormal frame with its pole away from the movable vertices.
+        [[nodiscard]] static SphereFrame choose_patch_frame(std::span<const Point3> p_movable_vertices);
+
+        /// Normalizes an axis for the smoothing stereographic chart.
+        /// @param[in] p_direction Owned nonzero reference-space axis.
+        /// @return Unit direction computed with the Euclidean norm.
+        [[nodiscard]] static Point3 normalize_chart_axis(Point3 p_direction);
+
+        /// Splits all intersecting spline tiles along a common cube coordinate.
+        /// @param[in] p_tiles Owned conforming tile partition.
+        /// @param[in] p_axis Cube coordinate axis.
+        /// @param[in] p_split_coordinate Root-coordinate position in [0,1].
+        /// @return Updated partition with each node assigned to one child.
+        [[nodiscard]] static std::vector<SplineTile> split_strip(std::vector<SplineTile> p_tiles,
+                                                                 int p_axis, double p_split_coordinate);
+
+        /// Selects a logarithmic axial chart for two concentrated groups of reference knots.
+        /// @param[in] p_geometry Reference nodes and their support radii.
+        /// @return An axial chart for elongated parameterizations, or the standard cube chart.
+        [[nodiscard]] static std::optional<AxialChart> select_axial_chart(const SurfaceSnapshot &p_geometry);
+        /// Maps a sphere site to its cube face coordinates in [-1,1].
+        /// @param[in] p_reference_point Reference-sphere site in world coordinates.
+        /// @param[in] p_chart Axial chart or empty for the cube-sphere chart.
+        /// @return Cube coordinates on the boundary of [-1,1]^3.
+        [[nodiscard]] static Point3 to_cube(const Point3 &p_reference_point, const std::optional<AxialChart> &p_chart);
+        /// Maps cube coordinates in [-1,1] to a unit reference direction.
+        /// @param[in] p_cube Site on the boundary of [-1,1]^3.
+        /// @param[in] p_chart Axial chart or empty for the cube-sphere chart.
+        /// @return Unit reference direction in world coordinates.
+        [[nodiscard]] static Point3 from_cube(const Point3 &p_cube, const std::optional<AxialChart> &p_chart);
+        /// Returns the two increasing coordinate axes that orient this cube face outward.
+        /// @param[in] p_face Root face index in +X,-X,+Y,-Y,+Z,-Z order.
+        /// @return Coordinate axes for increasing u and v.
+        [[nodiscard]] static std::array<int, 2> face_axes(Index p_face);
+        /// Embeds root-face parameters in the cube.
+        /// @param[in] p_face Root face index.
+        /// @param[in] p_u_parameter Root parameter in [0,1].
+        /// @param[in] p_v_parameter Root parameter in [0,1].
+        /// @return Cube coordinates in [-1,1].
+        [[nodiscard]] static Point3 cube_site(Index p_face, double p_u_parameter, double p_v_parameter);
+        /// Returns the Greville interpolation sites of a clamped cubic knot vector.
+        /// @param[in] p_breaks Strictly increasing normalized knot breaks.
+        /// @return One parameter per control point.
+        [[nodiscard]] static std::vector<double> spline_sites(std::span<const double> p_breaks);
+        /// Solves the tensor-product interpolation equations on the Greville grid.
+        /// @param[in] p_u_breaks Normalized knot breaks on the first axis.
+        /// @param[in] p_v_breaks Normalized knot breaks on the second axis.
+        /// @param[in] p_samples Physical grid sites with v varying fastest.
+        /// @return Bicubic poles in the sample grid order.
+        [[nodiscard]] static std::vector<Point3> interpolate_grid(std::span<const double> p_u_breaks,
+                                                           std::span<const double> p_v_breaks,
+                                                           std::vector<Point3> p_samples);
+        /// Evaluates position and both tangent vectors in patch coordinates.
+        /// @param[in] p_patch Fitted surface and its normalized knot breaks.
+        /// @param[in] p_u_parameter Local parameter on the first axis.
+        /// @param[in] p_v_parameter Local parameter on the second axis.
+        /// @return Position, u tangent and v tangent.
+        [[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, double p_u_parameter,
+                                                     double p_v_parameter);
+
+        /// Computes the scalar product used by axial spline charts.
+        /// @param[in] p_first_vector First reference-space vector.
+        /// @param[in] p_second_vector Second reference-space vector.
+        /// @return Sum of component products in axis order.
+        [[nodiscard]] static double spline_dot_product(const Point3 &p_first_vector,
+                                                        const Point3 &p_second_vector);
+
+        /// Normalizes a nonzero direction for an axial spline chart.
+        /// @param[in] p_direction Owned reference-space direction.
+        /// @return Direction divided by its Euclidean length.
+        [[nodiscard]] static Point3 normalize_spline_direction(Point3 p_direction);
+
+        /// Reads the full cubic knot vector from its distinct clamped breaks.
+        /// @param[in] p_breaks Ordered distinct breaks including both endpoints once.
+        /// @param[in] p_knot_index Index in the full clamped knot vector.
+        /// @return Knot value with repeated endpoint multiplicity.
+        [[nodiscard]] static double spline_knot(std::span<const double> p_breaks, int p_knot_index);
+
+        /// Evaluates the four active cubic basis values and their first derivatives.
+        /// @param[in] p_breaks Ordered distinct clamped breaks.
+        /// @param[in] p_parameter Parameter on the normalized spline axis.
+        /// @return First active basis index, values and first derivatives.
+        [[nodiscard]] static CubicBasis evaluate_cubic_basis(std::span<const double> p_breaks,
+                                                             double p_parameter);
+
+        /// Solves the banded interpolation equations along one tensor-product axis.
+        /// @param[in] p_breaks Ordered distinct clamped breaks on this axis.
+        /// @param[in] p_values Owned physical sample grid in line/stride order.
+        /// @param[in] p_stride Distance between consecutive sites of one line.
+        /// @param[in] p_lines Number of interpolation lines sharing the same matrix.
+        /// @return Owned grid after solving all lines in all three physical coordinates.
+        [[nodiscard]] static std::vector<Point3> solve_spline_axis(std::span<const double> p_breaks,
+                                                                   std::vector<Point3> p_values,
+                                                                   int p_stride, int p_lines);
+
+        const SurfaceBuilder &m_builder;
+        const SurfaceMapper &m_mapper;
     };
 } // namespace cpgeo::detail

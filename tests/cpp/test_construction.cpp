@@ -7,44 +7,46 @@ using namespace fixture;
 /// Checks reference coverage, support radii, and state preservation across a coordinate update
 /// and a rejected mesh replacement.
 ///
-/// @param[in] mesh Triangle mesh in physical space.
-static void check_construction(const TriangleMesh &mesh)
+/// @param[in] p_mesh Triangle mesh in physical space.
+static void check_construction(const TriangleMesh &p_mesh)
 {
-    Surface surface(view(mesh), {.influence_count = 8});
+    Surface surface(view(p_mesh), {.m_influence_count = 8});
     const auto before = surface.snapshot();
-    CHECK(before.control_mesh.vertices == mesh.vertices);
-    CHECK(before.control_mesh.triangles == mesh.triangles);
-    CHECK(before.reference_nodes.size() == mesh.vertices.size());
-    check_reference_mesh({before.reference_nodes, before.control_mesh.triangles});
-    CHECK(signed_volume(view(mesh)) * signed_volume(view(before.control_mesh)) > 0);
-    CHECK(before.thresholds.size() == before.reference_nodes.size());
-    for (std::size_t i = 0; i < before.reference_nodes.size(); ++i) {
-        const auto &p = before.reference_nodes[i];
+    CHECK(before.m_control_mesh.m_vertices == p_mesh.m_vertices);
+    CHECK(before.m_control_mesh.m_triangles == p_mesh.m_triangles);
+    CHECK(before.m_reference_nodes.size() == p_mesh.m_vertices.size());
+    check_reference_mesh({before.m_reference_nodes, before.m_control_mesh.m_triangles});
+    CHECK(signed_volume(view(p_mesh)) * signed_volume(view(before.m_control_mesh)) > 0);
+    CHECK(before.m_thresholds.size() == before.m_reference_nodes.size());
+    for (std::size_t node_index = 0; node_index < before.m_reference_nodes.size(); ++node_index) {
+        const auto &reference_node = before.m_reference_nodes[node_index];
         std::vector<double> distances;
-        for (std::size_t j = 0; j < before.reference_nodes.size(); ++j) {
-            if (i == j) continue;
-            const auto &q = before.reference_nodes[j];
-            distances.push_back(std::hypot(p[0]-q[0], p[1]-q[1], p[2]-q[2]));
+        for (std::size_t neighbor_index = 0; neighbor_index < before.m_reference_nodes.size(); ++neighbor_index) {
+            if (node_index == neighbor_index) continue;
+            const auto &neighbor_node = before.m_reference_nodes[neighbor_index];
+            distances.push_back(std::hypot(reference_node[0] - neighbor_node[0],
+                                           reference_node[1] - neighbor_node[1],
+                                           reference_node[2] - neighbor_node[2]));
         }
         std::sort(distances.begin(), distances.end());
-        CHECK(std::abs(before.thresholds[i] - distances.at(7)) < 1e-10);
+        CHECK(std::abs(before.m_thresholds[node_index] - distances.at(7)) < 1e-10);
     }
 
-    auto controls = mesh.vertices;
-    for (auto &p : controls) p[0] += 0.75;
+    auto controls = p_mesh.m_vertices;
+    for (auto &control_point : controls) control_point[0] += 0.75;
     surface.set_control_points(controls);
     const auto moved = surface.snapshot();
-    CHECK(moved.control_mesh.vertices == controls && before.control_mesh.vertices == mesh.vertices);
-    CHECK(moved.reference_nodes == before.reference_nodes && moved.thresholds == before.thresholds);
-    auto open = mesh;
-    open.triangles.pop_back();
+    CHECK(moved.m_control_mesh.m_vertices == controls && before.m_control_mesh.m_vertices == p_mesh.m_vertices);
+    CHECK(moved.m_reference_nodes == before.m_reference_nodes && moved.m_thresholds == before.m_thresholds);
+    auto open = p_mesh;
+    open.m_triangles.pop_back();
     try {
         surface.replace_control_mesh(view(open));
         CHECK(false);
     } catch (const std::invalid_argument &) {}
     const auto after = surface.snapshot();
-    CHECK(after.control_mesh.vertices == controls && after.control_mesh.triangles == moved.control_mesh.triangles);
-    CHECK(after.reference_nodes == moved.reference_nodes && after.thresholds == moved.thresholds);
+    CHECK(after.m_control_mesh.m_vertices == controls && after.m_control_mesh.m_triangles == moved.m_control_mesh.m_triangles);
+    CHECK(after.m_reference_nodes == moved.m_reference_nodes && after.m_thresholds == moved.m_thresholds);
 }
 
 /// Checks that both input windings survive parameterization and failed model replacement.
@@ -55,6 +57,6 @@ int main()
     set_max_threads(1);
     auto mesh = waisted_mesh();
     check_construction(mesh);
-    for (auto &t : mesh.triangles) std::swap(t[1], t[2]);
+    for (auto &triangle : mesh.m_triangles) std::swap(triangle[1], triangle[2]);
     check_construction(mesh);
 }

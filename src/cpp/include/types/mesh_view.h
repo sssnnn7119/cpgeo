@@ -8,7 +8,7 @@ namespace cpgeo
 {
     struct MeshView
     {
-        std::span<const Point3> vertices;
-        std::span<const Triangle> triangles;
+        std::span<const Point3> m_vertices;
+        std::span<const Triangle> m_triangles;
     };
 } // namespace cpgeo

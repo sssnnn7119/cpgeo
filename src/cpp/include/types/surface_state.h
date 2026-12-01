@@ -9,7 +9,7 @@ namespace cpgeo::detail
     // change. A control-point-only update reuses the reference nodes and index.
     struct SurfaceState
     {
-        SurfaceSnapshot geometry;
-        SupportIndex support_index;
+        SurfaceSnapshot m_geometry;
+        SupportIndex m_support_index;
     };
 } // namespace cpgeo::detail

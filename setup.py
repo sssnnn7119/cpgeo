@@ -1,67 +1,116 @@
-"""Build the platform C ABI into the Python distribution using the native CMake project."""
+"""Build the ctypes shared library through CMake and package a platform wheel."""
 
-from pathlib import Path
 import os
+from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 
 from setuptools import Extension, setup
-from setuptools.command.build_ext import build_ext
 from setuptools.command.bdist_wheel import bdist_wheel
+from setuptools.command.build_ext import build_ext
+from setuptools.command.build_py import build_py
 
 
-class NativeLibrary(build_ext):
+class PythonBuild(build_py):
+    """Stage the current Python files without artifacts from previous package layouts."""
+
+    def run(self):
+        """Clear the generated package staging directory before copying Python sources."""
+        destination = Path(self.build_lib).resolve() / "cpgeo"
+        source = Path(self.get_package_dir("cpgeo")).resolve()
+        if destination == source:
+            raise RuntimeError("The package build directory must differ from the source directory")
+        if destination.exists():
+            shutil.rmtree(destination)
+        super().run()
+
+
+class CMakeBuild(build_ext):
+    """Build the C ABI library using setuptools' native and editable build paths."""
+
     def get_ext_filename(self, fullname):
-        name = {"win32": "cpgeo.dll", "darwin": "libcpgeo.dylib"}.get(
+        """Return a shared-library path without a CPython extension suffix.
+
+        Args:
+            fullname: Dotted native target name, or its final component.
+
+        Returns:
+            Platform library filename within the target's package path.
+        """
+        library_name = {"win32": "cpgeo.dll", "darwin": "libcpgeo.dylib"}.get(
             sys.platform, "libcpgeo.so"
         )
-        return str(Path(*fullname.split(".")[:-1], name))
+        return str(Path(*fullname.split(".")[:-1]) / library_name)
 
-    def build_extension(self, ext):
-        root = Path(__file__).resolve().parent
-        build = Path(self.build_temp).resolve() / "cpgeo"
-        config = "Debug" if self.debug else "Release"
+    def build_extension(self, extension):
+        """Configure and build one CMake target into the wheel staging directory.
+
+        Args:
+            extension: Native target whose package path determines library placement.
+        """
+        source_directory = Path(__file__).resolve().parent
+        library_path = Path(self.get_ext_fullpath(extension.name)).resolve()
+        build_directory = Path(self.build_temp).resolve() / extension.name
+        build_directory.mkdir(parents=True, exist_ok=True)
+        library_path.parent.mkdir(parents=True, exist_ok=True)
+        configuration = "Debug" if self.debug else "Release"
+        arguments = [
+            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={library_path.parent}",
+            f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={library_path.parent}",
+            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_{configuration.upper()}={library_path.parent}",
+            f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_{configuration.upper()}={library_path.parent}",
+        ]
+        generator = os.environ.get("CMAKE_GENERATOR", "")
+        multi_configuration = (
+            generator.startswith("Visual Studio")
+            or generator in {"Xcode", "Ninja Multi-Config"}
+            or (sys.platform == "win32" and not generator)
+        )
+        if multi_configuration:
+            arguments.append(f"-DCMAKE_CONFIGURATION_TYPES={configuration}")
+        else:
+            arguments.append(f"-DCMAKE_BUILD_TYPE={configuration}")
+        if sys.platform == "win32" and (not generator or generator.startswith("Visual Studio")):
+            architectures = {"win32": "Win32", "win-amd64": "x64", "win-arm64": "ARM64"}
+            arguments.extend(["-A", architectures[self.plat_name]])
+        if sys.platform == "darwin":
+            architectures = re.findall(r"-arch\s+(\S+)", os.environ.get("ARCHFLAGS", ""))
+            if architectures:
+                arguments.append(f"-DCMAKE_OSX_ARCHITECTURES={';'.join(architectures)}")
+            deployment_target = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
+            if deployment_target:
+                arguments.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target}")
+        arguments.extend(shlex.split(os.environ.get("CMAKE_ARGS", "")))
         subprocess.run(
-            [
-                "cmake",
-                "-S",
-                str(root),
-                "-B",
-                str(build),
-                f"-DCMAKE_BUILD_TYPE={config}",
-            ],
+            ["cmake", "-S", str(source_directory), "-B", str(build_directory), *arguments],
             check=True,
         )
-        subprocess.run(
-            [
-                "cmake",
-                "--build",
-                str(build),
-                "--config",
-                config,
-                "--parallel",
-                os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "4"),
-            ],
-            check=True,
-        )
-        target = Path(self.get_ext_fullpath(ext.name))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        source = next(
-            p
-            for folder in (build / "lib", build / "bin")
-            for p in (folder / config / target.name, folder / target.name)
-            if p.is_file()
-        )
-        shutil.copy2(source, target)
+        build_command = [
+            "cmake", "--build", str(build_directory), "--config", configuration, "--target", "cpgeo"
+        ]
+        if "CMAKE_BUILD_PARALLEL_LEVEL" not in os.environ:
+            build_command.extend(["--parallel", str(self.parallel or min(os.cpu_count() or 1, 8))])
+        subprocess.run(build_command, check=True)
+        if not library_path.is_file():
+            raise RuntimeError(f"CMake did not produce the expected library: {library_path}")
 
 
 class PlatformWheel(bdist_wheel):
+    """Keep the OS/architecture tag while sharing a wheel across Python 3 ABIs."""
+
     def get_tag(self):
+        """Return the Python-independent native wheel tag.
+
+        Returns:
+            Python 3, no Python ABI, and the native platform tag.
+        """
         return "py3", "none", super().get_tag()[2]
 
 
 setup(
-    ext_modules=[Extension("cpgeo.bin._native", sources=[])],
-    cmdclass={"build_ext": NativeLibrary, "bdist_wheel": PlatformWheel},
+    ext_modules=[Extension("cpgeo.bin._native", sources=[], language="c++")],
+    cmdclass={"build_py": PythonBuild, "build_ext": CMakeBuild, "bdist_wheel": PlatformWheel},
 )

@@ -8,7 +8,7 @@ namespace cpgeo
 {
     struct TriangleMesh
     {
-        std::vector<Point3> vertices;
-        std::vector<Triangle> triangles;
+        std::vector<Point3> m_vertices;
+        std::vector<Triangle> m_triangles;
     };
 } // namespace cpgeo

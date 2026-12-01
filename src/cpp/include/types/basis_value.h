@@ -7,16 +7,16 @@
 
 namespace cpgeo
 {
-    // Query i occupies [query_point_offsets[i], query_point_offsets[i+1]).
-    // All orders share these entries. The last offset is K = control_indices.size().
+    // Query i occupies [m_query_point_offsets[i], m_query_point_offsets[i+1]).
+    // All orders share these entries. The last offset is K = m_control_indices.size().
     // Requested fields have K, 2*K and 4*K scalars, with UV axes in row-major order.
     struct BasisValue
     {
-        std::vector<std::size_t> query_point_offsets{0};
-        std::vector<Index> control_indices;
-        std::vector<double> value;
-        std::vector<double> first;
-        std::vector<double> second;
+        std::vector<std::size_t> m_query_point_offsets{0};
+        std::vector<Index> m_control_indices;
+        std::vector<double> m_value;
+        std::vector<double> m_first;
+        std::vector<double> m_second;
 
         /// Counts query rows from their CSR offsets.
         ///

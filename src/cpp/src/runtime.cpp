@@ -15,9 +15,9 @@ namespace cpgeo
         std::atomic<std::size_t> configured_max_threads{0};
     }
 
-    void set_max_threads(const std::size_t max_threads) noexcept
+    void set_max_threads(const std::size_t p_max_threads) noexcept
     {
-        configured_max_threads.store(max_threads, std::memory_order_relaxed);
+        configured_max_threads.store(p_max_threads, std::memory_order_relaxed);
     }
 
     std::size_t get_max_threads() noexcept

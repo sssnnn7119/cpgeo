@@ -13,6 +13,22 @@ static void test_snapshot_lifetime(void)
     cpgeo_surface *surface = NULL;
     const cpgeo_snapshot *before = NULL, *after = NULL;
     CHECK(cpgeo_surface_create(&mesh, &options, &surface) == CPGEO_OK && surface);
+    cpgeo_symmetry_group group = CPGEO_SYMMETRY_GROUP_INIT;
+    const double reflection[16] = {-1,0,0,-0.5, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    group.m_generators = reflection;
+    group.m_generator_count = 1;
+    const int32_t fixed_primary = 0;
+    group.m_fixed_control_indices = &fixed_primary;
+    group.m_fixed_count = 1;
+    group.m_replicate_primary = false;
+    const cpgeo_symmetric_mesh *candidate = NULL;
+    CHECK(cpgeo_surface_symmetry_preview(surface, &group, &candidate) == CPGEO_INVALID_ARGUMENT);
+    CHECK(candidate == NULL);
+    group.m_replicate_primary = true;
+    CHECK(cpgeo_surface_symmetry_preview(surface, &group, &candidate) == CPGEO_OK);
+    CHECK(candidate->m_mesh.m_vertex_count == 10 && candidate->m_correspondence.m_transform_count == 2);
+    CHECK(candidate->m_correspondence.m_relation_count == 10 && candidate->m_correspondence.m_fixed_count == 2);
+    cpgeo_symmetric_mesh_destroy(candidate);
     const double uv_point[2] = {0.2, 0.4};
     double position[3], first[6], second[12], reference[3];
     const cpgeo_evaluation_result value = {position, NULL, NULL};
@@ -32,18 +48,18 @@ static void test_snapshot_lifetime(void)
     CHECK(cpgeo_surface_evaluate_reference(surface, north, 1, value) == CPGEO_OK);
     CHECK(cpgeo_surface_evaluate_reference(surface, north, 1, tangent) == CPGEO_INVALID_ARGUMENT);
     const cpgeo_basis_order orders[] = {CPGEO_BASIS_VALUE, CPGEO_BASIS_FIRST, CPGEO_BASIS_SECOND};
-    for (size_t i = 0; i < 3; ++i) {
+    for (size_t order_index = 0; order_index < 3; ++order_index) {
         const cpgeo_basis_value *basis = NULL;
-        CHECK(cpgeo_surface_basis_uv(surface, uv_point, 1, orders[i], &basis) == CPGEO_OK);
-        CHECK(basis && basis->query_count == 1 && basis->nonzero_count > 0);
-        CHECK(basis->query_point_offsets[0] == 0 && basis->query_point_offsets[1] == basis->nonzero_count);
-        CHECK(basis->control_indices && basis->value);
-        CHECK((basis->first != NULL) == (i >= 1) && (basis->second != NULL) == (i == 2));
+        CHECK(cpgeo_surface_basis_uv(surface, uv_point, 1, orders[order_index], &basis) == CPGEO_OK);
+        CHECK(basis && basis->m_query_count == 1 && basis->m_nonzero_count > 0);
+        CHECK(basis->m_query_point_offsets[0] == 0 && basis->m_query_point_offsets[1] == basis->m_nonzero_count);
+        CHECK(basis->m_control_indices && basis->m_value);
+        CHECK((basis->m_first != NULL) == (order_index >= 1) && (basis->m_second != NULL) == (order_index == 2));
         cpgeo_basis_value_destroy(basis);
     }
     const cpgeo_basis_value *basis = NULL;
     CHECK(cpgeo_surface_basis_reference(surface, reference, 1, CPGEO_BASIS_SECOND, &basis) == CPGEO_OK);
-    CHECK(basis && basis->value && basis->first && basis->second);
+    CHECK(basis && basis->m_value && basis->m_first && basis->m_second);
     cpgeo_basis_value_destroy(basis);
     basis = NULL;
     CHECK(cpgeo_surface_basis_reference(surface, north, 1, CPGEO_BASIS_FIRST, &basis) == CPGEO_INVALID_ARGUMENT);
@@ -58,7 +74,7 @@ static void test_snapshot_lifetime(void)
     vertices[0] = 1.25;
     CHECK(cpgeo_surface_set_control_points(surface, vertices, 5) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_snapshot_create(surface, &after) == CPGEO_OK && after);
-    CHECK(after->control_mesh.vertices[0] == 1.0);
+    CHECK(after->m_control_mesh.m_vertices[0] == 1.0);
     cpgeo_snapshot_destroy(after);
     CHECK(cpgeo_surface_set_control_points(surface, vertices, 6) == CPGEO_OK);
     CHECK(cpgeo_snapshot_create(surface, &after) == CPGEO_OK && after);
@@ -68,14 +84,16 @@ static void test_snapshot_lifetime(void)
     const cpgeo_basis_value *persistent = NULL;
     CHECK(cpgeo_surface_basis_uv(surface,uv_point,1,CPGEO_BASIS_SECOND,&persistent) == CPGEO_OK);
     cpgeo_surface_destroy(surface);
-    CHECK(persistent->query_count == 1 && persistent->nonzero_count > 0);
+    CHECK(persistent->m_query_count == 1 && persistent->m_nonzero_count > 0);
     double sum = 0;
-    for (size_t i = 0; i < persistent->nonzero_count; ++i) sum += persistent->value[i];
+    for (size_t entry_index = 0; entry_index < persistent->m_nonzero_count; ++entry_index)
+        sum += persistent->m_value[entry_index];
     CHECK(sum > 0.999999999 && sum < 1.000000001);
     cpgeo_basis_value_destroy(persistent);
-    CHECK(before->control_mesh.vertex_count == 6 && before->control_mesh.vertices[0] == 1.0);
-    CHECK(after->control_mesh.vertices[0] == 1.25);
-    for (size_t i = 0; i < 18; ++i) CHECK(after->reference_nodes[i] == before->reference_nodes[i]);
+    CHECK(before->m_control_mesh.m_vertex_count == 6 && before->m_control_mesh.m_vertices[0] == 1.0);
+    CHECK(after->m_control_mesh.m_vertices[0] == 1.25);
+    for (size_t coordinate_index = 0; coordinate_index < 18; ++coordinate_index)
+        CHECK(after->m_reference_nodes[coordinate_index] == before->m_reference_nodes[coordinate_index]);
     cpgeo_snapshot_destroy(before);
     cpgeo_snapshot_destroy(after);
 }
@@ -84,9 +102,26 @@ static void test_snapshot_lifetime(void)
 static void test_projection_arguments(void)
 {
     const double north[] = {0, 0, 1};
-    double uv[2];
+    double uv_points[2];
     CHECK(cpgeo_reference_to_uv(NULL, 0, NULL) == CPGEO_OK);
-    CHECK(cpgeo_reference_to_uv(north, 1, uv) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_reference_to_uv(north, 1, uv_points) == CPGEO_INVALID_ARGUMENT);
+}
+
+/// Checks C99 axis helpers, finite input validation and caller-owned output buffers.
+static void test_symmetry_generators(void)
+{
+    double matrix[16];
+    CHECK(cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Z, 40., matrix) == CPGEO_OK);
+    CHECK(matrix[10] == -1. && matrix[11] == 80. && matrix[15] == 1.);
+    CHECK(cpgeo_symmetry_mirror_axis((cpgeo_axis)3, 0., matrix) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_symmetry_mirror_axis(CPGEO_AXIS_X, 0., NULL) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_symmetry_rotation_axis(CPGEO_AXIS_Z, NULL, 2, matrix) == CPGEO_OK);
+    CHECK(matrix[0] == -1. && matrix[5] == -1. && matrix[10] == 1. && matrix[15] == 1.);
+    const double direction[3] = {0., 0., 0.};
+    CHECK(cpgeo_symmetry_mirror_plane(direction, 0., matrix) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_symmetry_rotation(direction, NULL, 4, matrix) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_symmetry_rotation_axis(CPGEO_AXIS_X, NULL, 1, matrix) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_symmetry_rotation(NULL, NULL, 4, matrix) == CPGEO_INVALID_ARGUMENT);
 }
 
 // Checks ABI version, snapshot ownership, argument errors, and destruction of null
@@ -97,6 +132,7 @@ int main(void)
     CHECK(cpgeo_set_max_threads(1) == CPGEO_OK);
     test_snapshot_lifetime();
     test_projection_arguments();
+    test_symmetry_generators();
     cpgeo_surface_destroy(NULL);
     cpgeo_snapshot_destroy(NULL);
     cpgeo_mesh_destroy(NULL);

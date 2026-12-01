@@ -13,7 +13,7 @@
 | 类别 | 类型 |
 | --- | --- |
 | 曲面基础类型 | [`cpgeo_mesh`](#type-mesh)、[`cpgeo_surface`](#type-surface)、[`cpgeo_status`](#type-status)、[`cpgeo_surface_options`](#type-surface_options)、[`cpgeo_snapshot`](#type-snapshot) |
-| 对称处理 | [`cpgeo_symmetry_mirror_options`](#type-symmetry_mirror_options)、[`cpgeo_symmetry_rotational_options`](#type-symmetry_rotational_options)、[`cpgeo_symmetry_map`](#type-symmetry_map)、[`cpgeo_symmetric_mesh`](#type-symmetric_mesh) |
+| 对称处理 | [`cpgeo_axis`](#type-axis)、[`cpgeo_symmetry_group`](#type-symmetry_group)、[`cpgeo_symmetry_map`](#type-symmetry_map)、[`cpgeo_symmetric_mesh`](#type-symmetric_mesh) |
 | 曲面求值与基函数权重 | [`cpgeo_evaluation_result`](#type-evaluation_result)、[`cpgeo_basis_order`](#type-basis_order)、[`cpgeo_basis_value`](#type-basis_value) |
 | 网格采样与曲面重建 | [`cpgeo_sampling_options`](#type-sampling_options)、[`cpgeo_reconstruction_options`](#type-reconstruction_options) |
 | B 样条拟合 | [`cpgeo_fit_options`](#type-fit_options)、[`cpgeo_spline_patch`](#type-spline_patch)、[`cpgeo_axial_chart`](#type-axial_chart)、[`cpgeo_spline_fit`](#type-spline_fit) |
@@ -41,10 +41,10 @@
 
 ```c
 typedef struct cpgeo_mesh {
-    size_t vertex_count;
-    const double* vertices;     /* [vertex_count,3] */
-    size_t triangle_count;
-    const int32_t* triangles;   /* [triangle_count,3] vertex indices */
+    size_t m_vertex_count;
+    const double* m_vertices;     /* [m_vertex_count,3] */
+    size_t m_triangle_count;
+    const int32_t* m_triangles;   /* [m_triangle_count,3] vertex indices */
 } cpgeo_mesh;
 ```
 
@@ -52,10 +52,10 @@ typedef struct cpgeo_mesh {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `vertex_count` | `size_t` | 顶点数 V。 |
-| `vertices` | `const double*` | `[V,3]`。第 i 个顶点的三个坐标从 `vertices[3*i]` 开始。 |
-| `triangle_count` | `size_t` | 三角面数 F。 |
-| `triangles` | `const int32_t*` | `[F,3]`。第 j 个三角面的三个顶点索引从 `triangles[3*j]` 开始，每项取值范围为 `[0,V)`。 |
+| `m_vertex_count` | `size_t` | 顶点数 V。 |
+| `m_vertices` | `const double*` | `[V,3]`。第 i 个顶点的三个坐标从 `m_vertices[3*i]` 开始。 |
+| `m_triangle_count` | `size_t` | 三角面数 F。 |
+| `m_triangles` | `const int32_t*` | `[F,3]`。第 j 个三角面的三个顶点索引从 `m_triangles[3*j]` 开始，每项取值范围为 `[0,V)`。 |
 
 采样接口返回的顶层网格由 `cpgeo_mesh_destroy` 释放。快照或对称预览中的内嵌网格随所属对象释放。
 
@@ -93,7 +93,7 @@ typedef enum cpgeo_status {
 
 ```c
 typedef struct cpgeo_surface_options {
-    size_t influence_count; /* 1 <= count < number of control points */
+    size_t m_influence_count; /* 1 <= m_influence_count < number of control points */
 } cpgeo_surface_options;
 #define CPGEO_SURFACE_OPTIONS_INIT {20}
 ```
@@ -102,7 +102,7 @@ typedef struct cpgeo_surface_options {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `influence_count` | `size_t` | 参考球节点影响邻域的大小，默认 20。范围为 `1 <= influence_count < V`，V 为控制点数。 |
+| `m_influence_count` | `size_t` | 参考球节点影响邻域的大小，默认 20。范围为 `1 <= m_influence_count < V`，V 为控制点数。 |
 
 <a id="type-snapshot"></a>
 
@@ -110,11 +110,11 @@ typedef struct cpgeo_surface_options {
 
 ```c
 typedef struct cpgeo_snapshot {
-    cpgeo_mesh control_mesh;
-    const double* reference_nodes; /* [control_mesh.vertex_count,3] */
-    const double* thresholds;      /* [control_mesh.vertex_count] */
-    cpgeo_symmetry_map symmetry;
-    cpgeo_surface_options options;
+    cpgeo_mesh m_control_mesh;
+    const double* m_reference_nodes; /* [m_control_mesh.m_vertex_count,3] */
+    const double* m_thresholds;      /* [m_control_mesh.m_vertex_count] */
+    cpgeo_symmetry_map m_symmetry;
+    cpgeo_surface_options m_options;
 } cpgeo_snapshot;
 ```
 
@@ -122,92 +122,107 @@ typedef struct cpgeo_snapshot {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `control_mesh` | `cpgeo_mesh` | 当前控制网格，顶点为物理空间的控制点。 |
-| `reference_nodes` | `const double*` | `[V,3]`，第 i 行为第 i 个控制点对应的参考球节点坐标，V 为控制点数。 |
-| `thresholds` | `const double*` | `[V]`，第 i 项为第 i 个参考球节点的影响阈值。 |
-| `symmetry` | `cpgeo_symmetry_map` | 当前控制网格的[对称对应表](#type-symmetry_map)。 |
-| `options` | `cpgeo_surface_options` | 曲面当前的构建选项。 |
+| `m_control_mesh` | `cpgeo_mesh` | 当前控制网格，顶点为物理空间的控制点。 |
+| `m_reference_nodes` | `const double*` | `[V,3]`，第 i 行为第 i 个控制点对应的参考球节点坐标，V 为控制点数。 |
+| `m_thresholds` | `const double*` | `[V]`，第 i 项为第 i 个参考球节点的影响阈值。 |
+| `m_symmetry` | `cpgeo_symmetry_map` | 当前控制网格的[对称对应表](#type-symmetry_map)。 |
+| `m_options` | `cpgeo_surface_options` | 曲面当前的构建选项。 |
 
 ### 对称处理
 
-<a id="type-symmetry_mirror_options"></a>
+<a id="type-axis"></a>
 
-#### `cpgeo_symmetry_mirror_options`　镜面对称选项
+#### `cpgeo_axis`　坐标轴
 
 ```c
-enum { CPGEO_PLANE_XY = 0, CPGEO_PLANE_XZ = 1, CPGEO_PLANE_YZ = 2 };
-typedef struct cpgeo_symmetry_mirror_options {
-    int32_t plane;
-    double plane_offset;
-    int32_t keep_positive; /* 1 retains the positive side, 0 the negative */
-} cpgeo_symmetry_mirror_options;
-#define CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT {CPGEO_PLANE_YZ, 0.0, 1}
+typedef enum cpgeo_axis
+{
+    CPGEO_AXIS_X = 0,
+    CPGEO_AXIS_Y = 1,
+    CPGEO_AXIS_Z = 2
+} cpgeo_axis;
 ```
 
-定义物理空间中的镜面位置和保留侧。
+**功能**　指定镜面法向或旋转轴的坐标方向。对应枚举值为 X、Y、Z 正方向。
+
+<a id="type-symmetry_group"></a>
+
+#### `cpgeo_symmetry_group`　有限对称群
+
+```c
+typedef struct cpgeo_symmetry_group
+{
+    const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
+    size_t m_generator_count;
+    double m_spacing; ///< Control spacing in model units.
+    const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Seam sites and their labels are discarded.
+    size_t m_fixed_count;
+    bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
+    double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
+    double m_min_triangle_angle_degrees; ///< Soft new-triangle minimum-angle target in [0,60), in degrees.
+    double m_max_normal_angle_degrees; ///< Soft adjacent-normal angle target in [0,180], in degrees.
+} cpgeo_symmetry_group;
+```
+
+**功能**　用一组物理空间等距变换指定镜面、旋转或其组合。可用 `CPGEO_SYMMETRY_GROUP_INIT` 初始化，再填写生成元数组及其长度。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `plane` | `int32_t` | 镜面方向，可取 `CPGEO_PLANE_XY`、`CPGEO_PLANE_XZ` 或 `CPGEO_PLANE_YZ`（默认）。 |
-| `plane_offset` | `double` | 镜面沿正法向的偏移量，默认 0，采用模型单位。例如 YZ 镜面的位置为 `x = plane_offset`。 |
-| `keep_positive` | `int32_t` | 镜面的保留侧。1 保留正侧（默认），0 保留负侧。 |
-
-<a id="type-symmetry_rotational_options"></a>
-
-#### `cpgeo_symmetry_rotational_options`　旋转对称选项
-
-```c
-typedef struct cpgeo_symmetry_rotational_options {
-    size_t periods; /* rotation about the physical Z axis */
-} cpgeo_symmetry_rotational_options;
-#define CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT {2}
-```
-
-指定绕物理 Z 轴的旋转周期数。
-
-| 字段 | C 类型 | 含义与约定 |
-| --- | --- | --- |
-| `periods` | `size_t` | 一周的旋转周期数，默认 2。相邻周期之间的转角为 `360° / periods`。 |
+| `m_generators` | `const double*` | 行优先数组 `[m_generator_count,4,4]`。矩阵左乘齐次列向量，最后一行为 `[0,0,0,1]`。平移列给出偏置镜面或偏置旋转轴的位置。 |
+| `m_generator_count` | `size_t` | 输入矩阵数，至少为 1。所有生成元的复合须形成有限群，当前支持上限为 1024 个群元素。 |
+| `m_spacing` | `double` | 正的标称控制点间距，单位为模型长度，用于选择接缝带和匹配重合顶点。 |
+| `m_fixed_control_indices` | `const int32_t*` | 源网格固定顶点编号，按调用方指定的顺序排列。空集合可传 `NULL`。 |
+| `m_fixed_count` | `size_t` | 输入固定顶点数。 |
+| `m_replicate_primary` | `bool` | `false`（默认）校验固定点的完整对称轨道；`true` 从主区域复制固定标记。 |
+| `m_primary_direction` | `double[3]` | 相对群公共中心的内部方向，选择镜面的保留侧及基本区域。方向与其余群像须可区分。 |
+| `m_min_triangle_angle_degrees` | `double` | 新增缝合三角形的最小内角目标，默认 0.1°，取值 [0,60)。通过有限软罚项参与连接选择。 |
+| `m_max_normal_angle_degrees` | `double` | 新增接缝两侧相邻面的法向夹角目标上限，默认 150°，取值 [0,180]。通过连续软罚项参与连接选择，接近完全反折的候选具有较高代价。 |
 
 <a id="type-symmetry_map"></a>
 
-#### `cpgeo_symmetry_map`　对称对应表
+#### `cpgeo_symmetry_map`　控制点对应关系
 
 ```c
-typedef struct cpgeo_symmetry_map {
-    size_t row_count;
-    size_t column_count;        /* 2 for mirror, periods for rotation, 0 if absent */
-    const int32_t* control_point_indices; /* [group,member], indexes vertices of the associated control mesh */
+typedef struct cpgeo_symmetry_map
+{
+    size_t m_relation_count;
+    const int32_t *m_relations; ///< [m_relation_count,3]: primary, image, transform. Rows group by primary, then transform index.
+    size_t m_transform_count;
+    const double *m_transforms; ///< [m_transform_count,4,4], row-major, identity first.
+    size_t m_fixed_count; ///< Leading fixed vertices in the associated mesh.
 } cpgeo_symmetry_map;
 ```
 
-每行记录一组对称控制点。在曲面快照中，控制点编号引用 `cpgeo_snapshot.control_mesh` 的顶点。对称预览中的编号引用 `cpgeo_symmetric_mesh.mesh` 的顶点。
+**功能**　描述从主控制点到各对称像的群作用。所有索引均引用结果网格。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `row_count` | `size_t` | 对称分组数。 |
-| `column_count` | `size_t` | 每组控制点数。镜面对称为 2，旋转对称为 `periods`，空分组为 0。 |
-| `control_point_indices` | `const int32_t*` | 形状为 `[row_count,column_count]`。第 g 组第 m 个成员的控制点编号为 `control_point_indices[g * column_count + m]`，组号和成员号均从 0 开始。 |
+| `m_relation_count` | `size_t` | 对应表行数，等于主控制点数乘以群阶。 |
+| `m_relations` | `const int32_t*` | 整数数组 `[m_relation_count,3]`，三列依次为主点编号、目标点编号、矩阵编号。按主点分组，组内按矩阵编号递增排列。 |
+| `m_transform_count` | `size_t` | 去重后的群元素数。单个镜面为 2，单个 n 重旋转为 n。 |
+| `m_transforms` | `const double*` | 行优先数组 `[m_transform_count,4,4]`。第 0 项为恒等矩阵。 |
+| `m_fixed_count` | `size_t` | 输出顶点的固定前缀长度，固定顶点编号为 `[0,m_fixed_count)`。 |
 
-例如，镜面对称表中的一行 `{7, 19}` 表示该控制网格中 7 号和 19 号控制点互为镜像。
+例如 `(7,19,2)` 表示 `[x19,y19,z19,1]ᵀ = T[2] · [x7,y7,z7,1]ᵀ`。每个目标编号恰好出现一次，对应表行数等于输出顶点数。每个群元素在矩阵表中只占一项。
 
 <a id="type-symmetric_mesh"></a>
 
 #### `cpgeo_symmetric_mesh`　对称预览结果
 
 ```c
-typedef struct cpgeo_symmetric_mesh {
-    cpgeo_mesh mesh;
-    cpgeo_symmetry_map correspondence;
+typedef struct cpgeo_symmetric_mesh
+{
+    cpgeo_mesh m_mesh;
+    cpgeo_symmetry_map m_correspondence;
 } cpgeo_symmetric_mesh;
 ```
 
-由 `cpgeo_surface_symmetry_mirror_preview` 或 `cpgeo_surface_symmetry_rotational_preview` 创建，通过 `cpgeo_symmetric_mesh_destroy` 释放。
+**功能**　持有候选物理网格和引用该网格的对应表。两个成员及其数组由顶层预览对象共同持有。
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `mesh` | `cpgeo_mesh` | 候选对称控制网格，顶点采用物理坐标。 |
-| `correspondence` | `cpgeo_symmetry_map` | 预览网格的对称对应表。 |
+| `m_mesh` | `cpgeo_mesh` | 固定顶点在前的三角网格，镜像副本采用与源曲面一致的物理绕序。 |
+| `m_correspondence` | `cpgeo_symmetry_map` | 该网格的对应三元组、共享齐次变换和固定前缀长度。 |
 
 ### 曲面求值与基函数权重
 
@@ -217,9 +232,9 @@ typedef struct cpgeo_symmetric_mesh {
 
 ```c
 typedef struct cpgeo_evaluation_result {
-    double* positions; /* [point_count,3] */
-    double* first;     /* [point_count,3,2] */
-    double* second;    /* [point_count,3,2,2] */
+    double* m_positions; /* [p_point_count,3] */
+    double* m_first;     /* [p_point_count,3,2] */
+    double* m_second;    /* [p_point_count,3,2,2] */
 } cpgeo_evaluation_result;
 ```
 
@@ -227,11 +242,11 @@ typedef struct cpgeo_evaluation_result {
 
 | 字段 | C 类型 | 形状与作用 |
 | --- | --- | --- |
-| `positions` | `double*` | `[N,3]`。曲面求值写入物理位置，`cpgeo_uv_to_reference` 写入参考球坐标。 |
-| `first` | `double*` | `[N,3,2]`，每个坐标分量对 u、v 的一阶导数。 |
-| `second` | `double*` | `[N,3,2,2]`，每个坐标分量的二阶导数按 uu、uv、vu、vv 排列。 |
+| `m_positions` | `double*` | `[N,3]`。曲面求值写入物理位置，`cpgeo_uv_to_reference` 写入参考球坐标。 |
+| `m_first` | `double*` | `[N,3,2]`，每个坐标分量对 u、v 的一阶导数。 |
+| `m_second` | `double*` | `[N,3,2,2]`，每个坐标分量的二阶导数按 uu、uv、vu、vv 排列。 |
 
-| 最高阶数 | `positions` | `first` | `second` |
+| 最高阶数 | `m_positions` | `m_first` | `m_second` |
 | --- | --- | --- | --- |
 | 0 | 位置缓冲区 | `NULL` | `NULL` |
 | 1 | 位置缓冲区 | 一阶缓冲区 | `NULL` |
@@ -259,13 +274,13 @@ typedef enum cpgeo_basis_order {
 
 ```c
 typedef struct cpgeo_basis_value {
-    size_t query_count;
-    size_t nonzero_count;
-    const size_t* query_point_offsets; /* [query_count+1] */
-    const int32_t* control_indices;    /* [nonzero_count] */
-    const double* value;               /* [K] */
-    const double* first;               /* [K,2] */
-    const double* second;              /* [K,2,2] */
+    size_t m_query_count;
+    size_t m_nonzero_count;
+    const size_t* m_query_point_offsets; /* [m_query_count+1] */
+    const int32_t* m_control_indices;    /* [m_nonzero_count] */
+    const double* m_value;               /* [K] */
+    const double* m_first;               /* [K,2] */
+    const double* m_second;              /* [K,2,2] */
 } cpgeo_basis_value;
 ```
 
@@ -273,15 +288,15 @@ typedef struct cpgeo_basis_value {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `query_count` | `size_t` | 查询点数 N，即权重矩阵行数。 |
-| `nonzero_count` | `size_t` | 稀疏条目总数 K。 |
-| `query_point_offsets` | `const size_t*` | `[N+1]`，首项为 0，末项为 K。下标 i 是查询点编号。该点的稀疏条目从 `query_point_offsets[i]` 开始，到 `query_point_offsets[i+1]` 之前结束。 |
-| `control_indices` | `const int32_t*` | `[K]`，各条目对应的控制点索引。 |
-| `value` | `const double*` | `[K]`。条目 j 的归一化权重为 `value[j]`。 |
-| `first` | `const double*` | `[K,2]`。从 `first[2*j]` 起依次为 u、v 偏导数。 |
-| `second` | `const double*` | `[K,2,2]`。从 `second[4*j]` 起依次为 uu、uv、vu、vv 偏导数。 |
+| `m_query_count` | `size_t` | 查询点数 N，即权重矩阵行数。 |
+| `m_nonzero_count` | `size_t` | 稀疏条目总数 K。 |
+| `m_query_point_offsets` | `const size_t*` | `[N+1]`，首项为 0，末项为 K。下标 i 是查询点编号。该点的稀疏条目从 `m_query_point_offsets[i]` 开始，到 `m_query_point_offsets[i+1]` 之前结束。 |
+| `m_control_indices` | `const int32_t*` | `[K]`，各条目对应的控制点索引。 |
+| `m_value` | `const double*` | `[K]`。条目 j 的归一化权重为 `m_value[j]`。 |
+| `m_first` | `const double*` | `[K,2]`。从 `m_first[2*j]` 起依次为 u、v 偏导数。 |
+| `m_second` | `const double*` | `[K,2,2]`。从 `m_second[4*j]` 起依次为 uu、uv、vu、vv 偏导数。 |
 
-例如，`query_point_offsets = {0, 2, 5}` 表示查询点 0 使用条目 0、1，查询点 1 使用条目 2、3、4。每个条目 j 对应的控制点编号为 `control_indices[j]`。
+例如，`m_query_point_offsets = {0, 2, 5}` 表示查询点 0 使用条目 0、1，查询点 1 使用条目 2、3、4。每个条目 j 对应的控制点编号为 `m_control_indices[j]`。
 
 ### 网格采样与曲面重建
 
@@ -291,8 +306,8 @@ typedef struct cpgeo_basis_value {
 
 ```c
 typedef struct cpgeo_sampling_options {
-    double seed_size;       /* target physical edge length in model units */
-    size_t smoothing_sweeps;
+    double m_seed_size;       /* target physical edge length in m_model units */
+    size_t m_smoothing_sweeps;
 } cpgeo_sampling_options;
 #define CPGEO_SAMPLING_OPTIONS_INIT {1.0, 10}
 ```
@@ -301,8 +316,8 @@ typedef struct cpgeo_sampling_options {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `seed_size` | `double` | 物理空间的目标边长，默认 1.0，采用模型单位。 |
-| `smoothing_sweeps` | `size_t` | 平滑轮数，默认 10。取 0 表示仅进行采样种子的插入与删除。 |
+| `m_seed_size` | `double` | 物理空间的目标边长，默认 1.0，采用模型单位。 |
+| `m_smoothing_sweeps` | `size_t` | 平滑轮数，默认 10。取 0 表示仅进行采样种子的插入与删除。 |
 
 <a id="type-reconstruction_options"></a>
 
@@ -310,9 +325,9 @@ typedef struct cpgeo_sampling_options {
 
 ```c
 typedef struct cpgeo_reconstruction_options {
-    cpgeo_sampling_options sampling;
-    int32_t fit_controls;   /* 0 skips matching, 1 enables it */
-    double matching_alpha;  /* >= 0 when matching */
+    cpgeo_sampling_options m_sampling;
+    int32_t m_fit_controls;   /* 0 skips matching, 1 enables it */
+    double m_matching_alpha;  /* >= 0 when matching */
 } cpgeo_reconstruction_options;
 #define CPGEO_RECONSTRUCTION_OPTIONS_INIT {CPGEO_SAMPLING_OPTIONS_INIT, 1, 0.1}
 ```
@@ -321,9 +336,9 @@ typedef struct cpgeo_reconstruction_options {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `sampling` | `cpgeo_sampling_options` | 重建所用的采样选项，默认采用 `CPGEO_SAMPLING_OPTIONS_INIT`。 |
-| `fit_controls` | `int32_t` | 1 启用控制点拟合（默认），0 跳过拟合。 |
-| `matching_alpha` | `double` | 位移正则项权重，默认 0.1。启用拟合时取值大于或等于 0，取 0 对应普通最小二乘拟合。 |
+| `m_sampling` | `cpgeo_sampling_options` | 重建所用的采样选项，默认采用 `CPGEO_SAMPLING_OPTIONS_INIT`。 |
+| `m_fit_controls` | `int32_t` | 1 启用控制点拟合（默认），0 跳过拟合。 |
+| `m_matching_alpha` | `double` | 位移正则项权重，默认 0.1。启用拟合时取值大于或等于 0，取 0 对应普通最小二乘拟合。 |
 
 ### B 样条拟合
 
@@ -333,9 +348,9 @@ typedef struct cpgeo_reconstruction_options {
 
 ```c
 typedef struct cpgeo_fit_options {
-    double tolerance;       /* maximum sampled distance in model units */
-    size_t max_spans;       /* per patch axis, in [1,128] */
-    size_t target_nodes;
+    double m_tolerance;       /* maximum sampled distance in m_model units */
+    size_t m_max_spans;       /* per patch axis, in [1,128] */
+    size_t m_target_nodes;
 } cpgeo_fit_options;
 #define CPGEO_FIT_OPTIONS_INIT {0.01, 64, 64}
 ```
@@ -344,9 +359,9 @@ typedef struct cpgeo_fit_options {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `tolerance` | `double` | 验证采样点上的最大位置误差容限，默认 0.01，采用模型单位。 |
-| `max_spans` | `size_t` | 每个面片沿每个参数轴的分段上限，范围为 1–128，默认 64。 |
-| `target_nodes` | `size_t` | 每个初始面片的目标参考球节点数，默认 64。 |
+| `m_tolerance` | `double` | 验证采样点上的最大位置误差容限，默认 0.01，采用模型单位。 |
+| `m_max_spans` | `size_t` | 每个面片沿每个参数轴的分段上限，范围为 1–128，默认 64。 |
+| `m_target_nodes` | `size_t` | 每个初始面片的目标参考球节点数，默认 64。 |
 
 <a id="type-spline_patch"></a>
 
@@ -354,14 +369,14 @@ typedef struct cpgeo_fit_options {
 
 ```c
 typedef struct cpgeo_spline_patch {
-    size_t u_break_count;
-    const double* u_breaks;
-    size_t v_break_count;
-    const double* v_breaks;
-    const double* poles;  /* [u_break_count+2,v_break_count+2,3] */
-    int32_t root_face;    /* +X,-X,+Y,-Y,+Z,-Z in chart coordinates */
-    double bounds[4];     /* u_min,u_max,v_min,v_max within root face */
-    size_t source_node_count;
+    size_t m_u_break_count;
+    const double* m_u_breaks;
+    size_t m_v_break_count;
+    const double* m_v_breaks;
+    const double* m_poles;  /* [m_u_break_count+2,m_v_break_count+2,3] */
+    int32_t m_root_face;    /* +X,-X,+Y,-Y,+Z,-Z in m_chart coordinates */
+    double m_bounds[4];     /* u_min,u_max,v_min,v_max within root m_face */
+    size_t m_source_node_count;
 } cpgeo_spline_patch;
 ```
 
@@ -369,14 +384,14 @@ typedef struct cpgeo_spline_patch {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `u_break_count` | `size_t` | u 轴分段值个数。 |
-| `u_breaks` | `const double*` | `[u_break_count]`，u 轴分段值。 |
-| `v_break_count` | `size_t` | v 轴分段值个数。 |
-| `v_breaks` | `const double*` | `[v_break_count]`，v 轴分段值。 |
-| `poles` | `const double*` | `[u_break_count+2,v_break_count+2,3]`，面片控制点的物理坐标。 |
-| `root_face` | `int32_t` | 根面编号 0–5，顺次对应参数图中的 +X、−X、+Y、−Y、+Z、−Z。 |
-| `bounds` | `double[4]` | 面片在根面上的参数范围 `[u_min,u_max,v_min,v_max]`。 |
-| `source_node_count` | `size_t` | 分配到该面片的参考球节点数。 |
+| `m_u_break_count` | `size_t` | u 轴分段值个数。 |
+| `m_u_breaks` | `const double*` | `[m_u_break_count]`，u 轴分段值。 |
+| `m_v_break_count` | `size_t` | v 轴分段值个数。 |
+| `m_v_breaks` | `const double*` | `[m_v_break_count]`，v 轴分段值。 |
+| `m_poles` | `const double*` | `[m_u_break_count+2,m_v_break_count+2,3]`，面片控制点的物理坐标。 |
+| `m_root_face` | `int32_t` | 根面编号 0–5，顺次对应参数图中的 +X、−X、+Y、−Y、+Z、−Z。 |
+| `m_bounds` | `double[4]` | 面片在根面上的参数范围 `[u_min,u_max,v_min,v_max]`。 |
+| `m_source_node_count` | `size_t` | 分配到该面片的参考球节点数。 |
 
 <a id="type-axial_chart"></a>
 
@@ -384,12 +399,12 @@ typedef struct cpgeo_spline_patch {
 
 ```c
 typedef struct cpgeo_axial_chart {
-    double north[3];
-    double tangent[3];
-    double bitangent[3];
-    double inverse_pole;
-    double north_radius;
-    double south_radius;
+    double m_north[3];
+    double m_tangent[3];
+    double m_bitangent[3];
+    double m_inverse_pole;
+    double m_north_radius;
+    double m_south_radius;
 } cpgeo_axial_chart;
 ```
 
@@ -397,12 +412,12 @@ typedef struct cpgeo_axial_chart {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `north` | `double[3]` | 参考球上局部北极的单位方向。 |
-| `tangent` | `double[3]` | 北极处的第一切向基向量。 |
-| `bitangent` | `double[3]` | 北极处的第二切向基向量，与 `north`、`tangent` 构成局部坐标架。 |
-| `inverse_pole` | `double` | 轴向投影中用于定位另一极的变换系数。 |
-| `north_radius` | `double` | 北端参数区在投影坐标中的半径参数。 |
-| `south_radius` | `double` | 南端参数区在投影坐标中的半径参数。 |
+| `m_north` | `double[3]` | 参考球上局部北极的单位方向。 |
+| `m_tangent` | `double[3]` | 北极处的第一切向基向量。 |
+| `m_bitangent` | `double[3]` | 北极处的第二切向基向量，与 `m_north`、`m_tangent` 构成局部坐标架。 |
+| `m_inverse_pole` | `double` | 轴向投影中用于定位另一极的变换系数。 |
+| `m_north_radius` | `double` | 北端参数区在投影坐标中的半径参数。 |
+| `m_south_radius` | `double` | 南端参数区在投影坐标中的半径参数。 |
 
 <a id="type-spline_fit"></a>
 
@@ -410,12 +425,12 @@ typedef struct cpgeo_axial_chart {
 
 ```c
 typedef struct cpgeo_spline_fit {
-    size_t patch_count;
-    const cpgeo_spline_patch* patches;
-    const cpgeo_axial_chart* chart; /* NULL for standard cube-sphere */
-    double max_error;
-    double rms_error;
-    double max_seam_angle_deg;
+    size_t m_patch_count;
+    const cpgeo_spline_patch* m_patches;
+    const cpgeo_axial_chart* m_chart; /* NULL for standard cube-sphere */
+    double m_max_error;
+    double m_rms_error;
+    double m_max_seam_angle_deg;
 } cpgeo_spline_fit;
 ```
 
@@ -423,12 +438,12 @@ typedef struct cpgeo_spline_fit {
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `patch_count` | `size_t` | 拟合所得的面片数。 |
-| `patches` | `const cpgeo_spline_patch*` | `[patch_count]`，各面片的参数范围、分段值和面片控制点。 |
-| `chart` | `const cpgeo_axial_chart*` | 轴向参数图描述符，`NULL` 表示采用标准立方体球面参数图。 |
-| `max_error` | `double` | 验证采样点上的最大位置误差，采用模型单位。 |
-| `rms_error` | `double` | 验证采样点上的均方根位置误差，采用模型单位。 |
-| `max_seam_angle_deg` | `double` | 面片接缝的最大法向夹角，单位为度。 |
+| `m_patch_count` | `size_t` | 拟合所得的面片数。 |
+| `m_patches` | `const cpgeo_spline_patch*` | `[m_patch_count]`，各面片的参数范围、分段值和面片控制点。 |
+| `m_chart` | `const cpgeo_axial_chart*` | 轴向参数图描述符，`NULL` 表示采用标准立方体球面参数图。 |
+| `m_max_error` | `double` | 验证采样点上的最大位置误差，采用模型单位。 |
+| `m_rms_error` | `double` | 验证采样点上的均方根位置误差，采用模型单位。 |
+| `m_max_seam_angle_deg` | `double` | 面片接缝的最大法向夹角，单位为度。 |
 
 <a id="functions"></a>
 
@@ -462,122 +477,122 @@ CPGEO_API uint32_t cpgeo_abi_version(void);
 ### `cpgeo_set_max_threads`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_set_max_threads(size_t max_threads);
+CPGEO_API cpgeo_status cpgeo_set_max_threads(size_t p_max_threads);
 ```
 
 **功能**　设置当前进程内所有 CPGEO 曲面共享的线程数上限。每次并行操作在入口读取配置，子任务共享本次预算。设置对已有曲面和新建曲面的后续操作生效。并发的独立操作各自使用该上限。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `max_threads` | 输入 | `size_t` | 0 表示运行时默认值（初始设置），1 表示串行，大于 1 表示单次操作的线程数上限，含调用线程。 |
+| `p_max_threads` | 输入 | `size_t` | 0 表示运行时默认值（初始设置），1 表示串行，大于 1 表示单次操作的线程数上限，含调用线程。 |
 
 **返回值**　`cpgeo_status`。返回 `CPGEO_OK`。
 
 ### `cpgeo_get_max_threads`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_get_max_threads(size_t *out_max_threads);
+CPGEO_API cpgeo_status cpgeo_get_max_threads(size_t *p_out_max_threads);
 ```
 
 **功能**　读取当前进程的 CPGEO 线程配置值。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `out_max_threads` | 输出 | `size_t *` | 调用方提供的结果地址。值 0 表示采用运行时默认值。 |
+| `p_out_max_threads` | 输出 | `size_t *` | 调用方提供的结果地址。值 0 表示采用运行时默认值。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，输出地址为 `NULL` 时返回 `CPGEO_INVALID_ARGUMENT`。
 
 ### `cpgeo_surface_create`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* control_mesh,
-    const cpgeo_surface_options* options, cpgeo_surface** out_surface);
+CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* p_control_mesh,
+    const cpgeo_surface_options* p_options, cpgeo_surface** p_out_surface);
 ```
 
-**功能**　从闭合、可球面参数化的控制网格建立曲面及其参考球参数化。
+**功能**　从闭合、可球面参数化的控制网格建立曲面及其参考球参数化。内核通过赤道公共边界和南北重叠调和图构建参考节点，随后计算近邻支撑半径与搜索索引。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `control_mesh` | 输入 | `const cpgeo_mesh*` | 物理空间的控制网格。`vertices` 为控制点坐标 `[V,3]`，`triangles` 为控制点索引 `[F,3]`。数组在调用期间有效。 |
-| `options` | 输入 | `const cpgeo_surface_options*` | 参考球节点的影响邻域大小。传 `NULL` 表示采用 `CPGEO_SURFACE_OPTIONS_INIT` 的默认值。 |
-| `out_surface` | 输出 | `cpgeo_surface**` | 接收新建的曲面句柄。使用 `cpgeo_surface_destroy` 释放。 |
+| `p_control_mesh` | 输入 | `const cpgeo_mesh*` | 物理空间的控制网格。`m_vertices` 为控制点坐标 `[V,3]`，`m_triangles` 为控制点索引 `[F,3]`。数组在调用期间有效。 |
+| `p_options` | 输入 | `const cpgeo_surface_options*` | 参考球节点的影响邻域大小。传 `NULL` 表示采用 `CPGEO_SURFACE_OPTIONS_INIT` 的默认值。 |
+| `p_out_surface` | 输出 | `cpgeo_surface**` | 接收新建的曲面句柄。使用 `cpgeo_surface_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_surface_destroy`
 
 ```c
-CPGEO_API void cpgeo_surface_destroy(cpgeo_surface* surface);
+CPGEO_API void cpgeo_surface_destroy(cpgeo_surface* p_surface);
 ```
 
 **功能**　释放曲面及其内部资源。此前单独创建的快照、采样网格和拟合结果仍可独立读取。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `cpgeo_surface*` | 由 `cpgeo_surface_create` 创建的曲面句柄。接受 `NULL`。 |
+| `p_surface` | 输入 | `cpgeo_surface*` | 由 `cpgeo_surface_create` 创建的曲面句柄。接受 `NULL`。 |
 
 **返回值**　`void`。调用结束后，该对象及其所属数组的生命周期结束。
 
 ### `cpgeo_snapshot_create`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_snapshot_create(const cpgeo_surface* surface,
-    const cpgeo_snapshot** out_snapshot);
+CPGEO_API cpgeo_status cpgeo_snapshot_create(const cpgeo_surface* p_surface,
+    const cpgeo_snapshot** p_out_snapshot);
 ```
 
 **功能**　创建曲面快照，记录同一时刻的控制网格、参考球节点、影响阈值、对称对应表和构建选项。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `out_snapshot` | 输出 | `const cpgeo_snapshot**` | 接收库分配的只读快照。快照在曲面更新或释放后仍然有效，使用 `cpgeo_snapshot_destroy` 释放。 |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
+| `p_out_snapshot` | 输出 | `const cpgeo_snapshot**` | 接收库分配的只读快照。快照在曲面更新或释放后仍然有效，使用 `cpgeo_snapshot_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_snapshot_destroy`
 
 ```c
-CPGEO_API void cpgeo_snapshot_destroy(const cpgeo_snapshot* snapshot);
+CPGEO_API void cpgeo_snapshot_destroy(const cpgeo_snapshot* p_snapshot);
 ```
 
 **功能**　释放曲面快照及其内部数组。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `snapshot` | 输入 | `const cpgeo_snapshot*` | 由 `cpgeo_snapshot_create` 创建的快照。接受 `NULL`。 |
+| `p_snapshot` | 输入 | `const cpgeo_snapshot*` | 由 `cpgeo_snapshot_create` 创建的快照。接受 `NULL`。 |
 
 **返回值**　`void`。调用结束后，该对象及其所属数组的生命周期结束。
 
 ### `cpgeo_surface_set_control_points`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface* surface,
-    const double* control_points, size_t point_count);
+CPGEO_API cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface* p_surface,
+    const double* p_control_points, size_t p_point_count);
 ```
 
 **功能**　更新控制点的物理坐标，沿用现有面连接和参考球参数化。相同查询点的基函数权重可复用。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。成功后通过同一句柄访问更新后的模型。 |
-| `control_points` | 输入 | `const double*` | 新的控制点坐标 `[point_count,3]`，排列顺序与当前控制网格一致。 |
-| `point_count` | 输入 | `size_t` | 控制点数，取值等于当前控制网格的顶点数。 |
+| `p_surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。成功后通过同一句柄访问更新后的模型。 |
+| `p_control_points` | 输入 | `const double*` | 新的控制点坐标 `[p_point_count,3]`，排列顺序与当前控制网格一致。 |
+| `p_point_count` | 输入 | `size_t` | 控制点数，取值等于当前控制网格的顶点数。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_surface_replace_control_mesh`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface* surface,
-    const cpgeo_mesh* control_mesh);
+CPGEO_API cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface* p_surface,
+    const cpgeo_mesh* p_control_mesh);
 ```
 
 **功能**　替换整个控制网格并重建参考球参数化，适用于控制点增删或面连接变更。成功后清空原有对称分组。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。成功后通过同一句柄访问更新后的模型。 |
-| `control_mesh` | 输入 | `const cpgeo_mesh*` | 新的完整控制网格，包含物理空间的控制点坐标及三角面的控制点索引。 |
+| `p_surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。成功后通过同一句柄访问更新后的模型。 |
+| `p_control_mesh` | 输入 | `const cpgeo_mesh*` | 新的完整控制网格，包含物理空间的控制点坐标及三角面的控制点索引。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
@@ -588,70 +603,70 @@ CPGEO_API cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface* surface
 ### `cpgeo_reference_to_uv`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_reference_to_uv(const double* reference_points, size_t point_count,
-    double* out_uv_points);
+CPGEO_API cpgeo_status cpgeo_reference_to_uv(const double* p_reference_points, size_t p_point_count,
+    double* p_out_uv_points);
 ```
 
 **功能**　将参考球查询点投影到固定 UV 参数图。投影公式为 `u = 2x/(1-z)`、`v = 2y/(1-z)`。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `reference_points` | 输入 | `const double*` | 参考球查询点坐标，形状为 `[point_count,3]`，每行是单位向量。 |
-| `point_count` | 输入 | `size_t` | 查询点数，同时决定各输出数组的首维长度。 |
-| `out_uv_points` | 输出 | `double*` | 调用方分配的 UV 坐标数组 `[point_count,2]`，按查询点顺序写入。 |
+| `p_reference_points` | 输入 | `const double*` | 参考球查询点坐标，形状为 `[p_point_count,3]`，每行是单位向量。 |
+| `p_point_count` | 输入 | `size_t` | 查询点数，同时决定各输出数组的首维长度。 |
+| `p_out_uv_points` | 输出 | `double*` | 调用方分配的 UV 坐标数组 `[p_point_count,2]`，按查询点顺序写入。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。输入包含北极 `(0,0,1)` 时返回 `CPGEO_INVALID_ARGUMENT`。
 
 ### `cpgeo_uv_to_reference`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double* uv_points, size_t point_count,
-    cpgeo_evaluation_result reference_output);
+CPGEO_API cpgeo_status cpgeo_uv_to_reference(const double* p_uv_points, size_t p_point_count,
+    cpgeo_evaluation_result p_reference_output);
 ```
 
 **功能**　将 UV 查询点映射到单位参考球，可同时计算参考球坐标对 u、v 的导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `uv_points` | 输入 | `const double*` | UV 查询点坐标，形状为 `[point_count,2]`，每行按 u、v 排列。 |
-| `point_count` | 输入 | `size_t` | 查询点数，同时决定各输出数组的首维长度。 |
-| `reference_output` | 输出 | `cpgeo_evaluation_result` | 按值传入缓冲区描述符。`positions` 接收参考球坐标 `[point_count,3]`，`first`、`second` 按最高阶连续提供，分别接收一阶、二阶 UV 导数。 |
+| `p_uv_points` | 输入 | `const double*` | UV 查询点坐标，形状为 `[p_point_count,2]`，每行按 u、v 排列。 |
+| `p_point_count` | 输入 | `size_t` | 查询点数，同时决定各输出数组的首维长度。 |
+| `p_reference_output` | 输出 | `cpgeo_evaluation_result` | 按值传入缓冲区描述符。`m_positions` 接收参考球坐标 `[p_point_count,3]`，`m_first`、`m_second` 按最高阶连续提供，分别接收一阶、二阶 UV 导数。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_surface_evaluate_reference`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference(const cpgeo_surface *surface,
-    const double *reference_points, size_t point_count, cpgeo_evaluation_result result);
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_reference(const cpgeo_surface *p_surface,
+    const double *p_reference_points, size_t p_point_count, cpgeo_evaluation_result p_result);
 ```
 
 **功能**　在单位球上查询物理位置及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 单位球查询点 `[point_count,3]`。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即结果数组的行数。 |
-| `result` | 输出 | `cpgeo_evaluation_result` | 调用方按最高阶连续提供结果缓冲区。[字段约定](#type-evaluation_result) |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `p_reference_points` | 输入 | `const double*` | 单位球查询点 `[p_point_count,3]`。 |
+| `p_point_count` | 输入 | `size_t` | 查询点数，即结果数组的行数。 |
+| `p_result` | 输出 | `cpgeo_evaluation_result` | 调用方按最高阶连续提供结果缓冲区。[字段约定](#type-evaluation_result) |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，缓冲区组合错误返回 `CPGEO_INVALID_ARGUMENT`。北极支持零阶位置查询，包含北极的导数查询返回 `CPGEO_INVALID_ARGUMENT`。
 
 ### `cpgeo_surface_evaluate_uv`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *surface,
-    const double *uv_points, size_t point_count, cpgeo_evaluation_result result);
+CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *p_surface,
+    const double *p_uv_points, size_t p_point_count, cpgeo_evaluation_result p_result);
 ```
 
 **功能**　在固定 UV 参数图上查询物理位置及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | 固定 UV 参数图查询点 `[point_count,2]`。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即结果数组的行数。 |
-| `result` | 输出 | `cpgeo_evaluation_result` | 调用方按最高阶连续提供结果缓冲区。[字段约定](#type-evaluation_result) |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `p_uv_points` | 输入 | `const double*` | 固定 UV 参数图查询点 `[p_point_count,2]`。 |
+| `p_point_count` | 输入 | `size_t` | 查询点数，即结果数组的行数。 |
+| `p_result` | 输出 | `cpgeo_evaluation_result` | 调用方按最高阶连续提供结果缓冲区。[字段约定](#type-evaluation_result) |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，缓冲区组合错误返回 `CPGEO_INVALID_ARGUMENT`。
 
@@ -662,54 +677,54 @@ CPGEO_API cpgeo_status cpgeo_surface_evaluate_uv(const cpgeo_surface *surface,
 ### `cpgeo_surface_basis_reference`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_reference(const cpgeo_surface *surface,
-    const double *reference_points, size_t point_count, cpgeo_basis_order order,
-    const cpgeo_basis_value **out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_reference(const cpgeo_surface *p_surface,
+    const double *p_reference_points, size_t p_point_count, cpgeo_basis_order p_order,
+    const cpgeo_basis_value **p_out_basis);
 ```
 
 **功能**　按参考球单位向量计算归一化权重及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
-| `reference_points` | 输入 | `const double*` | 参考球单位向量数组 `[point_count,3]`，空批次可传 `NULL`。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即结果的 CSR 行数。 |
-| `order` | 输入 | `cpgeo_basis_order` | 请求的最高阶数。[枚举值](#type-basis_order) |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收库分配的只读结果。所有阶次由 `cpgeo_basis_value_destroy` 一次释放。[字段约定](#type-basis_value) |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `p_reference_points` | 输入 | `const double*` | 参考球单位向量数组 `[p_point_count,3]`，空批次可传 `NULL`。 |
+| `p_point_count` | 输入 | `size_t` | 查询点数，即结果的 CSR 行数。 |
+| `p_order` | 输入 | `cpgeo_basis_order` | 请求的最高阶数。[枚举值](#type-basis_order) |
+| `p_out_basis` | 输出 | `const cpgeo_basis_value**` | 接收库分配的只读结果。所有阶次由 `cpgeo_basis_value_destroy` 一次释放。[字段约定](#type-basis_value) |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，无效阶数返回 `CPGEO_INVALID_ARGUMENT`。北极支持零阶权重查询，在北极请求导数返回 `CPGEO_INVALID_ARGUMENT`。
 
 ### `cpgeo_surface_basis_uv`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_basis_uv(const cpgeo_surface *surface,
-    const double *uv_points, size_t point_count, cpgeo_basis_order order,
-    const cpgeo_basis_value **out_basis);
+CPGEO_API cpgeo_status cpgeo_surface_basis_uv(const cpgeo_surface *p_surface,
+    const double *p_uv_points, size_t p_point_count, cpgeo_basis_order p_order,
+    const cpgeo_basis_value **p_out_basis);
 ```
 
 **功能**　按固定参数图 UV 坐标计算归一化权重及截至指定阶数的固定 UV 导数。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
-| `uv_points` | 输入 | `const double*` | 固定参数图 UV 坐标数组 `[point_count,2]`，空批次可传 `NULL`。 |
-| `point_count` | 输入 | `size_t` | 查询点数，即结果的 CSR 行数。 |
-| `order` | 输入 | `cpgeo_basis_order` | 请求的最高阶数。[枚举值](#type-basis_order) |
-| `out_basis` | 输出 | `const cpgeo_basis_value**` | 接收库分配的只读结果。所有阶次由 `cpgeo_basis_value_destroy` 一次释放。[字段约定](#type-basis_value) |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 当前曲面句柄。 |
+| `p_uv_points` | 输入 | `const double*` | 固定参数图 UV 坐标数组 `[p_point_count,2]`，空批次可传 `NULL`。 |
+| `p_point_count` | 输入 | `size_t` | 查询点数，即结果的 CSR 行数。 |
+| `p_order` | 输入 | `cpgeo_basis_order` | 请求的最高阶数。[枚举值](#type-basis_order) |
+| `p_out_basis` | 输出 | `const cpgeo_basis_value**` | 接收库分配的只读结果。所有阶次由 `cpgeo_basis_value_destroy` 一次释放。[字段约定](#type-basis_value) |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，无效阶数返回 `CPGEO_INVALID_ARGUMENT`。
 
 ### `cpgeo_basis_value_destroy`
 
 ```c
-CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value* basis);
+CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value* p_basis);
 ```
 
 **功能**　释放基函数查询结果及其索引和数值数组。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `basis` | 输入 | `const cpgeo_basis_value*` | 任一阶参考球或 UV 基函数查询返回的结果。接受 `NULL`。 |
+| `p_basis` | 输入 | `const cpgeo_basis_value*` | 任一阶参考球或 UV 基函数查询返回的结果。接受 `NULL`。 |
 
 **返回值**　`void`。
 
@@ -720,110 +735,110 @@ CPGEO_API void cpgeo_basis_value_destroy(const cpgeo_basis_value* basis);
 ### `cpgeo_triangulate_reference`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_triangulate_reference(const double *nodes, size_t node_count,
-                                                   const cpgeo_mesh **out_mesh);
+CPGEO_API cpgeo_status cpgeo_triangulate_reference(const double *p_nodes, size_t p_node_count,
+                                                   const cpgeo_mesh **p_out_mesh);
 ```
 
 **功能**　在单位参考球上建立朝外的闭合三角网格，顶点沿用输入顺序。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `nodes` | 输入 | `const double *` | 球面节点坐标 `[node_count,3]`，节点互异，凸包包围球心。 |
-| `node_count` | 输入 | `size_t` | 球面节点数，最小值为 4。 |
-| `out_mesh` | 输出 | `const cpgeo_mesh **` | 闭合参考网格，使用 `cpgeo_mesh_destroy` 释放。 |
+| `p_nodes` | 输入 | `const double *` | 球面节点坐标 `[p_node_count,3]`，节点互异，凸包包围球心。 |
+| `p_node_count` | 输入 | `size_t` | 球面节点数，最小值为 4。 |
+| `p_out_mesh` | 输出 | `const cpgeo_mesh **` | 闭合参考网格，使用 `cpgeo_mesh_destroy` 释放。 |
 
 **返回值**　成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_optimize_mesh_edges`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *mesh, size_t max_iterations,
-                                                 const cpgeo_mesh **out_mesh);
+CPGEO_API cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *p_mesh, size_t p_max_iterations,
+                                                 const cpgeo_mesh **p_out_mesh);
 ```
 
 **功能**　通过内部边翻转减小相邻物理三角形的最大内角。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `mesh` | 输入 | `const cpgeo_mesh *` | 物理空间的有向三角网格。 |
-| `max_iterations` | 输入 | `size_t` | 翻边扫描轮数上限。 |
-| `out_mesh` | 输出 | `const cpgeo_mesh **` | 顶点顺序与输入相同的结果网格，使用 `cpgeo_mesh_destroy` 释放。 |
+| `p_mesh` | 输入 | `const cpgeo_mesh *` | 物理空间的有向三角网格。 |
+| `p_max_iterations` | 输入 | `size_t` | 翻边扫描轮数上限。 |
+| `p_out_mesh` | 输出 | `const cpgeo_mesh **` | 顶点顺序与输入相同的结果网格，使用 `cpgeo_mesh_destroy` 释放。 |
 
 **返回值**　成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_surface_sample_reference_mesh`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_sample_reference_mesh(const cpgeo_surface* surface,
-    const cpgeo_sampling_options* options, const double* initial_nodes, size_t node_count,
-    size_t fixed_count, const cpgeo_mesh** out_mesh);
+CPGEO_API cpgeo_status cpgeo_surface_sample_reference_mesh(const cpgeo_surface* p_surface,
+    const cpgeo_sampling_options* p_options, const double* p_initial_nodes, size_t p_node_count,
+    size_t p_fixed_count, const cpgeo_mesh** p_out_mesh);
 ```
 
 **功能**　在单位参考球上生成三角网格，供后续曲面求值使用。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `options` | 输入 | `const cpgeo_sampling_options*` | 采样选项，指定物理目标边长和平滑轮数。传 `NULL` 表示采用 `CPGEO_SAMPLING_OPTIONS_INIT` 的默认值。 |
-| `initial_nodes` | 输入 | `const double*` | 采样种子的参考球坐标 `[node_count,3]`。传 `NULL` 且 `node_count = 0` 表示采用曲面当前的参考球节点。 |
-| `node_count` | 输入 | `size_t` | 显式传入的采样种子数。 |
-| `fixed_count` | 输入 | `size_t` | 固定种子数。在实际使用的种子序列中，前 `fixed_count` 个种子保留参考球坐标及索引。 |
-| `out_mesh` | 输出 | `const cpgeo_mesh**` | 接收库分配的只读采样网格。顶点采用参考球坐标，三角面存储该网格的顶点索引。使用 `cpgeo_mesh_destroy` 释放。 |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
+| `p_options` | 输入 | `const cpgeo_sampling_options*` | 采样选项，指定物理目标边长和平滑轮数。传 `NULL` 表示采用 `CPGEO_SAMPLING_OPTIONS_INIT` 的默认值。 |
+| `p_initial_nodes` | 输入 | `const double*` | 采样种子的参考球坐标 `[p_node_count,3]`。传 `NULL` 且 `p_node_count = 0` 表示采用曲面当前的参考球节点。 |
+| `p_node_count` | 输入 | `size_t` | 显式传入的采样种子数。 |
+| `p_fixed_count` | 输入 | `size_t` | 固定种子数。在实际使用的种子序列中，前 `p_fixed_count` 个种子保留参考球坐标及索引。 |
+| `p_out_mesh` | 输出 | `const cpgeo_mesh**` | 接收库分配的只读采样网格。顶点采用参考球坐标，三角面存储该网格的顶点索引。使用 `cpgeo_mesh_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_surface_sample_mesh`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_sample_mesh(const cpgeo_surface* surface,
-    const cpgeo_sampling_options* options, const double* initial_nodes, size_t node_count,
-    size_t fixed_count, const cpgeo_mesh** out_mesh);
+CPGEO_API cpgeo_status cpgeo_surface_sample_mesh(const cpgeo_surface* p_surface,
+    const cpgeo_sampling_options* p_options, const double* p_initial_nodes, size_t p_node_count,
+    size_t p_fixed_count, const cpgeo_mesh** p_out_mesh);
 ```
 
 **功能**　生成物理空间的采样网格。相同曲面与采样选项、相同种子序列及固定种子数对应相同的参考球网格连接关系。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `options` | 输入 | `const cpgeo_sampling_options*` | 采样选项，指定物理目标边长和平滑轮数。传 `NULL` 表示采用 `CPGEO_SAMPLING_OPTIONS_INIT` 的默认值。 |
-| `initial_nodes` | 输入 | `const double*` | 采样种子的参考球坐标 `[node_count,3]`。传 `NULL` 且 `node_count = 0` 表示采用曲面当前的参考球节点。 |
-| `node_count` | 输入 | `size_t` | 显式传入的采样种子数。 |
-| `fixed_count` | 输入 | `size_t` | 固定种子数。在实际使用的种子序列中，前 `fixed_count` 个种子保留参考球坐标及索引。 |
-| `out_mesh` | 输出 | `const cpgeo_mesh**` | 接收库分配的只读采样网格。顶点采用物理空间坐标，三角面存储该网格的顶点索引。使用 `cpgeo_mesh_destroy` 释放。 |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
+| `p_options` | 输入 | `const cpgeo_sampling_options*` | 采样选项，指定物理目标边长和平滑轮数。传 `NULL` 表示采用 `CPGEO_SAMPLING_OPTIONS_INIT` 的默认值。 |
+| `p_initial_nodes` | 输入 | `const double*` | 采样种子的参考球坐标 `[p_node_count,3]`。传 `NULL` 且 `p_node_count = 0` 表示采用曲面当前的参考球节点。 |
+| `p_node_count` | 输入 | `size_t` | 显式传入的采样种子数。 |
+| `p_fixed_count` | 输入 | `size_t` | 固定种子数。在实际使用的种子序列中，前 `p_fixed_count` 个种子保留参考球坐标及索引。 |
+| `p_out_mesh` | 输出 | `const cpgeo_mesh**` | 接收库分配的只读采样网格。顶点采用物理空间坐标，三角面存储该网格的顶点索引。使用 `cpgeo_mesh_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_mesh_destroy`
 
 ```c
-CPGEO_API void cpgeo_mesh_destroy(const cpgeo_mesh* mesh);
+CPGEO_API void cpgeo_mesh_destroy(const cpgeo_mesh* p_mesh);
 ```
 
 **功能**　释放采样网格的顶点、三角面及顶层对象。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `mesh` | 输入 | `const cpgeo_mesh*` | 由 `cpgeo_surface_sample_reference_mesh` 或 `cpgeo_surface_sample_mesh` 返回的顶层采样网格。接受 `NULL`。 |
+| `p_mesh` | 输入 | `const cpgeo_mesh*` | 由 `cpgeo_surface_sample_reference_mesh` 或 `cpgeo_surface_sample_mesh` 返回的顶层采样网格。接受 `NULL`。 |
 
 **返回值**　`void`。调用结束后，该对象及其所属数组的生命周期结束。
 
 ### `cpgeo_surface_reconstruct`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface* surface,
-    const cpgeo_reconstruction_options* options, const int32_t* fixed_control_indices,
-    size_t fixed_count, int32_t* out_new_indices);
+CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface* p_surface,
+    const cpgeo_reconstruction_options* p_options, const int32_t* p_fixed_control_indices,
+    size_t p_fixed_count, int32_t* p_out_new_indices);
 ```
 
 **功能**　重新分布控制点、构建新的控制网格，并按选项将新控制点拟合到原曲面。指定的固定控制点保留物理坐标，原有对称分组在提交后清空。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。成功后通过同一句柄访问更新后的模型。 |
-| `options` | 输入 | `const cpgeo_reconstruction_options*` | 重建选项，包括采样选项、控制点匹配开关及正则化权重。传 `NULL` 表示采用 `CPGEO_RECONSTRUCTION_OPTIONS_INIT` 的默认值。 |
-| `fixed_control_indices` | 输入 | `const int32_t*` | 重建前控制网格中的固定控制点索引数组 `[fixed_count]`。 |
-| `fixed_count` | 输入 | `size_t` | 固定控制点数。取 0 时，两个索引数组均可传 `NULL`。 |
-| `out_new_indices` | 输出 | `int32_t*` | 调用方分配的索引数组 `[fixed_count]`。第 i 项为第 i 个固定控制点在新控制网格中的索引，供下一轮重建使用。 |
+| `p_surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。成功后通过同一句柄访问更新后的模型。 |
+| `p_options` | 输入 | `const cpgeo_reconstruction_options*` | 重建选项，包括采样选项、控制点匹配开关及正则化权重。传 `NULL` 表示采用 `CPGEO_RECONSTRUCTION_OPTIONS_INIT` 的默认值。 |
+| `p_fixed_control_indices` | 输入 | `const int32_t*` | 重建前控制网格中的固定控制点索引数组 `[p_fixed_count]`。 |
+| `p_fixed_count` | 输入 | `size_t` | 固定控制点数。取 0 时，两个索引数组均可传 `NULL`。 |
+| `p_out_new_indices` | 输出 | `int32_t*` | 调用方分配的索引数组 `[p_fixed_count]`。第 i 项为第 i 个固定控制点在新控制网格中的索引，供下一轮重建使用。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
@@ -831,83 +846,162 @@ CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface* surface,
 
 ## 对称处理
 
-### `cpgeo_surface_symmetry_mirror_preview`
+给定生成元后，内核枚举有限群，按完整面和实际边界连通关系选取主区域。内部小区域与细颈参与保留检查，局部条带宽度由拓扑保护确定。复制控制点时直接记录主点、目标点和变换编号。镜面接口与同源镜像边界配对，旋转接口与相邻扇区的逆向边界配对；多条通路采用最小费用一一匹配。交口采用临时 harmonic 圆盘及共享四边形参数块，最终连接沿用真实保留控制点。候选条带宽度依次为 `0.18、0.09、0、0.36、0.54 × m_spacing`，相同源控制点集合共享求解记录。切缝判定距离为 `1e-8 × m_spacing`，覆盖镜面、扇区边界及旋转轴。位于切缝的输入点及固定标记统一移除，严格模式校验其余固定点轨道。预览和提交采用相同的候选构造与对应表。
+
+### `cpgeo_symmetry_mirror_axis`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_preview(const cpgeo_surface* surface,
-    const cpgeo_symmetry_mirror_options* options, const cpgeo_symmetric_mesh** out_mesh);
+CPGEO_API cpgeo_status cpgeo_symmetry_mirror_axis(cpgeo_axis p_axis, double p_offset,
+                                                     double *p_out_generator);
 ```
 
-**功能**　沿指定镜面生成独立的对称预览网格和对称对应表。按指定侧保留完整控制三角形，复制并反射保留侧控制点，沿两条边界环补三角带。对应表的两列依次为保留侧和反射侧的控制点索引。
+**功能**　生成坐标镜面的齐次反射矩阵。指定轴为镜面法向，X 对应 YZ 平面，Y 对应 XZ 平面，Z 对应 XY 平面。偏置为对应坐标分量的值。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次预览读取的曲面句柄。 |
-| `options` | 输入 | `const cpgeo_symmetry_mirror_options*` | 镜面对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT` 的默认值。 |
-| `out_mesh` | 输出 | `const cpgeo_symmetric_mesh**` | 接收库分配的只读预览结果。对应表中的索引引用预览网格，使用 `cpgeo_symmetric_mesh_destroy` 释放。 |
+| `p_axis` | 输入 | `cpgeo_axis` | 镜面法向所属坐标轴。 |
+| `p_offset` | 输入 | `double` | 平面坐标，单位为模型长度。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_symmetry_mirror_apply`
+### `cpgeo_symmetry_mirror_plane`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_mirror_apply(cpgeo_surface* surface,
-    const cpgeo_symmetry_mirror_options* options);
+CPGEO_API cpgeo_status cpgeo_symmetry_mirror_plane(const double *p_normal, double p_offset,
+                                                      double *p_out_generator);
 ```
 
-**功能**　沿指定镜面重建并提交控制网格。提交后的对称对应表可通过 `cpgeo_snapshot_create` 读取。
+**功能**　生成任意平面的齐次反射矩阵。平面方程为 dot(unit(normal), position) = offset，输入法向在内核归一化。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。 |
-| `options` | 输入 | `const cpgeo_symmetry_mirror_options*` | 镜面对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_MIRROR_OPTIONS_INIT` 的默认值。 |
+| `p_normal` | 输入 | `const double*` | 有限、非零的法向 [3]。 |
+| `p_offset` | 输入 | `double` | 沿单位法向从原点量取的有符号距离，单位为模型长度。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_symmetry_rotational_preview`
+### `cpgeo_symmetry_rotation_axis`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_preview(const cpgeo_surface* surface,
-    const cpgeo_symmetry_rotational_options* options, const cpgeo_symmetric_mesh** out_mesh);
+CPGEO_API cpgeo_status cpgeo_symmetry_rotation_axis(cpgeo_axis p_axis, const double *p_point,
+                                                        size_t p_periods, double *p_out_generator);
 ```
 
-**功能**　绕物理 Z 轴按指定周期数生成独立的对称预览网格和对称对应表。选取完整控制三角形组成的基本扇区，按周期顺序旋转复制，通过三角带缝合相邻扇区并封闭极区。对应表的每行给出同一控制点在各周期的索引。
+**功能**　生成绕坐标轴方向旋转的一个周期。转角为 2π / p_periods，正向采用右手定则。轴上一点决定轴的位置。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次预览读取的曲面句柄。 |
-| `options` | 输入 | `const cpgeo_symmetry_rotational_options*` | 旋转对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT` 的默认值。 |
-| `out_mesh` | 输出 | `const cpgeo_symmetric_mesh**` | 接收库分配的只读预览结果。对应表中的索引引用预览网格，使用 `cpgeo_symmetric_mesh_destroy` 释放。 |
+| `p_axis` | 输入 | `cpgeo_axis` | 旋转轴的正方向。 |
+| `p_point` | 输入 | `const double*` | 旋转轴上一点的物理坐标 [3]，NULL 选取原点。 |
+| `p_periods` | 输入 | `size_t` | 整周等分数，至少为 2。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
-### `cpgeo_surface_symmetry_rotational_apply`
+### `cpgeo_symmetry_rotation`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_symmetry_rotational_apply(cpgeo_surface* surface,
-    const cpgeo_symmetry_rotational_options* options);
+CPGEO_API cpgeo_status cpgeo_symmetry_rotation(const double *p_direction, const double *p_point,
+                                                  size_t p_periods, double *p_out_generator);
 ```
 
-**功能**　绕物理 Z 轴按指定周期数重建并提交控制网格。提交后的对称对应表可通过 `cpgeo_snapshot_create` 读取。
+**功能**　生成绕任意物理轴旋转的一个周期。轴由方向和轴上一点确定，转角为 2π / p_periods，方向采用右手定则。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入/输出 | `cpgeo_surface*` | 待更新的曲面句柄。 |
-| `options` | 输入 | `const cpgeo_symmetry_rotational_options*` | 旋转对称选项。传 `NULL` 表示采用 `CPGEO_SYMMETRY_ROTATIONAL_OPTIONS_INIT` 的默认值。 |
+| `p_direction` | 输入 | `const double*` | 有限、非零的轴方向 [3]，内核自动归一化。 |
+| `p_point` | 输入 | `const double*` | 旋转轴上一点的物理坐标 [3]，NULL 选取原点。 |
+| `p_periods` | 输入 | `size_t` | 整周等分数，至少为 2。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
 
-**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+**返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
+
+辅助函数返回单个生成元。多个生成元按 [N,4,4] 连续排列后交给对称接口，内核计算其复合变换。
+
+```c
+double generators[3][16];
+cpgeo_status status = cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Y, 0., generators[0]);
+if (status != CPGEO_OK) return status;
+status = cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Z, 40., generators[1]);
+if (status != CPGEO_OK) return status;
+status = cpgeo_symmetry_rotation_axis(CPGEO_AXIS_Z, NULL, 6, generators[2]);
+if (status != CPGEO_OK) return status;
+
+cpgeo_symmetry_group group = CPGEO_SYMMETRY_GROUP_INIT;
+group.m_generators = &generators[0][0];
+group.m_generator_count = 3;
+group.m_spacing = 1.;
+return cpgeo_surface_symmetry_apply(surface, &group);
+```
+
+Python 辅助函数调用相同的 C 接口，返回独立 NumPy 矩阵。
+
+```python
+from cpgeo import symmetry_mirror, symmetry_rotation
+
+generators = [
+    symmetry_mirror("xz"),
+    symmetry_mirror("xy", offset=40.),
+    symmetry_rotation("z", periods=6),
+]
+result = surface.symmetry(
+    generators, seed_size=1., apply=True,
+    min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.,
+)
+
+oblique_plane = symmetry_mirror([1., 1., 0.], offset=2.)
+shifted_axis = symmetry_rotation([1., 2., 3.], periods=4, point=[2., -1., 0.])
+```
+
+`symmetry_mirror` 的 `plane` 参数接受坐标平面名称或三分量法向，`offset` 始终采用沿单位法向的模型长度。`symmetry_rotation` 的 `axis` 参数接受轴名称或三分量方向，`point` 默认为原点。主区域由 `m_primary_direction` 指定。
+
+闭合流形、面绕序、正面积和新增接缝三维相交检查构成网格有效性条件。最小内角与相邻法向夹角使用度数，作为有限软罚项参与物理空间的质量评分。基本形状代价为 `1/q²`，`q = 4√3 A / (l₁²+l₂²+l₃²)`；长瘦三角形具有较高代价。长条带分成共用真实边界端点的小矩形圆盘块。条带和交口共同组成初始网络，再由重叠 harmonic 圆盘片及区间 DP 改善跨区域连接。小圆盘采用根三角形状态累计相邻法向代价。重复占边和三维内部相交触发局部排除与重求，每片最多八次修复；局部法向评分的候选耗尽后采用形状主导评分恢复连接。共用控制点的三角形同样参与额外相交检查。闭环按物理位置排序保留最多三个相位，镜面同源闭环直接采用复制对应相位。固定控制点坐标逐值保留，跨切口固定面优先参与复用候选，随后参与重缝候选。主区域内部完整原面在各副本中逐项保留，输入保留面的质量沿用原网格。候选验收后统一提交；有效候选为空时返回 `CPGEO_NUMERICAL_FAILURE`，原曲面状态保持调用前版本。
+
+### `cpgeo_surface_symmetry_preview`
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_preview(const cpgeo_surface *p_surface,
+    const cpgeo_symmetry_group *p_group, const cpgeo_symmetric_mesh **p_out_mesh);
+```
+
+**功能**　生成独立的候选网格和对应表，曲面保持调用前的状态。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 源曲面句柄。 |
+| `p_group` | 输入 | `const cpgeo_symmetry_group*` | 有限群生成元、主区域方向、控制点间距及固定点策略。 |
+| `p_out_mesh` | 输出 | `const cpgeo_symmetric_mesh**` | 接收库分配的预览结果。通过 `cpgeo_symmetric_mesh_destroy` 释放。失败值为 `NULL`。 |
+
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。
+
+### `cpgeo_surface_symmetry_apply`
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_symmetry_apply(cpgeo_surface *p_surface, const cpgeo_symmetry_group *p_group);
+```
+
+**功能**　一次提交控制网格、参考参数化和控制点对应关系。更新后的网格及对应表由 `cpgeo_snapshot_create` 读取。失败保留原曲面。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_surface` | 输入/输出 | `cpgeo_surface*` | 接收新几何状态的曲面句柄。 |
+| `p_group` | 输入 | `const cpgeo_symmetry_group*` | 同预览接口的群参数。 |
+
+**返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`。
 
 ### `cpgeo_symmetric_mesh_destroy`
 
 ```c
-CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* mesh);
+CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* p_mesh);
 ```
 
 **功能**　释放对称预览结果，包括预览网格和对称对应表。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `mesh` | 输入 | `const cpgeo_symmetric_mesh*` | 由 `cpgeo_surface_symmetry_mirror_preview` 或 `cpgeo_surface_symmetry_rotational_preview` 返回的顶层预览结果。接受 `NULL`。 |
+| `p_mesh` | 输入 | `const cpgeo_symmetric_mesh*` | 由 `cpgeo_surface_symmetry_preview` 返回的顶层预览结果。接受 `NULL`。 |
 
 **返回值**　`void`。调用结束后，该对象及其所属数组的生命周期结束。
 
@@ -918,31 +1012,31 @@ CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* mesh);
 ### `cpgeo_surface_fit_spline_patches`
 
 ```c
-CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface* surface,
-    const cpgeo_fit_options* options, const cpgeo_spline_fit** out_fit);
+CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface* p_surface,
+    const cpgeo_fit_options* p_options, const cpgeo_spline_fit** p_out_fit);
 ```
 
 **功能**　将连续曲面拟合为分片双三次 B 样条，给出每个面片的控制网格、节点分段及整次拟合的采样误差。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
-| `options` | 输入 | `const cpgeo_fit_options*` | 拟合选项，包括位置误差容限、每轴分段上限和每片目标参考球节点数。传 `NULL` 表示采用 `CPGEO_FIT_OPTIONS_INIT` 的默认值。 |
-| `out_fit` | 输出 | `const cpgeo_spline_fit**` | 接收库分配的只读拟合结果。使用 `cpgeo_spline_fit_destroy` 释放。 |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 供本次查询读取的曲面句柄。 |
+| `p_options` | 输入 | `const cpgeo_fit_options*` | 拟合选项，包括位置误差容限、每轴分段上限和每片目标参考球节点数。传 `NULL` 表示采用 `CPGEO_FIT_OPTIONS_INIT` 的默认值。 |
+| `p_out_fit` | 输出 | `const cpgeo_spline_fit**` | 接收库分配的只读拟合结果。使用 `cpgeo_spline_fit_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
 ### `cpgeo_spline_fit_destroy`
 
 ```c
-CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* fit);
+CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 ```
 
 **功能**　释放B 样条拟合结果及全部面片数据。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
-| `fit` | 输入 | `const cpgeo_spline_fit*` | 由 `cpgeo_surface_fit_spline_patches` 返回的拟合结果。接受 `NULL`。 |
+| `p_fit` | 输入 | `const cpgeo_spline_fit*` | 由 `cpgeo_surface_fit_spline_patches` 返回的拟合结果。接受 `NULL`。 |
 
 **返回值**　`void`。调用结束后，该对象及其所属数组的生命周期结束。
 

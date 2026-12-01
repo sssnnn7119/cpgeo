@@ -8,9 +8,9 @@ int main()
     for (const auto &physical : {fixture::waisted_mesh(), fixture::waisted_mesh(11, 24)}) {
         CHECK(fixture::signed_volume(fixture::view(physical)) > 0);
         auto sphere = physical;
-        for (auto &p : sphere.vertices) {
-            const double length = std::sqrt(fixture::dot(p, p));
-            for (auto &x : p) x /= length;
+        for (auto &sphere_vertex : sphere.m_vertices) {
+            const double length = std::sqrt(fixture::dot_product(sphere_vertex, sphere_vertex));
+            for (auto &coordinate : sphere_vertex) coordinate /= length;
         }
         fixture::check_reference_mesh(fixture::view(sphere));
     }

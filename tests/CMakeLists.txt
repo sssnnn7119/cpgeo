@@ -31,16 +31,13 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 # Registers source from cpp/ as a CTest suite with the given name and label.
-# The default build compiles the tests. Each suite links independently on demand.
-function(acceptance name source label)
-    add_library(${name}_cases OBJECT "cpp/${source}")
-    target_link_libraries(${name}_cases PRIVATE kernel_under_test)
-    add_executable(${name} EXCLUDE_FROM_ALL $<TARGET_OBJECTS:${name}_cases>)
-    target_link_libraries(${name} PRIVATE kernel_under_test)
-    add_custom_target(run_${name} COMMAND $<TARGET_FILE:${name}> DEPENDS ${name} VERBATIM)
-    add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}"
-             --config $<CONFIG> --target run_${name})
-    set_tests_properties(${name} PROPERTIES LABELS "${label}" RESOURCE_LOCK acceptance_build)
+# Register the executable itself so test explorers can launch it under a debugger.
+function(acceptance p_name p_source p_label)
+    add_executable(${p_name} "cpp/${p_source}")
+    target_link_libraries(${p_name} PRIVATE kernel_under_test)
+    add_custom_target(run_${p_name} COMMAND $<TARGET_FILE:${p_name}> DEPENDS ${p_name} VERBATIM)
+    add_test(NAME ${p_name} COMMAND ${p_name})
+    set_tests_properties(${p_name} PROPERTIES LABELS "${p_label}")
 endfunction()
 
 acceptance(types test_types.cpp baseline)
@@ -57,5 +54,6 @@ acceptance(support_index test_support_index.cpp kernel)
 acceptance(sampling test_sampling.cpp kernel)
 acceptance(reconstruction test_reconstruction.cpp kernel)
 acceptance(symmetry test_symmetry.cpp kernel)
+acceptance(seam_network test_seam_network.cpp kernel)
 acceptance(spline_fit test_spline_fit.cpp kernel)
 acceptance(c_abi test_c_abi.c abi)

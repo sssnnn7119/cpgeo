@@ -35,26 +35,26 @@ _writer_lock = Lock()
 def _clamped_knots(breaks):
     """Return distinct knots and multiplicities for a clamped cubic axis."""
     knots = RealArray(1, len(breaks))
-    mults = IntArray(1, len(breaks))
-    mults.Init(1)
-    mults.SetValue(1, 4)
-    mults.SetValue(len(breaks), 4)
+    multiplicities = IntArray(1, len(breaks))
+    multiplicities.Init(1)
+    multiplicities.SetValue(1, 4)
+    multiplicities.SetValue(len(breaks), 4)
     for index, value in enumerate(breaks, 1):
         knots.SetValue(index, value)
-    return knots, mults
+    return knots, multiplicities
 
 
 def _make_solid(poles, breaks):
     """Sew the bicubic faces into one closed, oriented solid."""
     sewing = BRepBuilderAPI_Sewing(_tolerance)
-    for grid, (u, v) in zip(poles, breaks, strict=True):
+    for grid, (u_breaks, v_breaks) in zip(poles, breaks, strict=True):
         points = PointGrid(1, grid.shape[0], 1, grid.shape[1])
-        for i, row in enumerate(grid, 1):
-            for j, point in enumerate(row, 1):
-                points.SetValue(i, j, gp_Pnt(*point))
-        uk, um = _clamped_knots(u)
-        vk, vm = _clamped_knots(v)
-        surface = Geom_BSplineSurface(points, uk, vk, um, vm, 3, 3)
+        for u_pole_index, row in enumerate(grid, 1):
+            for v_pole_index, point in enumerate(row, 1):
+                points.SetValue(u_pole_index, v_pole_index, gp_Pnt(*point))
+        u_knots, u_multiplicities = _clamped_knots(u_breaks)
+        v_knots, v_multiplicities = _clamped_knots(v_breaks)
+        surface = Geom_BSplineSurface(points, u_knots, v_knots, u_multiplicities, v_multiplicities, 3, 3)
         face = BRepBuilderAPI_MakeFace(surface, _tolerance)
         if not face.IsDone():
             raise ValueError("Cannot form a fitted patch face")

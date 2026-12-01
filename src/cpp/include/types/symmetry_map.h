@@ -1,20 +1,15 @@
 #pragma once
 
 #include "coordinates.h"
-
-#include <cstddef>
 #include <vector>
 
 namespace cpgeo
 {
+    /// Group actions on a particular control mesh, in its final vertex numbering.
     struct SymmetryMap
     {
-        std::size_t column_count = 0;             // Two for mirror, periods for rotation, zero for an empty map.
-        std::vector<Index> control_point_indices; // [group,member] in the associated control mesh.
-
-        /// Counts complete symmetry groups.
-        ///
-        /// @return The number of groups, or zero for an empty map.
-        [[nodiscard]] std::size_t row_count() const noexcept;
+        std::vector<std::array<Index, 3>> m_relations; ///< Primary, image, transform index.
+        std::vector<std::array<double, 16>> m_transforms; ///< Shared row-major homogeneous isometries.
+        std::size_t m_fixed_count = 0; ///< Fixed controls occupy [0, m_fixed_count).
     };
-} // namespace cpgeo
+}
