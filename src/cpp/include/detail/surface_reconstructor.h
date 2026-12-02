@@ -177,16 +177,14 @@ namespace cpgeo::detail
         /// Fits candidate control positions to physical targets by regularized least squares.
         ///
         /// @param[in] p_candidate Candidate state supplying the basis for the fitted controls.
-        /// @param[in] p_targets Physical positions sampled from the source surface in fitting-row
-        ///     order.
-        /// @param[in] p_fixed_positions Exact physical positions prescribed for the leading
-        ///     candidate controls.
+        /// @param[in] p_fixed_targets Sampled source positions for the fixed prefix. The other
+        ///     fitting targets are the initial candidate control positions.
         /// @param[in] p_matching_alpha Nonnegative regularization weight. Zero selects ordinary
         ///     least squares.
-        /// @return Physical control positions in candidate order with fixed_positions preserved
+        /// @return Physical control positions in candidate order with the prescribed prefix preserved
         ///     exactly.
         [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
-                                                             std::span<const Point3> p_targets, std::span<const Point3> p_fixed_positions, double p_matching_alpha) const;
+                                                             std::span<const Point3> p_fixed_targets, double p_matching_alpha) const;
 
         /// Partitions the reference domain according to the requested control-node count.
         ///

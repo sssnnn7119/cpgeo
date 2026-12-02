@@ -9,7 +9,7 @@ using namespace fixture;
 /// @param[in] p_mesh Triangle mesh in physical space.
 static void check_reconstruction(const TriangleMesh &p_mesh)
 {
-    Surface surface(view(p_mesh), {.m_influence_count = 8});
+    CPGEO surface(view(p_mesh), {.m_influence_count = 8});
     const std::array<Index, 3> fixed{23, 0, 5};
     const auto mapped = surface.reconstruct({.m_sampling = {0.35, 1}}, fixed);
     const auto snapshot = surface.snapshot();

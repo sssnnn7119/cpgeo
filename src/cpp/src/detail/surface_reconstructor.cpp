@@ -1,5 +1,4 @@
 #include "detail/surface_reconstructor.h"
-#include "detail/serial_region.h"
 #include <numbers>
 #include "utils/triangulation.h"
 #include "utils/sphere_frame.h"
@@ -812,8 +811,7 @@ namespace cpgeo::detail
         std::condition_variable available;
         std::size_t remaining = p_patches.size();
         std::exception_ptr failure;
-        const auto worker = [&] {
-            const SerialRegion serial;
+        const std::function<void()> worker = [&] {
             try
             {
                 while (true)
@@ -853,7 +851,7 @@ namespace cpgeo::detail
         try
         {
             for (std::size_t worker_index = 1; worker_index < count; ++worker_index)
-                workers.emplace_back(worker);
+                workers.emplace_back(run_serially, std::cref(worker));
         }
         catch (...)
         {
@@ -863,7 +861,7 @@ namespace cpgeo::detail
             }
             available.notify_all();
         }
-        worker();
+        run_serially(worker);
         for (auto &thread : workers)
             thread.join();
         if (failure)
@@ -915,22 +913,23 @@ namespace cpgeo::detail
         return mesh;
     }
 
-    std::vector<Point3> SurfaceReconstructor::fit_control_points(const SurfaceState &p_state,
-                                                                 std::span<const Point3> p_targets,
-                                                                 std::span<const Point3> p_fixed,
-                                                                 double p_alpha) const
+    std::vector<Point3> SurfaceReconstructor::fit_control_points(const SurfaceState &p_candidate,
+                                                                 const std::span<const Point3> p_fixed_targets,
+                                                                 const double p_matching_alpha) const
     {
-        const auto basis = m_mapper.basis_reference(p_state, p_state.m_geometry.m_reference_nodes);
-        const auto control_count = p_targets.size();
-        std::vector<Point3> controls(p_targets.begin(), p_targets.end());
-        std::copy(p_fixed.begin(), p_fixed.end(), controls.begin());
+        const auto basis = m_mapper.basis_reference(p_candidate, p_candidate.m_geometry.m_reference_nodes);
+        const auto &initial_controls = p_candidate.m_geometry.m_control_mesh.m_vertices;
+        auto controls = initial_controls;
+        const auto control_count = controls.size();
         for (int axis = 0; axis < 3; ++axis)
         {
             std::vector<double> delta(control_count), residual(control_count), gradient(control_count),
                 direction(control_count), product(control_count);
             for (std::size_t control_index = 0; control_index < control_count; ++control_index)
             {
-                residual[control_index] = p_targets[control_index][axis];
+                const auto &target = control_index < p_fixed_targets.size() ? p_fixed_targets[control_index]
+                                                                            : initial_controls[control_index];
+                residual[control_index] = target[axis];
                 for (auto basis_entry = basis.m_query_point_offsets[control_index];
                      basis_entry < basis.m_query_point_offsets[control_index + 1]; ++basis_entry)
                     residual[control_index] -=
@@ -938,13 +937,13 @@ namespace cpgeo::detail
             }
             const auto update = [&] {
                 for (std::size_t control_index = 0; control_index < control_count; ++control_index)
-                    gradient[control_index] = -p_alpha * delta[control_index];
+                    gradient[control_index] = -p_matching_alpha * delta[control_index];
                 for (std::size_t control_index = 0; control_index < control_count; ++control_index)
                     for (auto basis_entry = basis.m_query_point_offsets[control_index];
                          basis_entry < basis.m_query_point_offsets[control_index + 1]; ++basis_entry)
                         gradient[basis.m_control_indices[basis_entry]] +=
                             basis.m_value[basis_entry] * residual[control_index];
-                std::fill_n(gradient.begin(), p_fixed.size(), 0.);
+                std::fill_n(gradient.begin(), p_fixed_targets.size(), 0.);
                 return std::inner_product(gradient.begin(), gradient.end(), gradient.begin(), 0.);
             };
             double norm = update();
@@ -964,7 +963,7 @@ namespace cpgeo::detail
                          basis_entry < basis.m_query_point_offsets[control_index + 1]; ++basis_entry)
                         value += basis.m_value[basis_entry] * direction[basis.m_control_indices[basis_entry]];
                     product[control_index] = value;
-                    curvature += value * value + p_alpha * direction[control_index] * direction[control_index];
+                    curvature += value * value + p_matching_alpha * direction[control_index] * direction[control_index];
                 }
                 if (!(curvature > 0) || !std::isfinite(curvature))
                     throw NumericalError("Singular control fitting system");
@@ -982,7 +981,7 @@ namespace cpgeo::detail
                         gradient[control_index] + (next / norm) * direction[control_index];
                 norm = next;
             }
-            for (std::size_t control_index = p_fixed.size(); control_index < control_count; ++control_index)
+            for (std::size_t control_index = p_fixed_targets.size(); control_index < control_count; ++control_index)
                 controls[control_index][axis] += delta[control_index];
         }
         return controls;
@@ -994,29 +993,33 @@ namespace cpgeo::detail
     {
         if (p_options.m_fit_controls && (!(p_options.m_matching_alpha >= 0) || !std::isfinite(p_options.m_matching_alpha)))
             throw std::invalid_argument("Invalid matching regularization");
-        std::vector<bool> fixed(p_state.m_geometry.m_reference_nodes.size());
-        std::vector<Index> order(fixed.size());
-        std::vector<Point3> seeds, anchors;
-        for (Index fixed_index : p_fixed_indices)
-        {
-            if (fixed_index < 0 || std::size_t(fixed_index) >= fixed.size() || fixed[fixed_index])
-                throw std::invalid_argument("Invalid fixed index");
-            fixed[fixed_index] = true;
-            order[fixed_index] = static_cast<Index>(seeds.size());
-            seeds.push_back(p_state.m_geometry.m_reference_nodes[fixed_index]);
-            anchors.push_back(p_state.m_geometry.m_control_mesh.m_vertices[fixed_index]);
-        }
-        for (std::size_t control_index = 0; control_index < fixed.size(); ++control_index)
-            if (!fixed[control_index])
-            {
-                order[control_index] = static_cast<Index>(seeds.size());
-                seeds.push_back(p_state.m_geometry.m_reference_nodes[control_index]);
-            }
         TriangleMesh mesh;
-        if (anchors.empty())
-            mesh = sample_mesh(p_state, p_options.m_sampling, seeds, 0);
+        std::vector<Point3> anchors;
+        if (p_fixed_indices.empty())
+        {
+            // Explicit control knots select the spherical Delaunay sampling used by reconstruction.
+            mesh = sample_mesh(p_state, p_options.m_sampling, p_state.m_geometry.m_reference_nodes, 0);
+        }
         else
         {
+            std::vector<bool> fixed(p_state.m_geometry.m_reference_nodes.size());
+            std::vector<Index> order(fixed.size());
+            std::vector<Point3> seeds;
+            for (Index fixed_index : p_fixed_indices)
+            {
+                if (fixed_index < 0 || std::size_t(fixed_index) >= fixed.size() || fixed[fixed_index])
+                    throw std::invalid_argument("Invalid fixed index");
+                fixed[fixed_index] = true;
+                order[fixed_index] = static_cast<Index>(seeds.size());
+                seeds.push_back(p_state.m_geometry.m_reference_nodes[fixed_index]);
+                anchors.push_back(p_state.m_geometry.m_control_mesh.m_vertices[fixed_index]);
+            }
+            for (std::size_t control_index = 0; control_index < fixed.size(); ++control_index)
+                if (!fixed[control_index])
+                {
+                    order[control_index] = static_cast<Index>(seeds.size());
+                    seeds.push_back(p_state.m_geometry.m_reference_nodes[control_index]);
+                }
             if (!(p_options.m_sampling.m_seed_size > 0) || !std::isfinite(p_options.m_sampling.m_seed_size))
                 throw std::invalid_argument("Invalid sampling options");
             // A spherical Delaunay diagonal may cut across a pinned planar triangle.
@@ -1027,12 +1030,15 @@ namespace cpgeo::detail
             refine_reference_mesh(p_state, p_options.m_sampling, mesh, anchors.size());
             mesh.m_vertices = m_mapper.evaluate_reference(p_state, mesh.m_vertices).m_positions;
         }
-        const auto targets = mesh.m_vertices;
+        // Only the prescribed prefix differs between the sampled targets and the builder input.
+        std::vector<Point3> fixed_targets;
+        if (p_options.m_fit_controls)
+            fixed_targets.assign(mesh.m_vertices.begin(), mesh.m_vertices.begin() + anchors.size());
         std::copy(anchors.begin(), anchors.end(), mesh.m_vertices.begin());
         auto candidate = m_builder.build(std::move(mesh), p_state.m_geometry.m_options);
         if (p_options.m_fit_controls)
             candidate.m_geometry.m_control_mesh.m_vertices =
-                fit_control_points(candidate, targets, anchors, p_options.m_matching_alpha);
+                fit_control_points(candidate, fixed_targets, p_options.m_matching_alpha);
         std::vector<Index> indices(anchors.size());
         std::iota(indices.begin(), indices.end(), 0);
         return {std::move(candidate), std::move(indices)};

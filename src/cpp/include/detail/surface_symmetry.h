@@ -75,9 +75,7 @@ namespace cpgeo::detail
         struct SeamInterface
         {
             Index m_source_copy = -1;
-            Index m_target_copy = -1;
             Index m_source_neighbor = -1;
-            Index m_target_neighbor = -1;
             bool m_reverse_faces = false;
             std::vector<Index> m_first_chain;
             /// A bounded ordered set of cyclic alignments in reverse boundary traversal.
@@ -123,14 +121,13 @@ namespace cpgeo::detail
         [[nodiscard]] static StitchingContext stitching_context(const TriangleMesh &p_mesh, std::span<const Index> p_first,
                                            std::span<const Index> p_second = {}, std::span<const Index> p_excluded_faces = {});
 
-        /// Checks a candidate against existing edge incidence, winding and adjoining face normals.
+        /// Checks a candidate against existing edge incidence, winding, positive area and intersections.
         /// @param[in] p_mesh Existing physical triangles.
         /// @param[in] p_context Existing edge incidence and nearby face bounds.
         /// @param[in] p_triangle Proposed triangle in final physical winding.
-        /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
         /// @return Whether the triangle has positive area and extends only open boundary edges.
         [[nodiscard]] static bool boundary_compatible(const TriangleMesh &p_mesh, const StitchingContext &p_context,
-                                 const Triangle &p_triangle, const StitchingLimits &p_limits);
+                                 const Triangle &p_triangle);
 
         /// Delegates adjacent-normal scoring to the shared mesh quality standard.
         /// @param[in] p_mesh Physical positions of both faces.
@@ -194,9 +191,7 @@ namespace cpgeo::detail
         /// Verifies closed topology, positive-area seam faces and geometric intersections.
         /// @param[in] p_mesh Completed physical mesh.
         /// @param[in] p_preserved_faces Number of leading source faces and fixed input constraints.
-        /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
-        static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces,
-                            const StitchingLimits &p_limits);
+        static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces);
 
         /// Lists inward bisectors indexed by the neighboring group element.
         /// @param[in] p_group Finite group with identity first.
@@ -275,17 +270,6 @@ namespace cpgeo::detail
         /// @param[in] p_reference_topology Optional reference disk in local boundary numbering.
         /// @param[in] p_excluded_faces Existing faces omitted from this local replacement solve.
         /// @return Reverse-wound disk triangles using only the original boundary controls.
-        [[nodiscard]] static HalfEdgeMesh stitch_disk_candidate(
-            std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
-            const HalfEdgeMesh &p_reference_topology = {}, std::span<const Index> p_excluded_faces = {});
-
-        /// Selects a valid disk with the common face and adjacent-normal costs.
-        /// @param[in] p_loop Incident-face boundary order of the complete disk.
-        /// @param[in] p_mesh Physical source and already established network faces.
-        /// @param[in] p_limits Soft physical quality targets.
-        /// @param[in] p_reference_topology Optional reference disk in local boundary numbering.
-        /// @param[in] p_excluded_faces Existing faces omitted from this local replacement solve.
-        /// @return Geometrically and topologically checked local disk connectivity.
         [[nodiscard]] static HalfEdgeMesh stitch_polygon(
             std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
             const HalfEdgeMesh &p_reference_topology = {}, std::span<const Index> p_excluded_faces = {});

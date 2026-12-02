@@ -11,7 +11,7 @@ int main()
 {
     set_max_threads(1);
     const auto mesh = waisted_mesh(11, 24);
-    const Surface surface(view(mesh), {.m_influence_count = 12});
+    const CPGEO surface(view(mesh), {.m_influence_count = 12});
     const auto seeds = surface.snapshot().m_reference_nodes;
     constexpr std::size_t fixed = 3;
     const SamplingOptions options{.m_seed_size = 0.20, .m_smoothing_sweeps = 1};

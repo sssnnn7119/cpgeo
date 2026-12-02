@@ -23,7 +23,7 @@ int main()
 {
     set_max_threads(1);
     const auto mesh = waisted_mesh();
-    const Surface surface(view(mesh), {.m_influence_count = 12});
+    const CPGEO surface(view(mesh), {.m_influence_count = 12});
     const FitOptions options{.m_tolerance = 0.05, .m_max_spans = 64, .m_target_nodes = 16};
     const auto fit = surface.fit_spline_patches(options);
     CHECK(!fit.m_patches.empty());

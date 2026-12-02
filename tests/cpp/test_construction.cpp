@@ -10,7 +10,7 @@ using namespace fixture;
 /// @param[in] p_mesh Triangle mesh in physical space.
 static void check_construction(const TriangleMesh &p_mesh)
 {
-    Surface surface(view(p_mesh), {.m_influence_count = 8});
+    CPGEO surface(view(p_mesh), {.m_influence_count = 8});
     const auto before = surface.snapshot();
     CHECK(before.m_control_mesh.m_vertices == p_mesh.m_vertices);
     CHECK(std::ranges::equal(before.m_control_mesh.m_topology.triangles(), p_mesh.m_topology.triangles()));

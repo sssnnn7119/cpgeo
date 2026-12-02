@@ -3,7 +3,7 @@
 #include "utils/surface_functions.h"
 #include "utils/triangulation.h"
 #include "utils/symmetry_generators.h"
-#include "surface.h"
+#include "cpgeo/cpgeo.h"
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -30,7 +30,7 @@ cpgeo_status cpgeo_get_max_threads(size_t *const p_out_max_threads)
 
 struct cpgeo_surface
 {
-    cpgeo::Surface m_model;
+    cpgeo::CPGEO m_model;
 };
 
 namespace
@@ -39,8 +39,9 @@ namespace
     // published only after the backing vectors reach their final addresses.
     struct OwnedSnapshot : cpgeo_snapshot
     {
-        std::vector<double> m_vertices, m_knots, m_radii, m_transforms;
-        std::vector<int32_t> m_faces, m_groups;
+        std::unique_ptr<double[]> m_vertices, m_knots, m_transforms;
+        std::unique_ptr<int32_t[]> m_faces, m_groups;
+        std::vector<double> m_radii;
     };
 
     struct OwnedBasis : cpgeo_basis_value
@@ -130,12 +131,14 @@ namespace
         using Row = typename RowRange::value_type;
         using ElementType = typename Row::value_type;
         constexpr auto row_width = std::tuple_size_v<Row>;
-        std::vector<ElementType> values;
-        if (p_rows.size() > values.max_size() / row_width)
+        if (p_rows.empty())
+            return std::unique_ptr<ElementType[]>{};
+        if (p_rows.size() > std::vector<ElementType>{}.max_size() / row_width)
             throw std::length_error("Result exceeds the addressable size");
-        values.reserve(p_rows.size() * row_width);
+        auto values = std::make_unique_for_overwrite<ElementType[]>(p_rows.size() * row_width);
+        auto destination = values.get();
         for (const auto &row : p_rows)
-            values.insert(values.end(), row.begin(), row.end());
+            destination = std::copy(row.begin(), row.end(), destination);
         return values;
     }
 
@@ -232,7 +235,7 @@ cpgeo_status cpgeo_surface_create(const cpgeo_mesh *p_control_mesh, const cpgeo_
         auto controls = read_mesh(p_control_mesh);
         const cpgeo::SurfaceOptions settings =
             p_options ? cpgeo::SurfaceOptions{p_options->m_influence_count} : cpgeo::SurfaceOptions{};
-        *p_out_surface = new cpgeo_surface{cpgeo::Surface(std::move(controls), settings)}; });
+        *p_out_surface = new cpgeo_surface{cpgeo::CPGEO(std::move(controls), settings)}; });
 }
 
 void cpgeo_surface_destroy(cpgeo_surface *p_surface)
@@ -273,11 +276,11 @@ cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_s
         const auto &map = snapshot.m_symmetry;
         result->m_groups = flatten(map.m_relations);
         result->m_transforms = flatten(map.m_transforms);
-        result->m_symmetry = {map.m_relations.size(), result->m_groups.data(), map.m_transforms.size(),
-                              result->m_transforms.data(), map.m_fixed_count};
-        result->m_control_mesh = {snapshot.m_control_mesh.m_vertices.size(), result->m_vertices.data(),
-                                snapshot.m_control_mesh.m_topology.triangles().size(), result->m_faces.data()};
-        result->m_reference_nodes = result->m_knots.data();
+        result->m_symmetry = {map.m_relations.size(), result->m_groups.get(), map.m_transforms.size(),
+                              result->m_transforms.get(), map.m_fixed_count};
+        result->m_control_mesh = {snapshot.m_control_mesh.m_vertices.size(), result->m_vertices.get(),
+                                snapshot.m_control_mesh.m_topology.triangles().size(), result->m_faces.get()};
+        result->m_reference_nodes = result->m_knots.get();
         result->m_thresholds = result->m_radii.data();
         result->m_options = {snapshot.m_options.m_influence_count};
         *p_out_snapshot = result.release(); });
@@ -406,8 +409,8 @@ namespace
     cpgeo_mesh owned_mesh(const cpgeo::TriangleMesh &p_mesh)
     {
         p_mesh.m_topology.validate();
-        auto vertices = copy_array(flatten(p_mesh.m_vertices));
-        auto faces = copy_array(flatten(p_mesh.m_topology.triangles()));
+        auto vertices = flatten(p_mesh.m_vertices);
+        auto faces = flatten(p_mesh.m_topology.triangles());
         return {p_mesh.m_vertices.size(), vertices.release(), p_mesh.m_topology.triangles().size(), faces.release()};
     }
 
@@ -460,8 +463,8 @@ namespace
     {
         auto result = std::make_unique<cpgeo_symmetric_mesh>();
         const auto &map = p_preview.m_correspondence;
-        auto relations = copy_array(flatten(map.m_relations));
-        auto transforms = copy_array(flatten(map.m_transforms));
+        auto relations = flatten(map.m_relations);
+        auto transforms = flatten(map.m_transforms);
         result->m_mesh = owned_mesh(p_preview.m_mesh);
         result->m_correspondence = {map.m_relations.size(), relations.release(), map.m_transforms.size(),
                                     transforms.release(), map.m_fixed_count};
@@ -606,7 +609,7 @@ cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface, co
             output_patch.m_v_break_count = source_patch.m_v_breaks.size();
             output_patch.m_u_breaks = copy_array(source_patch.m_u_breaks).release();
             output_patch.m_v_breaks = copy_array(source_patch.m_v_breaks).release();
-            output_patch.m_poles = copy_array(flatten(source_patch.m_poles)).release();
+            output_patch.m_poles = flatten(source_patch.m_poles).release();
             output_patch.m_root_face = source_patch.m_root_face;
             output_patch.m_source_node_count = source_patch.m_source_node_count;
             std::copy_n(source_patch.m_bounds.begin(), 4, output_patch.m_bounds);

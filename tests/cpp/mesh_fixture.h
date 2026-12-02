@@ -1,7 +1,7 @@
 #pragma once
 
 #include "check.h"
-#include "surface.h"
+#include "cpgeo/cpgeo.h"
 #include <algorithm>
 #include <cmath>
 #include <map>

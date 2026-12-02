@@ -7,12 +7,12 @@
 
 namespace cpgeo::utils
 {
-    /// Returns a triangle cross product after scaling its edges by their largest component.
+    /// Scales the two edges from the first corner by their largest absolute component.
     /// @param[in] p_vertices Physical positions indexed by the triangle.
     /// @param[in] p_triangle Oriented triangle.
-    /// @return Scale-normalized oriented double-area vector, or zero for a degenerate face.
-    static Point3 scaled_triangle_normal(const std::span<const Point3> p_vertices,
-                                         const Triangle &p_triangle)
+    /// @return Ordered scaled edges, or two zero vectors for a zero or nonfinite scale.
+    static std::array<Point3, 2> scaled_triangle_edges(const std::span<const Point3> p_vertices,
+                                                           const Triangle &p_triangle)
     {
         Point3 first_edge{}, second_edge{};
         double scale = 0.;
@@ -29,6 +29,15 @@ namespace cpgeo::utils
             first_edge[axis] /= scale;
             second_edge[axis] /= scale;
         }
+        return {first_edge, second_edge};
+    }
+
+    /// Computes the oriented double-area normal from scale-normalized triangle edges.
+    /// @param[in] p_edges Two scaled edge vectors from the first corner.
+    /// @return Oriented cross product.
+    static Point3 scaled_normal(const std::array<Point3, 2> &p_edges)
+    {
+        const auto &[first_edge, second_edge] = p_edges;
         return {first_edge[1] * second_edge[2] - first_edge[2] * second_edge[1],
                 first_edge[2] * second_edge[0] - first_edge[0] * second_edge[2],
                 first_edge[0] * second_edge[1] - first_edge[1] * second_edge[0]};
@@ -37,28 +46,16 @@ namespace cpgeo::utils
     double triangle_minimum_angle(const std::span<const Point3> p_vertices,
                                    const Triangle &p_triangle)
     {
-        Point3 first_edge{}, second_edge{};
-        double scale = 0.;
-        for (std::size_t axis = 0; axis < 3; ++axis)
-        {
-            first_edge[axis] = p_vertices[p_triangle[1]][axis] - p_vertices[p_triangle[0]][axis];
-            second_edge[axis] = p_vertices[p_triangle[2]][axis] - p_vertices[p_triangle[0]][axis];
-            scale = std::max({scale, std::abs(first_edge[axis]), std::abs(second_edge[axis])});
-        }
-        if (!(scale > 0.) || !std::isfinite(scale))
-            return 0.;
+        const auto edges = scaled_triangle_edges(p_vertices, p_triangle);
+        const auto &[first_edge, second_edge] = edges;
         double first_squared = 0., second_squared = 0., scalar_product = 0.;
         for (std::size_t axis = 0; axis < 3; ++axis)
         {
-            first_edge[axis] /= scale;
-            second_edge[axis] /= scale;
             first_squared += first_edge[axis] * first_edge[axis];
             second_squared += second_edge[axis] * second_edge[axis];
             scalar_product += first_edge[axis] * second_edge[axis];
         }
-        const Point3 normal{first_edge[1] * second_edge[2] - first_edge[2] * second_edge[1],
-                            first_edge[2] * second_edge[0] - first_edge[0] * second_edge[2],
-                            first_edge[0] * second_edge[1] - first_edge[1] * second_edge[0]};
+        const auto normal = scaled_normal(edges);
         const double area = std::hypot(normal[0], normal[1], normal[2]);
         if (!(area > 0.))
             return 0.;
@@ -95,8 +92,8 @@ namespace cpgeo::utils
                                    const Triangle &p_first, const Triangle &p_second,
                                    const MeshQualityOptions &p_options)
     {
-        const auto first_normal = scaled_triangle_normal(p_vertices, p_first);
-        const auto second_normal = scaled_triangle_normal(p_vertices, p_second);
+        const auto first_normal = scaled_normal(scaled_triangle_edges(p_vertices, p_first));
+        const auto second_normal = scaled_normal(scaled_triangle_edges(p_vertices, p_second));
         const double magnitude = std::hypot(first_normal[0], first_normal[1], first_normal[2]) *
                                  std::hypot(second_normal[0], second_normal[1], second_normal[2]);
         if (!(magnitude > 0.))

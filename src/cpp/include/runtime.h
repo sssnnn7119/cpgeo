@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 
 namespace cpgeo
 {
@@ -19,4 +20,9 @@ namespace cpgeo
     ///
     /// @return A positive worker count to share among the operation and its nested tasks.
     [[nodiscard]] std::size_t thread_budget() noexcept;
+
+    /// Runs a task synchronously with a one-thread budget for nested kernel operations.
+    /// @param[in] p_task Work to execute on the calling thread.
+    /// @throws Any exception from the task after restoring the caller's previous budget.
+    void run_serially(const std::function<void()> &p_task);
 }

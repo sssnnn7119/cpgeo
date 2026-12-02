@@ -6,22 +6,19 @@
 
 ## 内核概览
 
-`Surface` 是曲面的操作入口。它通过私有实现拥有当前几何、读写锁及四个组件。构建器生成配套的几何状态和搜索索引，映射器读取这份状态，重建器借用二者完成采样与重建。对称组件由物理控制网格生成候选网格和对应表。
+`CPGEO` 是曲面的操作入口。它直接持有曲面状态、读写锁及四个组件。构建器生成配套的几何状态和搜索索引，映射器读取这份状态，重建器借用二者完成采样与重建。对称组件由物理控制网格生成候选网格和对应表。
 
 ```mermaid
 classDiagram
-    Surface *-- SurfaceImpl : m_impl
-    SurfaceImpl *-- SurfaceState : m_state
+    CPGEO *-- SurfaceState : m_state
     SurfaceState *-- SupportIndex : m_support_index
-    SurfaceImpl *-- SurfaceBuilder : m_builder
-    SurfaceImpl *-- SurfaceMapper : m_mapper
-    SurfaceImpl *-- SurfaceReconstructor : m_reconstructor
-    SurfaceImpl *-- SurfaceSymmetry : m_symmetry
+    CPGEO *-- SurfaceBuilder : m_builder
+    CPGEO *-- SurfaceMapper : m_mapper
+    CPGEO *-- SurfaceReconstructor : m_reconstructor
+    CPGEO *-- SurfaceSymmetry : m_symmetry
     SurfaceReconstructor --> SurfaceBuilder : 借用
     SurfaceReconstructor --> SurfaceMapper : 借用
 ```
-
-图中的 `SurfaceImpl` 表示 `Surface::Impl`。
 
 ### 术语、索引与生命周期
 
@@ -44,10 +41,8 @@ classDiagram
     - [公有接口](#numericalerror-public)
 - [HalfEdgeMesh · 半边网格](#ref-half-edge-mesh)
   - [公有接口](#half-edge-mesh-public)
-- [Surface · 曲面入口](#section-surface)
+- [CPGEO · 曲面入口](#section-surface)
   - [公有接口](#surface-public)
-  - [Surface::Impl](#section-impl)
-    - [公有接口](#surface-impl-public)
 - [SurfaceBuilder · 曲面构建](#section-builder)
   - [公有接口](#builder-public)
   - [私有函数](#builder-private)
@@ -67,7 +62,7 @@ classDiagram
 
 | 类或组件 | 相关类型 |
 | --- | --- |
-| [`Surface`](#section-surface) | [`Surface::Impl`](#section-impl)、[`SurfaceState`](#type-detail-surfacestate) |
+| [`CPGEO`](#section-surface) | [`SurfaceState`](#type-detail-surfacestate) |
 | [`SurfaceBuilder`](#section-builder) | [`SurfaceBuilder::DiskCut`](#type-detail-surfacebuilder-diskcut) |
 | [`SurfaceMapper`](#section-mapper) | [`EvaluationOrder`](#type-evaluationorder) |
 | [`SurfaceReconstructor`](#section-reconstructor) | [`Reconstruction`](#type-detail-reconstruction)、[`SurfaceReconstructor::SmoothingPatch`](#type-detail-surfacereconstructor-smoothingpatch)、[`SurfaceReconstructor::SplineTile`](#type-detail-surfacereconstructor-splinetile) |
@@ -822,31 +817,35 @@ private:
 
 <a id="type-surface"></a>
 
-## `Surface` · 曲面入口
+## `CPGEO` · 曲面入口
 
-[头文件](../src/cpp/include/surface.h)
+[头文件](../src/cpp/include/cpgeo/cpgeo.h)
 
-`cpgeo::Surface` 表示一个闭合零亏格曲面，独占持有 [`Surface::Impl`](#type-surface-impl)。几何查询返回独立结果。控制网格、重建与对称更新在成功后提交。
+`cpgeo::CPGEO` 表示一个闭合零亏格曲面，直接持有曲面状态、读写锁以及构建、映射、重建、对称四个组件。几何查询返回独立结果。控制网格、重建与对称更新在成功后提交。
 
-
-**成员数据**
+**私有成员**
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `m_impl` | `std::unique_ptr<Impl>` | 独占持有私有实现对象。 |
+| `m_state_mutex` | `std::shared_mutex` | 当前曲面实例的读写锁。 |
+| `m_builder` | `const detail::SurfaceBuilder` | 负责构建参考域和候选状态的组件。 |
+| `m_mapper` | `const detail::SurfaceMapper` | 负责曲面求值及基函数查询的组件。 |
+| `m_reconstructor` | `const detail::SurfaceReconstructor` | 执行采样、重建和拟合的组件。 |
+| `m_symmetry` | `const detail::SurfaceSymmetry` | 构造对称候选网格的组件。 |
+| `m_state` | `detail::SurfaceState` | 由读写锁保护的当前曲面状态。 |
 
 <details>
 <summary>完整类声明</summary>
 
 ```cpp
-class Surface final
+class CPGEO final
 {
 public:
-    explicit Surface(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
-    explicit Surface(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {});
-    ~Surface();
-    Surface(const Surface &p_other) = delete;
-    Surface &operator=(const Surface &p_other) = delete;
+    explicit CPGEO(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
+    explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {});
+    ~CPGEO() = default;
+    CPGEO(const CPGEO &p_other) = delete;
+    CPGEO &operator=(const CPGEO &p_other) = delete;
     [[nodiscard]] SurfaceSnapshot snapshot() const;
     void set_control_points(std::span<const Point3> p_control_points);
     void replace_control_mesh(MeshView p_control_mesh);
@@ -874,8 +873,12 @@ public:
     void symmetry_apply(const SymmetryGroup &p_options);
 
 private:
-    class Impl;
-    std::unique_ptr<Impl> m_impl;
+    mutable std::shared_mutex m_state_mutex;
+    const detail::SurfaceBuilder m_builder{};
+    const detail::SurfaceMapper m_mapper{};
+    const detail::SurfaceReconstructor m_reconstructor;
+    const detail::SurfaceSymmetry m_symmetry{};
+    detail::SurfaceState m_state;
 };
 ```
 
@@ -887,9 +890,9 @@ private:
 
 | 成员函数 | 访问级别 | 用途 |
 | --- | --- | --- |
-| [`Surface`](#fn-cpgeo-surface-surface) | 公有（`public`） | 从闭合控制网格构建曲面与参考球参数化。 |
-| [`~Surface`](#fn-cpgeo-surface-destruct-surface) | 公有（`public`） | 在当前实例的所有并发操作结束后释放其几何及组件。 |
-| [`Surface（复制构造）`](#fn-cpgeo-surface-surface-copy) | 公有（`public`） | 复制构造已显式删除，每个曲面实例独占自己的状态与同步对象。 |
+| [`CPGEO`](#fn-cpgeo-surface-surface) | 公有（`public`） | 从闭合控制网格构建曲面与参考球参数化。 |
+| [`~CPGEO`](#fn-cpgeo-surface-destruct-surface) | 公有（`public`） | 在当前实例的所有并发操作结束后释放其几何及组件。 |
+| [`CPGEO（复制构造）`](#fn-cpgeo-surface-surface-copy) | 公有（`public`） | 复制构造已显式删除，每个曲面实例独占自己的状态与同步对象。 |
 | [`operator=`](#fn-cpgeo-surface-operator-assign) | 公有（`public`） | 复制赋值已显式删除，替换控制网格使用 `replace_control_mesh`。 |
 | [`snapshot`](#fn-cpgeo-surface-snapshot) | 公有（`public`） | 在同一版状态上取得几何和选项。 |
 | [`set_control_points`](#fn-cpgeo-surface-set-control-points) | 公有（`public`） | 按现有控制点顺序更新物理坐标，复用参考球参数化。 |
@@ -909,15 +912,15 @@ private:
 
 <a id="fn-cpgeo-surface-surface"></a>
 
-##### `Surface`
+##### `CPGEO`
 
 ```cpp
-explicit Surface(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
+explicit CPGEO(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
 ```
 
 **功能**　从闭合控制网格构建曲面与参考球参数化。曲面拥有构建后的几何。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -932,22 +935,22 @@ explicit Surface(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
 **所有权重载**
 
 ```cpp
-explicit Surface(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {});
+explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {});
 ```
 
 接收已有坐标和半边拓扑的所有权，调用方通过 `std::move` 转移网格存储。`p_options` 为构建选项。
 
 <a id="fn-cpgeo-surface-destruct-surface"></a>
 
-##### `~Surface`
+##### `~CPGEO`
 
 ```cpp
-~Surface();
+~CPGEO() = default;
 ```
 
 **功能**　在当前实例的所有并发操作结束后释放其几何及组件。先前返回的快照继续有效。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -957,21 +960,21 @@ explicit Surface(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = 
 
 <a id="fn-cpgeo-surface-surface-copy"></a>
 
-##### `Surface（复制构造）`
+##### `CPGEO（复制构造）`
 
 ```cpp
-Surface(const Surface &p_other) = delete;
+CPGEO(const CPGEO &p_other) = delete;
 ```
 
 **功能**　复制构造已显式删除，每个曲面实例独占自己的状态与同步对象。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_other` | 输入 | `const Surface &` | 复制操作的源曲面。 |
+| `p_other` | 输入 | `const CPGEO &` | 复制操作的源曲面。 |
 
 **返回值**　该声明标记为 `= delete`。
 
@@ -980,18 +983,18 @@ Surface(const Surface &p_other) = delete;
 ##### `operator=`
 
 ```cpp
-Surface &operator=(const Surface &p_other) = delete;
+CPGEO &operator=(const CPGEO &p_other) = delete;
 ```
 
 **功能**　复制赋值已显式删除，替换控制网格使用 `replace_control_mesh`。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_other` | 输入 | `const Surface &` | 复制操作的源曲面。 |
+| `p_other` | 输入 | `const CPGEO &` | 复制操作的源曲面。 |
 
 **返回值**　该声明标记为 `= delete`。
 
@@ -1007,7 +1010,7 @@ Surface &operator=(const Surface &p_other) = delete;
 
 **功能**　在同一版状态上取得几何和选项。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1025,7 +1028,7 @@ void set_control_points(std::span<const Point3> p_control_points);
 
 **功能**　按现有控制点顺序更新物理坐标，复用参考球参数化。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1045,7 +1048,7 @@ void replace_control_mesh(MeshView p_control_mesh);
 
 **功能**　替换物理控制网格，重建参考域并清空原对称分组。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1077,7 +1080,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 **功能**　按单位球坐标一次计算物理位置及截至指定阶数的固定 UV 导数。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1102,7 +1105,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 **功能**　按固定 UV 坐标一次计算物理位置及截至指定阶数的固定 UV 导数。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1127,7 +1130,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 **功能**　计算归一化权重及截至指定阶数的固定 UV 导数。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1152,7 +1155,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 **功能**　计算归一化权重及截至指定阶数的固定 UV 导数。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1176,7 +1179,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 **功能**　在参考球上调整种子密度并执行指定轮数的分片平滑。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1199,7 +1202,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 **功能**　把参考采样网格映射到物理空间。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1224,7 +1227,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 候选状态由 [`SurfaceReconstructor::reconstruct()`](#fn-cpgeo-detail-surfacereconstructor-reconstruct) 构建。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1245,7 +1248,7 @@ void replace_control_mesh(TriangleMesh p_control_mesh);
 
 **功能**　在指定的采样位置公差内，以双三次 B 样条面片逼近曲面。
 
-**所属类**　`cpgeo::Surface`。
+**所属类**　`cpgeo::CPGEO`。
 
 **访问级别**　公有（`public`）。
 
@@ -1276,102 +1279,6 @@ void symmetry_apply(const SymmetryGroup &p_options);
 ```
 
 **功能**　以写锁构建并发布候选几何状态。`p_options` 与预览相同，返回类型为 `void`。已提交的网格和对应表可由 `snapshot()` 读取。
-
-<a id="section-impl"></a>
-
-<a id="type-surface-impl"></a>
-
-### 私有实现 `Surface::Impl`
-
-[头文件](../src/cpp/include/detail/surface_impl.h)
-
-`Surface` 的私有嵌套类型。它拥有读写锁、当前状态及四个组件。成员按声明顺序构造，使构建器和映射器的生命周期覆盖重建器。
-
-
-**成员数据**
-
-| 字段 | C++ 类型 | 含义与约定 |
-| --- | --- | --- |
-| `m_state_mutex` | `std::shared_mutex` | 当前曲面实例的读写锁。 |
-| `m_builder` | `const detail::SurfaceBuilder` | 负责构建参考域和候选状态的组件。 |
-| `m_mapper` | `const detail::SurfaceMapper` | 负责曲面求值及基函数查询的组件。 |
-| `m_reconstructor` | `const detail::SurfaceReconstructor` | 执行采样、重建和拟合的组件。 |
-| `m_symmetry` | `const detail::SurfaceSymmetry` | 构造对称候选网格的组件。 |
-| `m_state` | `detail::SurfaceState` | 由读写锁保护的当前曲面状态。 |
-
-<details>
-<summary>完整类声明</summary>
-
-```cpp
-class Surface::Impl
-{
-public:
-    Impl(TriangleMesh p_control_mesh, const SurfaceOptions &p_options);
-    void apply_symmetry(SymmetricMesh p_candidate);
-
-private:
-    friend class Surface;
-
-    mutable std::shared_mutex m_state_mutex;
-    const detail::SurfaceBuilder m_builder;
-    const detail::SurfaceMapper m_mapper;
-    const detail::SurfaceReconstructor m_reconstructor;
-    const detail::SurfaceSymmetry m_symmetry;
-    detail::SurfaceState m_state;
-};
-```
-
-</details>
-
-<a id="surface-impl-public"></a>
-
-#### 公有接口
-
-| 成员函数 | 访问级别 | 用途 |
-| --- | --- | --- |
-| [`Impl`](#fn-cpgeo-surface-impl-impl) | 公有（`public`） | 构建初始曲面状态，建立四个组件间的依赖关系。 |
-| [`apply_symmetry`](#fn-cpgeo-surface-impl-apply-symmetry) | 公有（`public`） | 在调用方持有写锁期间，一并发布候选网格、重建后的参考域及控制点对应表。 |
-
-<a id="fn-cpgeo-surface-impl-impl"></a>
-
-##### `Impl`
-
-```cpp
-Impl(TriangleMesh p_control_mesh, const SurfaceOptions &p_options);
-```
-
-**功能**　构建初始曲面状态，建立四个组件间的依赖关系。
-
-**所属类**　`cpgeo::Surface::Impl`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_control_mesh` | 输入 | `TriangleMesh` | 转移物理控制坐标和已有半边拓扑的所有权。 |
-| `p_options` | 输入 | `const SurfaceOptions &` | 参考球节点的影响邻域大小。 |
-
-**返回值**　构造函数，结果为当前实例。
-
-<a id="fn-cpgeo-surface-impl-apply-symmetry"></a>
-
-##### `apply_symmetry`
-
-```cpp
-void apply_symmetry(SymmetricMesh p_candidate);
-```
-
-**功能**　在调用方持有写锁期间，一并发布候选网格、重建后的参考域及控制点对应表。
-
-**所属类**　`cpgeo::Surface::Impl`。
-
-**访问级别**　公有（`public`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_candidate` | 输入 | `SymmetricMesh` | 待提交的对称网格与控制点对应表。 |
-
-**返回值**　`void`。更新当前实现对象的曲面状态。
 
 <a id="section-builder"></a>
 
@@ -2037,7 +1944,7 @@ private:
     [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &p_source, const SmoothingPatch &p_patch,
                                                    std::vector<Point3> p_local_vertices) const;
     [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
-                                                         std::span<const Point3> p_targets, std::span<const Point3> p_fixed_positions, double p_matching_alpha) const;
+                                                         std::span<const Point3> p_fixed_targets, double p_matching_alpha) const;
     [[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &p_source,
                                                                  const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
     [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &p_source, std::vector<SplineTile> p_tiles,
@@ -2176,7 +2083,7 @@ SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_map
 
 **功能**　从原曲面构建候选状态，精确保留指定控制点的物理位置，供主类提交。
 
-候选状态由 [`Surface::reconstruct()`](#fn-cpgeo-surface-reconstruct) 提交到曲面实例。
+候选状态由 [`CPGEO::reconstruct()`](#fn-cpgeo-surface-reconstruct) 提交到曲面实例。
 
 **所属类**　`cpgeo::detail::SurfaceReconstructor`。
 
@@ -2388,7 +2295,7 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 
 ```cpp
 [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
-                                                     std::span<const Point3> p_targets, std::span<const Point3> p_fixed_positions, double p_matching_alpha) const;
+                                                     std::span<const Point3> p_fixed_targets, double p_matching_alpha) const;
 ```
 
 **功能**　在候选基函数上进行正则化最小二乘拟合，并精确保持固定控制点位置。
@@ -2400,11 +2307,10 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_candidate` | 输入 | `const SurfaceState &` | 提供拟合基函数的候选曲面状态。 |
-| `p_targets` | 输入 | `std::span<const Point3>` | 按拟合方程的行序排列的原曲面物理目标位置。 |
-| `p_fixed_positions` | 输入 | `std::span<const Point3>` | 候选网格前缀控制点的精确物理坐标。 |
+| `p_fixed_targets` | 输入 | `std::span<const Point3>` | 固定前缀各行在原曲面上的采样位置；其余行使用候选网格的初始控制点坐标作为目标。 |
 | `p_matching_alpha` | 输入 | `double` | 非负正则化权重。0 表示普通最小二乘。 |
 
-**返回值**　`std::vector<Point3>`。按候选网格索引排列的物理控制点，前缀取 `p_fixed_positions` 的值。
+**返回值**　`std::vector<Point3>`。按候选网格索引排列的物理控制点，固定前缀保持候选网格中的指定坐标。
 
 #### B 样条面片拟合
 
@@ -2888,7 +2794,7 @@ struct PatchEvaluation
 
 ```cpp
 [[nodiscard]] static bool boundary_compatible(const TriangleMesh &p_mesh, const StitchingContext &p_context,
-                         const Triangle &p_triangle, const StitchingLimits &p_limits);
+                         const Triangle &p_triangle);
 ```
 
 **功能**　检查候选三角面的正面积、已有边关联、绕序和局部几何相交。
@@ -2900,7 +2806,6 @@ struct PatchEvaluation
 | `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
 | `p_context` | 输入 | `const StitchingContext &` | 本次局部求解复用的边关联及相邻面范围。 |
 | `p_triangle` | 输入 | `const Triangle &` | 采用最终物理绕序的候选三角面。 |
-| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
 
 **返回值**　`bool`，候选面连接的可行标记。
 
@@ -3030,8 +2935,7 @@ struct PatchEvaluation
 #### `validate_seams`（私有静态函数）
 
 ```cpp
-static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces,
-                    const StitchingLimits &p_limits);
+static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces);
 ```
 
 **功能**　验收完成网格的闭合流形、连通性、源面前缀、新增面正面积及几何相交。
@@ -3042,7 +2946,6 @@ static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_prese
 | --- | --- | --- | --- |
 | `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
 | `p_preserved_faces` | 输入 | `const std::size_t` | 受保护的源面与固定连接前缀长度。 |
-| `p_limits` | 输入 | `const StitchingLimits &` | 最小角、相邻法向及支撑平面的软目标。 |
 
 **异常**　`NumericalError` 表示候选连接的拓扑、面积或相交验收失败。
 
@@ -3165,10 +3068,10 @@ static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_prese
 
 **返回值**　`std::vector<SeamInterface>`，每项表示唯一的一对接口及其有序相位候选。
 
-#### `stitch_disk_candidate`（私有静态函数）
+#### `stitch_polygon`（私有静态函数）
 
 ```cpp
-[[nodiscard]] static HalfEdgeMesh stitch_disk_candidate(
+[[nodiscard]] static HalfEdgeMesh stitch_polygon(
             std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
             const HalfEdgeMesh &p_reference_topology = {}, std::span<const Index> p_excluded_faces = {});
 ```
@@ -3184,26 +3087,6 @@ static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_prese
 | `p_excluded_faces` | 输入 | `std::span<const Index>` | 当前局部替换区的面编号，几何评分跳过这些原面；原网格通过引用复用。 |
 
 **返回值**　`HalfEdgeMesh`，按原边界绕序反向填补圆盘的真实控制点三角形。
-
-#### `stitch_polygon`（私有静态函数）
-
-```cpp
-[[nodiscard]] static HalfEdgeMesh stitch_polygon(
-            std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
-            const HalfEdgeMesh &p_reference_topology = {}, std::span<const Index> p_excluded_faces = {});
-```
-
-**功能**　组织单个圆盘的参数化及连接搜索。各候选沿用相同的最小角、法向和长边软代价。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_loop` | 输入 | `std::span<const Index>` | 按已有面绕序排列的完整圆盘边界。 |
-| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用现有物理控制点及已建立的连接。 |
-| `p_limits` | 输入 | `const StitchingLimits &` | 软角度目标、支撑平面及固定连接选项。 |
-| `p_reference_topology` | 输入 | `const HalfEdgeMesh &` | 局部边界编号下的可选圆盘参考连接。 |
-| `p_excluded_faces` | 输入 | `std::span<const Index>` | 当前局部替换区的面编号，几何评分跳过这些原面；原网格通过引用复用。 |
-
-**返回值**　`HalfEdgeMesh`，通过局部拓扑与三维相交检查的圆盘连接。
 
 #### `stitch_rectangular_blocks`（私有静态函数）
 
@@ -3502,9 +3385,7 @@ struct CutRegion
 struct SeamInterface
 {
     Index m_source_copy = -1;
-    Index m_target_copy = -1;
     Index m_source_neighbor = -1;
-    Index m_target_neighbor = -1;
     bool m_reverse_faces = false;
     std::vector<Index> m_first_chain;
     std::vector<std::vector<Index>> m_second_candidates;
@@ -3513,12 +3394,12 @@ struct SeamInterface
 
 **访问级别**　`SurfaceSymmetry` 的私有（`private`）嵌套结构体。
 
-**功能**　记录有限对称群下成对接缝的有序边界、逆变换标签及相位候选。
+**功能**　记录有限对称群下成对接缝的源侧标识、有序边界和相位候选。
 
 | 字段 | C++ 类型 | 说明 |
 | --- | --- | --- |
-| `m_source_copy`、`m_target_copy` | `Index` | 相邻两片的群元素编号。 |
-| `m_source_neighbor`、`m_target_neighbor` | `Index` | 源侧相对变换和目标侧逆变换编号。 |
+| `m_source_copy` | `Index` | 源副本的群元素编号。 |
+| `m_source_neighbor` | `Index` | 源侧相对变换编号。 |
 | `m_reverse_faces` | `bool` | 源副本的反射绕序标记。 |
 | `m_first_chain` | `std::vector<Index>` | 第一条有序边界，采用复制后的控制点编号。 |
 | `m_second_candidates` | `std::vector<std::vector<Index>>` | 目标边界的有序相位候选，最多三项；闭环重复首点表示闭合。 |
@@ -3916,11 +3797,25 @@ void set_max_threads(std::size_t p_max_threads) noexcept;
 [[nodiscard]] std::size_t thread_budget() noexcept;
 ```
 
-**功能**　计算本次并行操作的线程预算。配置为 0 时，OpenMP 构建采用当前运行时的最大线程数，其他构建采用硬件并发数，硬件并发数未知时取 1。
+**功能**　计算本次并行操作的线程预算。分片工作线程执行 `run_serially` 的任务期间取 1，其余调用使用库级配置。配置为 0 时，OpenMP 构建采用当前运行时的最大线程数，其他构建采用硬件并发数，硬件并发数未知时取 1。
 
 **参数**　空参数列表。
 
 **返回值**　`std::size_t`。可分配给本次操作的线程数，至少为 1。
+
+#### `run_serially`
+
+```cpp
+void run_serially(const std::function<void()> &p_task);
+```
+
+**功能**　在调用线程上同步执行任务。任务中的内核调用共享一个线程额度。任务返回或抛出异常后恢复本线程先前的预算规则，其他线程各自使用原有预算。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_task` | 输入 | `const std::function<void()> &` | 分片调度器交给当前工作线程执行的任务。 |
+
+**返回值**　`void`。任务抛出的异常传回调用方。
 
 <a id="section-coordinates"></a>
 
@@ -4126,18 +4021,6 @@ void optimize_edge_flips(std::span<const Point3> p_vertices,
 | `p_quality` | 输入 | `const MeshQualityOptions &` | 统一评分所用的软角度及目标间距；默认值为 `MeshQualityOptions{}`。 |
 
 **返回值**　`void`。翻边直接更新借用的半边对象，保留原顶点索引。
-
-## 分片工作线程
-
-### `detail::SerialRegion`
-
-[头文件](../src/cpp/include/detail/serial_region.h)
-
-| 公有成员 | 功能 |
-| --- | --- |
-| `SerialRegion() noexcept` | 进入当前线程的串行区。分片线程池拥有外层并行额度。 |
-| `~SerialRegion()` | 恢复当前线程进入前的并行状态。 |
-| `static bool active() noexcept` | 返回当前线程的串行区状态；`thread_budget()` 在区内返回 1。 |
 
 ## 对称生成元公共函数
 

@@ -12,7 +12,7 @@ static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_exp
     for (auto &point : mesh.m_vertices)
         if (point[0] < 0)
             point[0] *= 1.15;
-    Surface surface(view(mesh), {.m_influence_count = 8});
+    CPGEO surface(view(mesh), {.m_influence_count = 8});
     const auto before = surface.snapshot();
     const auto result = surface.symmetry_preview(p_group);
     auto optimized = result.m_mesh.m_topology;
