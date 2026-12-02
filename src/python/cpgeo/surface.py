@@ -174,7 +174,8 @@ class CPGEO:
         Args:
             generators: Physical mirror or rotation matrices with shape (N, 4, 4).
                 Build them with cpgeo.symmetry_mirror and cpgeo.symmetry_rotation.
-            seed_size: Physical control spacing near the cut.
+            seed_size: Target physical spacing near the cut. A wide seam can gain
+                primary controls interpolated on the original control-mesh edges.
             fixed_control_indices: Prescribed controls in source numbering. Sites on the cutting seam are discarded.
             replicate_primary: Copy primary fixed labels. The default validates the input fixed orbits.
             primary_direction: Interior ray selecting the retained side of each reflecting plane.

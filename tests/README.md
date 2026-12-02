@@ -43,6 +43,31 @@ python -m pytest -q tests/python
 
 测试覆盖 快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。安装 Python 的 `step` 可选依赖后验证 STEP 实体和写出失败后的目标文件完整性。
 
+### 归档模型回归
+
+[`data/symmetry/`](python/data/symmetry/) 的 9 份模型共用对称重建流程，检查网格闭合、主控制点来源、对称对应关系，以及归档指定的固定点。各模型还覆盖以下回归。
+
+| 模型 | 专项检查 |
+| --- | --- |
+| 扭转内腔 | 同一归档分别用 90° 和 150° 法向夹角目标检查新接缝。 |
+| 扭转外壁首轮、第 11 步 | 两者都检查接缝角度和固定端盖，首轮额外检查三角形畸变和边长分布。 |
+| 弯曲内腔第 18 步 | 双镜面对称的预览与提交一致，提交后的参考球查询有足够的支撑点和非退化导数。 |
+| workspace 外壁、workspace 第 5 步外壁 | 镜面对称保留 444 个固定端盖控制点，并检查提交后的映射。第 5 步还检查预览与提交一致，覆盖上端盖和侧壁争用同一条边的回归。 |
+| 3T 外壁首轮 | 用归档生成参数复现首轮普通重建后的输入，检查跨镜面三角形的最小角、低分位角度、最长边与长高比，以及 444 个固定点。 |
+| workspace 内腔上端盖 | 检查镜面接缝两侧相邻三角形的法向，防止上沿翻折。 |
+| 24 重组合对称 | 使用归档中的生成元，检查固定点数量和坐标。 |
+
+[`data/reference_parameterization/`](python/data/reference_parameterization/) 的 3 份弯曲模型（稀疏内腔、内腔、外壁）共用参考球参数化测试。每份都用原始和反向面绕序检查球面覆盖、三角形质量、基函数支撑及曲率。
+
+在仓库根目录按组运行：
+
+```sh
+python -m pytest -q tests/python/test_symmetry_reconstruction.py
+python -m pytest -q tests/python/test_reference_parameterization.py
+```
+
+新增对称模型时，在 [symmetry_cases.py](python/symmetry_cases.py) 登记归档、生成元、固定点字段和角度参数，再把用例名加入对应的参数化测试。性能对照使用同一份配置。新增参考球模型时，在 [test_reference_parameterization.py](python/test_reference_parameterization.py) 的参数表中填写文件名和三角形质量上限。
+
 ## 发行包验收
 
 ```bash
@@ -51,8 +76,6 @@ python tests/packaging/check_wheel.py dist/*.whl
 ```
 
 `check_wheel.py` 检查 Python ABI 独立的平台标签、动态库格式及平台一致性。普通 wheel 安装环境中运行 `python tests/packaging/check_install.py`，验证加载库来自安装包，并执行真实曲面及二阶导数查询。完整发布流程见[构建与 PyPI 发布](../docs/releasing.md)。
-
-对称接缝的归档回归包括扭转驱动器首轮与第 11 步、弯曲内腔第 18 步、24 重组合对称，以及 workspace3T 重建后的外壁与 444 个固定端盖控制点。几何验收覆盖闭合关联数、源控制点、固定轨道、预览一致性和映射支撑。角度目标采用软质量分布验收；保留面及固定点采用精确编号与坐标验收。
 
 ## 对称性能对照
 

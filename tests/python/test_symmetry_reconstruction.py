@@ -1,0 +1,167 @@
+"""Replay archived symmetry models and check each family's geometric regression."""
+
+from contextlib import contextmanager
+
+import numpy
+import pytest
+from cpgeo import CPGEO
+from scipy.spatial import cKDTree
+
+from symmetry_cases import SYMMETRY_CASES, check_orbits, check_primary_sources
+
+
+@contextmanager
+def replay_symmetry(case, *, apply=True, compare_preview=False):
+    """Validate mesh closure, symmetry orbits and fixed controls on the archived input."""
+    with numpy.load(case.path) as archive, CPGEO.load(case.path) as surface:
+        before = surface.snapshot()
+        options = case.options(archive)
+        if compare_preview:
+            preview = surface.symmetry(**options)
+        result = surface.symmetry(apply=apply, **options)
+        check_orbits(result, case.order)
+        primary = result.relations[::case.order, 0]
+        source_indices = check_primary_sources(before.control_points, before.triangles, result.control_points[primary])
+        fixed_indices = options["fixed_control_indices"]
+        if fixed_indices is not None:
+            fixed_points = result.control_points[:result.fixed_count]
+            assert cKDTree(fixed_points).query(before.control_points[fixed_indices])[0].max() < 1e-9
+        if case.fixed_key and result.fixed_count == len(fixed_indices):
+            # Complete prescribed orbits retain input ordering as well as coordinates.
+            numpy.testing.assert_array_equal(result.control_points[:result.fixed_count], before.control_points[fixed_indices])
+        if apply:
+            numpy.testing.assert_array_equal(surface.control_points, result.control_points)
+            numpy.testing.assert_array_equal(surface.triangles, result.triangles)
+        if compare_preview:
+            numpy.testing.assert_array_equal(preview.control_points, result.control_points)
+            numpy.testing.assert_array_equal(preview.triangles, result.triangles)
+        yield surface, before, result, source_indices
+
+
+@pytest.mark.parametrize("case_name", ["cavity90", "cavity150", "outer_first", "outer11"])
+def test_twisted_seam_quality(case_name):
+    """Check new seam faces against the specified angular and shape targets."""
+    case = SYMMETRY_CASES[case_name]
+    with replay_symmetry(case) as (_, before, result, source_indices):
+        points, triangles = result.control_points, result.triangles
+    vectors = numpy.cross(points[triangles[:, 1]] - points[triangles[:, 0]],
+                          points[triangles[:, 2]] - points[triangles[:, 0]])
+    areas = numpy.linalg.norm(vectors, axis=1)
+    assert areas.min() > 1e-10
+    normals = vectors / areas[:, None]
+    edges = numpy.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    order = numpy.lexsort(edges.T)
+    pairs = numpy.repeat(numpy.arange(len(triangles)), 3)[order].reshape(-1, 2)
+    cosines = (normals[pairs[:, 0]] * normals[pairs[:, 1]]).sum(axis=1)
+    lookup = numpy.full(len(before.control_points), -1, dtype=int)
+    retained = source_indices >= 0
+    lookup[source_indices[retained]] = numpy.flatnonzero(retained)
+    preserved = before.triangles[(lookup[before.triangles] >= 0).all(axis=1)]
+    images = result.relations.reshape(-1, case.order, 3)[:, :, 1]
+    reused = set()
+    for tile in range(case.order):
+        source_faces = set(map(tuple, numpy.sort(images[lookup[preserved], tile], axis=1)))
+        reused.update(source_faces)
+    # Identify copied input faces before the final whole-mesh edge optimization.
+    distances, output_indices = cKDTree(points).query(before.control_points)
+    source_faces = before.triangles[(distances[before.triangles] < 1e-9).all(axis=1)]
+    reused.update(map(tuple, numpy.sort(output_indices[source_faces], axis=1)))
+    new_faces = numpy.array([tuple(face) not in reused for face in numpy.sort(triangles, axis=1)])
+    new_pairs = new_faces[pairs].any(axis=1)
+    assert cosines[new_pairs].min() > -1. + 1e-8
+    assert numpy.percentile(cosines[new_pairs], 1) >= numpy.cos(numpy.deg2rad(case.normal_limit)) - 1e-9
+    sides = numpy.sort(numpy.linalg.norm(points[triangles] - points[numpy.roll(triangles, 1, axis=1)], axis=2), axis=1)
+    shortest, middle, longest = sides.T
+    angles = numpy.rad2deg(numpy.arccos(numpy.clip(
+        (middle**2 + longest**2 - shortest**2) / (2*middle*longest), -1., 1.)))
+    assert angles[new_faces].min() > case.minimum_angle
+    if case_name == "outer_first":
+        double_areas = numpy.linalg.norm(vectors, axis=1)
+        distortion = (numpy.square(sides).sum(axis=1) / (2*numpy.sqrt(3)*double_areas))**2
+        assert distortion[new_faces].mean() < 5.
+        assert numpy.percentile(longest[new_faces], 95) < 3.
+        assert numpy.percentile(angles[new_faces], 5) > 15.
+
+
+def test_combined_fixed_orbits():
+    case = SYMMETRY_CASES["combined"]
+    with replay_symmetry(case) as (_, _, result, _), numpy.load(case.path) as archive:
+        assert result.fixed_count == len(archive[case.fixed_key])
+
+
+@pytest.mark.parametrize("case_name,stride", [("bending18", 16), ("workspace", 64), ("workspace5", 64)])
+def test_mapping_after_symmetry(case_name, stride):
+    case = SYMMETRY_CASES[case_name]
+    with replay_symmetry(case, compare_preview=case_name in ("bending18", "workspace5")) as (surface, _, result, _):
+        if case_name in ("workspace", "workspace5"):
+            assert result.fixed_count == 444
+            assert numpy.abs(result.control_points[:, 1]).min() > 1e-8
+        queries = surface.reference_nodes[surface.triangles[::stride]].mean(axis=1)
+        queries /= numpy.linalg.norm(queries, axis=1)[:, None]
+        assert numpy.diff(surface.basis_reference(queries).query_point_offsets).min() >= 3
+        positions, first = surface.evaluate_reference(queries, 1)
+        assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
+        assert (numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0).all()
+
+
+def test_workspace_first_zipper_quality():
+    """First 3T outer wall after ordinary reconstruction, before mirror stitching."""
+    with replay_symmetry(SYMMETRY_CASES["workspace_first"]) as (_, _, result, _):
+        vertices = result.control_points[result.triangles]
+        assert result.fixed_count == 444
+    seam = vertices[(vertices[:, :, 1].min(axis=1) < 0.) & (vertices[:, :, 1].max(axis=1) > 0.)]
+    assert len(seam)
+    edges = seam - numpy.roll(seam, 1, axis=1)
+    shortest, middle, longest = numpy.sort(numpy.linalg.norm(edges, axis=2), axis=1).T
+    double_area = numpy.linalg.norm(numpy.cross(edges[:, 0], edges[:, 1]), axis=1)
+    angles = numpy.degrees(numpy.arctan2(2. * double_area, middle**2 + longest**2 - shortest**2))
+    assert angles.min() > 10.
+    assert numpy.percentile(angles, 5) > 17.
+    assert (longest**2 / double_area).max() < 10.
+    assert longest.max() < 3.5
+
+
+def test_workspace_cavity_upper_cap_seam():
+    """Preserve a smooth upper rim when stitching the archived unfitted cavity."""
+    with replay_symmetry(SYMMETRY_CASES["workspace_cavity"], apply=False) as (_, _, result, _):
+        points, faces = result.control_points, result.triangles
+    corners = points[faces]
+    normals = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    crosses_mirror = (corners[:, :, 1].min(axis=1) < 0.) & (corners[:, :, 1].max(axis=1) > 0.)
+    edge_faces = {}
+    for face_index, face in enumerate(faces):
+        for first, second in zip(face, numpy.roll(face, -1)):
+            edge_faces.setdefault(tuple(sorted((first, second))), []).append(face_index)
+    cap_edges = [incident for edge, incident in edge_faces.items()
+                 if points[list(edge), 2].mean() >= 48. and crosses_mirror[incident].any()]
+    assert cap_edges
+    for first_face, second_face in cap_edges:
+        assert numpy.dot(normals[first_face], normals[second_face]) > 0.
+
+def test_wide_mirror_seam_uses_source_edges():
+    """A 3.4-unit gap between cylinder rings needs new rails at unit target spacing."""
+    from cpgeo import symmetry_mirror
+
+    count = 12
+    angles = 2 * numpy.pi * numpy.arange(count) / count
+    rings = [numpy.column_stack((3 * numpy.cos(angles), numpy.full(count, height), 3 * numpy.sin(angles)))
+             for height in (-2.7, -1.7, 1.7, 2.7)]
+    points = numpy.vstack([*rings, [0, -2.7, 0], [0, 2.7, 0]])
+    faces = []
+    for column in range(count):
+        following = (column + 1) % count
+        for layer in range(3):
+            start, end = layer * count + column, layer * count + following
+            faces.extend(((start, end, end + count), (start, end + count, start + count)))
+        faces.extend(((4 * count, following, column), (4 * count + 1, 3 * count + column, 3 * count + following)))
+    with CPGEO(points, faces, 8) as surface:
+        result = surface.symmetry([symmetry_mirror("xz")], seed_size=1., apply=True)
+    check_orbits(result, 2)
+    primary = result.control_points[result.relations[::2, 0]]
+    sources = check_primary_sources(points, faces, primary)
+    assert (sources < 0).any()
+    numpy.testing.assert_allclose(primary[sources < 0, 1], .5)
+    edges = result.triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    endpoints = result.control_points[edges]
+    crossing = endpoints[endpoints[:, :, 1].prod(axis=1) < 0]
+    assert numpy.linalg.norm(crossing[:, 0] - crossing[:, 1], axis=1).max() < 1.5
