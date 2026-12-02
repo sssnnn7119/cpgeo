@@ -446,7 +446,6 @@ namespace
         group.m_min_triangle_angle_degrees = p_group.m_min_triangle_angle_degrees;
         group.m_max_normal_angle_degrees = p_group.m_max_normal_angle_degrees;
         group.m_fixed_control_indices.assign(fixed.begin(), fixed.end());
-        group.m_replicate_primary = p_group.m_replicate_primary;
         std::ranges::copy(p_group.m_primary_direction, group.m_primary_direction.begin());
         for (const auto &matrix : read_rows<16>(p_group.m_generators, p_group.m_generator_count))
         {

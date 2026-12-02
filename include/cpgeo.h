@@ -117,14 +117,13 @@ extern "C"
         const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
         size_t m_generator_count;
         double m_spacing; ///< Control spacing in model units.
-        const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Seam sites and their labels are discarded.
+        const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Retained primary labels propagate to every image.
         size_t m_fixed_count;
-        bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
         double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
         double m_min_triangle_angle_degrees; ///< Soft new-triangle minimum-angle target in [0,60), in degrees.
         double m_max_normal_angle_degrees; ///< Soft adjacent-normal angle target in [0,180], in degrees.
     } cpgeo_symmetry_group;
-#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, false, {1.0, 0.3535533905932738, 0.24743582965269675}, 0.1, 150.0}
+#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, {1.0, 0.3535533905932738, 0.24743582965269675}, 0.1, 150.0}
 
     typedef struct cpgeo_mesh
     {

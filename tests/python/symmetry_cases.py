@@ -23,7 +23,7 @@ class SymmetryCase:
     def options(self, archive):
         return dict(
             generators=self.generators if self.generators is not None else archive["generators"],
-            seed_size=1., replicate_primary=True,
+            seed_size=1.,
             fixed_control_indices=archive[self.fixed_key] if self.fixed_key else None,
             min_triangle_angle_degrees=self.minimum_angle,
             max_normal_angle_degrees=self.normal_limit,
@@ -36,6 +36,7 @@ SYMMETRY_CASES = {
     "workspace": SymmetryCase("workspace_outer_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace_first": SymmetryCase("workspace_outer_first_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace5": SymmetryCase("workspace_outer_iter5_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
+    "workspace16": SymmetryCase("workspace_outer_iter16_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace_cavity": SymmetryCase("workspace_cavity_cap_before_symmetry.npz", 2, mirror_xz),
     "bending18": SymmetryCase("bending_cavity_iteration18_symmetry.npz", 4,
                              (*mirror_xz, symmetry_mirror("xy", 40.))),

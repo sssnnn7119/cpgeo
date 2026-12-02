@@ -155,9 +155,8 @@ typedef struct cpgeo_symmetry_group
     const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
     size_t m_generator_count;
     double m_spacing; ///< Control spacing in model units.
-    const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Seam sites and their labels are discarded.
+    const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Retained primary labels propagate to every image.
     size_t m_fixed_count;
-    bool m_replicate_primary; ///< false validates fixed orbits; true copies primary fixed labels.
     double m_primary_direction[3]; ///< Interior direction selecting the retained mirror chamber.
     double m_min_triangle_angle_degrees; ///< Soft new-triangle minimum-angle target in [0,60), in degrees.
     double m_max_normal_angle_degrees; ///< Soft adjacent-normal angle target in [0,180], in degrees.
@@ -171,9 +170,8 @@ typedef struct cpgeo_symmetry_group
 | `m_generators` | `const double*` | 行优先数组 `[m_generator_count,4,4]`。矩阵左乘齐次列向量，最后一行为 `[0,0,0,1]`。平移列给出偏置镜面或偏置旋转轴的位置。 |
 | `m_generator_count` | `size_t` | 输入矩阵数，至少为 1。所有生成元的复合须形成有限群，当前支持上限为 1024 个群元素。 |
 | `m_spacing` | `double` | 正的标称控制点间距，单位为模型长度，用于选择接缝带和匹配重合顶点。 |
-| `m_fixed_control_indices` | `const int32_t*` | 源网格固定顶点编号，按调用方指定的顺序排列。空集合可传 `NULL`。 |
+| `m_fixed_control_indices` | `const int32_t*` | 源网格固定顶点编号。主区域保留点的标记复制到整个轨道，空集合可传 `NULL`。 |
 | `m_fixed_count` | `size_t` | 输入固定顶点数。 |
-| `m_replicate_primary` | `bool` | `false`（默认）校验固定点的完整对称轨道；`true` 从主区域复制固定标记。 |
 | `m_primary_direction` | `double[3]` | 相对群公共中心的内部方向，选择镜面的保留侧及基本区域。方向与其余群像须可区分。 |
 | `m_min_triangle_angle_degrees` | `double` | 新增缝合三角形的最小内角目标，默认 0.1°，取值 [0,60)。通过有限软罚项参与连接选择。 |
 | `m_max_normal_angle_degrees` | `double` | 新增接缝两侧相邻面的法向夹角目标上限，默认 150°，取值 [0,180]。通过连续软罚项参与连接选择，接近完全反折的候选具有较高代价。 |
@@ -846,7 +844,7 @@ CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface* p_surface,
 
 ## 对称处理
 
-给定生成元后，内核枚举有限群，按完整面和实际边界连通关系选取主区域。内部小区域与细颈参与保留检查，局部条带宽度由拓扑保护确定。复制控制点时直接记录主点、目标点和变换编号。镜面接口与同源镜像边界配对，旋转接口与相邻扇区的逆向边界配对；多条通路采用最小费用一一匹配。多路交口先在已有边界点中选公共极点，建立中央三角面。各支路随后沿左右边界在三维空间内缝合。候选条带宽度依次为 `0.18、0.09、0、0.36、0.54 × m_spacing`，相同源控制点集合共享求解记录。切缝判定距离为 `1e-8 × m_spacing`，覆盖镜面、扇区边界及旋转轴。位于切缝的输入点及固定标记统一移除，严格模式校验其余固定点轨道。预览和提交采用相同的候选构造与对应表。
+给定生成元后，内核枚举有限群，按完整面和实际边界连通关系选取主区域。内部小区域与细颈参与保留检查，局部条带宽度由拓扑保护确定。复制控制点时直接记录主点、目标点和变换编号。镜面接口与同源镜像边界配对，旋转接口与相邻扇区的逆向边界配对；多条通路采用最小费用一一匹配。多路交口先在已有边界点中选公共极点，建立中央三角面。各支路随后沿左右边界在三维空间内缝合。候选条带宽度依次为 `0.18、0.09、0、0.36、0.54 × m_spacing`，全部失败时再尝试 `0.72、0.90、1.0 × m_spacing`，相同源控制点集合共享求解记录。切缝判定距离为 `1e-8 × m_spacing`，覆盖镜面、扇区边界及旋转轴。位于切缝的输入点及固定标记统一移除，保留的主区域固定点和所有副本一起排在输出顶点的前 `fixed_count` 项。预览和提交采用相同的候选构造与对应表。
 
 ### `cpgeo_symmetry_mirror_axis`
 
@@ -961,7 +959,7 @@ shifted_axis = symmetry_rotation([1., 2., 3.], periods=4, point=[2., -1., 0.])
 
 每条缝隙使用两条有序边界。动态规划每步只推进左侧或右侧一个点，比较三角形最小角、相对目标间距的边长及其与已有邻面的法向差。回溯最低代价路径，闭环同时考虑首尾邻面。候选面须满足正面积、绕序、边关联和三维相交检查。相交路径分别禁用冲突面之一再求解，每个起点最多检查 32 条路径。闭环最多比较三个起点。
 
-当跨副本三角形的最小角低于 15° 时，内核比较其他切缝宽度，保留已验收候选中最小角最大的结果。已有有效解时，仅在首次有效解含有超过目标间距 2.5 倍的接缝边时才尝试扩大切缝。这两个数值用于触发重试。固定控制点坐标保留，跨切口固定连接优先复用。缝合完成后验证闭合和连通，再执行整网翻边并复验几何相交。全部候选失败时返回 `CPGEO_NUMERICAL_FAILURE`，曲面保留调用前的状态。
+当跨副本三角形的最小角低于 15° 时，内核比较其他切缝宽度，保留已验收候选中最小角最大的结果。已有有效解时，仅在首次有效解含有超过目标间距 2.5 倍的接缝边时才尝试扩大切缝。这两个数值用于触发重试。固定端盖和自由区域都从主侧复制完整面，跨切口连接由缝合生成。缝合完成后验证闭合和连通，并检查新增面的三维相交。全部候选失败时返回 `CPGEO_NUMERICAL_FAILURE`，曲面保留调用前的状态。
 
 ### `cpgeo_surface_symmetry_preview`
 

@@ -24,11 +24,10 @@ def replay_symmetry(case, *, apply=True, compare_preview=False):
         source_indices = check_primary_sources(before.control_points, before.triangles, result.control_points[primary])
         fixed_indices = options["fixed_control_indices"]
         if fixed_indices is not None:
-            fixed_points = result.control_points[:result.fixed_count]
-            assert cKDTree(fixed_points).query(before.control_points[fixed_indices])[0].max() < 1e-9
-        if case.fixed_key and result.fixed_count == len(fixed_indices):
-            # Complete prescribed orbits retain input ordering as well as coordinates.
-            numpy.testing.assert_array_equal(result.control_points[:result.fixed_count], before.control_points[fixed_indices])
+            rows = result.relations.reshape(-1, case.order, 3)
+            primary_fixed = numpy.isin(source_indices, fixed_indices)
+            expected = numpy.sort(rows[primary_fixed, :, 1].ravel())
+            numpy.testing.assert_array_equal(expected, numpy.arange(result.fixed_count))
         if apply:
             numpy.testing.assert_array_equal(surface.control_points, result.control_points)
             numpy.testing.assert_array_equal(surface.triangles, result.triangles)
@@ -62,10 +61,6 @@ def test_twisted_seam_quality(case_name):
     for tile in range(case.order):
         source_faces = set(map(tuple, numpy.sort(images[lookup[preserved], tile], axis=1)))
         reused.update(source_faces)
-    # Identify copied input faces before the final whole-mesh edge optimization.
-    distances, output_indices = cKDTree(points).query(before.control_points)
-    source_faces = before.triangles[(distances[before.triangles] < 1e-9).all(axis=1)]
-    reused.update(map(tuple, numpy.sort(output_indices[source_faces], axis=1)))
     new_faces = numpy.array([tuple(face) not in reused for face in numpy.sort(triangles, axis=1)])
     new_pairs = new_faces[pairs].any(axis=1)
     assert cosines[new_pairs].min() > -1. + 1e-8
@@ -102,6 +97,27 @@ def test_mapping_after_symmetry(case_name, stride):
         positions, first = surface.evaluate_reference(queries, 1)
         assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
         assert (numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0).all()
+
+
+def test_workspace16_copies_primary_cap_connectivity():
+    """Cross-wall input cap faces must not reintroduce the discarded cap triangulation."""
+    with replay_symmetry(SYMMETRY_CASES["workspace16"]) as (_, before, result, _):
+        points, triangles = result.control_points, result.triangles
+        assert result.fixed_count == 444
+        images = result.relations.reshape(-1, 2, 3)[:, :, 1]
+        mirror = numpy.empty(len(points), dtype=int)
+        mirror[images[:, 0]] = images[:, 1]
+        for height in (0., 80.):
+            cap = triangles[(numpy.abs(points[triangles, 2] - height) < 1e-10).all(axis=1)]
+            positive = cap[(points[cap, 1] > 0.).all(axis=1)]
+            negative = cap[(points[cap, 1] < 0.).all(axis=1)]
+            assert len(positive) > 0
+            assert set(map(tuple, numpy.sort(mirror[positive], axis=1))) == set(map(tuple, numpy.sort(negative, axis=1)))
+        # The original negative cap contains face 48-49-50 with no primary counterpart.
+        assert (numpy.sort(before.triangles, axis=1) == [48, 49, 50]).all(axis=1).any()
+        distances, copied = cKDTree(points).query(before.control_points[[48, 49, 50]])
+        assert distances.max() < 1e-10
+        assert not (numpy.sort(triangles, axis=1) == numpy.sort(copied)).all(axis=1).any()
 
 
 def test_workspace_first_zipper_quality():

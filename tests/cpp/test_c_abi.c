@@ -20,11 +20,7 @@ static void test_snapshot_lifetime(void)
     const int32_t fixed_primary = 0;
     group.m_fixed_control_indices = &fixed_primary;
     group.m_fixed_count = 1;
-    group.m_replicate_primary = false;
     const cpgeo_symmetric_mesh *candidate = NULL;
-    CHECK(cpgeo_surface_symmetry_preview(surface, &group, &candidate) == CPGEO_INVALID_ARGUMENT);
-    CHECK(candidate == NULL);
-    group.m_replicate_primary = true;
     CHECK(cpgeo_surface_symmetry_preview(surface, &group, &candidate) == CPGEO_OK);
     CHECK(candidate->m_mesh.m_vertex_count == 10 && candidate->m_correspondence.m_transform_count == 2);
     CHECK(candidate->m_correspondence.m_relation_count == 10 && candidate->m_correspondence.m_fixed_count == 2);

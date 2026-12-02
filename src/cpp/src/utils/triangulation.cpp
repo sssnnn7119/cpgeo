@@ -227,7 +227,7 @@ namespace cpgeo::utils
                                      const std::size_t p_limit,
                                      const std::span<const Point3> p_reference_points,
                                      const std::size_t p_fixed,
-                                     const MeshQualityOptions &p_quality)
+                                     const MeshQualityOptions &p_quality, const std::size_t p_copy_vertex_count)
     {
         if (p_positions.size() != p_mesh.vertex_count() ||
             (!p_reference_points.empty() && p_positions.size() != p_reference_points.size()))
@@ -263,6 +263,17 @@ namespace cpgeo::utils
                 const Triangle second_original{edge_end, edge_start, second_opposite_vertex};
                 const Triangle first_candidate{first_opposite_vertex, second_opposite_vertex, edge_end};
                 const Triangle second_candidate{second_opposite_vertex, first_opposite_vertex, edge_start};
+                if (p_copy_vertex_count)
+                {
+                    // Every original and replacement triangle must remain part of the seam.
+                    const auto within_copy = [p_copy_vertex_count](const Triangle &face) {
+                        return face[0] / p_copy_vertex_count == face[1] / p_copy_vertex_count &&
+                               face[0] / p_copy_vertex_count == face[2] / p_copy_vertex_count;
+                    };
+                    if (within_copy(first_original) || within_copy(second_original) ||
+                        within_copy(first_candidate) || within_copy(second_candidate))
+                        continue;
+                }
                 double previous_cost = triangle_quality_cost(p_positions, first_original, p_quality) +
                                        triangle_quality_cost(p_positions, second_original, p_quality) +
                                        normal_difference_cost(p_positions, first_original, second_original, p_quality);

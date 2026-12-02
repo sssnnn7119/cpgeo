@@ -39,19 +39,10 @@ namespace cpgeo::detail
         {
             TriangleMesh m_mesh;
             std::vector<Index> m_source_indices;
-            /// Preferred prescribed connections crossing the cut, indexed in deterministic copy numbering.
-            HalfEdgeMesh m_fixed_topology;
             /// Directed source edges bounding omitted triangles: start, end, neighboring group element.
             std::vector<std::array<Index, 3>> m_boundary_edges;
             /// Primary vertices whose source fan reaches a wall: vertex, neighboring group element.
             std::vector<std::array<Index, 2>> m_corner_neighbors;
-        };
-
-        /// Physical seam quality targets and prescribed-connectivity preference.
-        struct StitchingLimits
-        {
-            MeshQualityOptions m_quality;
-            bool m_preserve_fixed_connectivity = true;
         };
 
         /// Region-local edge incidence and face bounds using stable source face indices.
@@ -129,7 +120,7 @@ namespace cpgeo::detail
         /// @param[in] p_limits Preferred adjoining-normal cosine.
         /// @return Finite soft cost, including for a fully folded pair.
         [[nodiscard]] static double normal_transition_cost(const TriangleMesh &p_mesh, const Triangle &p_first,
-                                      const Triangle &p_second, const StitchingLimits &p_limits);
+                                      const Triangle &p_second, const MeshQualityOptions &p_limits);
 
         /// Adds the shared face cost and shared normal costs across existing source edges.
         /// @param[in] p_mesh Physical controls and existing network faces.
@@ -138,7 +129,7 @@ namespace cpgeo::detail
         /// @param[in] p_limits Preferred minimum angle and adjacent normal cosine.
         /// @return Additive finite cost for positive-area candidates, infinity for degenerate faces.
         [[nodiscard]] static double candidate_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
-                              const Triangle &p_triangle, const StitchingLimits &p_limits);
+                              const Triangle &p_triangle, const MeshQualityOptions &p_limits);
 
         /// Scores a complete patch with each internal adjacent-normal term counted once.
         /// @param[in] p_mesh Physical controls and existing faces outside the patch.
@@ -148,7 +139,7 @@ namespace cpgeo::detail
         /// @return Sum of face costs, external normal costs and unique internal normal costs.
         [[nodiscard]] static double patch_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
                                                 std::span<const Triangle> p_triangles,
-                                                const StitchingLimits &p_limits);
+                                                const MeshQualityOptions &p_limits);
 
         /// Triangulates a strip with a previous-face state and closed-loop normal compatibility.
         /// @param[in] p_first First rim in strip order.
@@ -160,14 +151,12 @@ namespace cpgeo::detail
         /// @return A minimum-total-distortion path with compatible normals and manifold edge incidence.
         [[nodiscard]] static HalfEdgeMesh stitch_strip_path(std::span<const Index> p_first,
                                                 std::span<const Index> p_second, const TriangleMesh &p_mesh,
-                                                const StitchingContext &context, bool p_reverse, const StitchingLimits &p_limits);
+                                                const StitchingContext &context, bool p_reverse, const MeshQualityOptions &p_limits);
 
         /// Verifies closed topology, positive-area seam faces and geometric intersections.
         /// @param[in] p_mesh Completed physical mesh.
-        /// @param[in] p_preserved_faces Number of leading source faces and fixed input constraints.
-        /// @param[in] p_before_flips Optional previously validated faces used to identify edited slots.
-        static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_faces,
-                                   std::span<const Triangle> p_before_flips = {});
+        /// @param[in] p_preserved_faces Number of leading copied primary faces.
+        static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_faces);
 
         /// Lists inward bisectors indexed by the neighboring group element.
         /// @param[in] p_group Finite group with identity first.
@@ -204,15 +193,13 @@ namespace cpgeo::detail
         /// @param[in] p_direction Interior primary direction.
         /// @param[in] p_spacing Physical control spacing near the cut.
         /// @param[in] p_margin Preferred boundary collar width, reduced locally at protected necks.
-        /// @param[in] p_fixed_indices Input prescribed vertices retained inside the cut.
         /// @param[in] p_collar_anchors Optional fixed and reusable controls protected during collar erosion.
         /// @return Primary mesh, source vertex indices and directed boundary edges.
         [[nodiscard]] SymmetryPatch extract_patch(const TriangleMesh &p_source,
                                                   std::span<const AffineTransform> p_group,
                                                   const Point3 &p_center, const Point3 &p_direction,
                                                   double p_spacing, double p_margin,
-                                                  std::span<const Index> p_fixed_indices,
-                                                  std::span<const Index> p_collar_anchors = {}) const;
+                                                  std::span<const Index> p_collar_anchors) const;
 
         struct BoundaryRefinement
         {
@@ -246,8 +233,8 @@ namespace cpgeo::detail
         /// Pairs all network ports using group composition, inverse walls and a global bijection.
         /// @param[in] p_patch Retained primary topology and wall-labeled boundary chains.
         /// @param[in] p_group Enumerated group, identity first.
-        /// @param[in] p_mesh Copied source faces and prescribed cross-wall connections.
-        /// @param[in] p_windings Oriented edge use after copying the source and fixed faces.
+        /// @param[in] p_mesh Copied primary faces.
+        /// @param[in] p_windings Oriented edge use after copying the primary faces.
         /// @return Disjoint interfaces with a bounded set of closed-loop alignments.
         [[nodiscard]] std::vector<SeamInterface> pair_interfaces(const SymmetryPatch &p_patch,
                                                                  std::span<const AffineTransform> p_group,
@@ -259,16 +246,16 @@ namespace cpgeo::detail
         static void connect_junctions(TriangleMesh &p_mesh, const SymmetryPatch &p_patch,
                                       std::span<const AffineTransform> p_group,
                                       std::vector<SeamInterface> &p_interfaces, EdgeWindings p_windings,
-                                      const StitchingLimits &p_limits);
+                                      const MeshQualityOptions &p_limits);
 
         /// Copies source faces and records each primary/image relation during vertex creation.
-        /// Optimizes the complete stitched mesh with the shared edge-flip algorithm.
+        /// Preserves copied faces and the validated junction and strip triangulations.
         /// @param[in] p_patch Retained source topology and boundary edges.
         /// @param[in] p_group Group transformations for all copies.
-        /// @param[in] p_limits Mesh quality targets and fixed-connectivity preference.
+        /// @param[in] p_limits Mesh quality targets.
         /// @return Stitched mesh and correspondence in copy order.
         [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
                                                     std::span<const AffineTransform> p_group,
-                                                    const StitchingLimits &p_limits) const;
+                                                    const MeshQualityOptions &p_limits) const;
     };
 } // namespace cpgeo::detail

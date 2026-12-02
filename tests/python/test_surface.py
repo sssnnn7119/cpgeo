@@ -245,20 +245,15 @@ def test_fixed_prefix_excludes_seam_controls(generator, orbit):
                         for second in (-1, 1) for third in (-1, 1)]) / numpy.sqrt(3.)
     vertices = numpy.vstack((numpy.eye(3), -numpy.eye(3), cube))
     with CPGEO(vertices, triangulate_reference(vertices), influence_count=4) as surface:
-        with pytest.raises(ValueError):
-            surface.symmetry([generator], fixed_control_indices=[0], apply=True)
-        numpy.testing.assert_array_equal(surface.control_points, vertices)
-        fixed = [2, *orbit]
-        strict = surface.symmetry([generator], fixed_control_indices=fixed)
-        forced = surface.symmetry([generator], fixed_control_indices=fixed, replicate_primary=True)
-        for actual, expected in zip(forced, strict):
-            numpy.testing.assert_array_equal(actual, expected)
-        numpy.testing.assert_array_equal(strict.control_points[:strict.fixed_count], vertices[orbit])
-        check_orbits(strict, len(orbit))
-        primary_only = surface.symmetry([generator], fixed_control_indices=[0], replicate_primary=True)
+        primary_only = surface.symmetry([generator], fixed_control_indices=[0])
         check_orbits(primary_only, len(orbit))
         assert set(map(tuple, numpy.round(primary_only.control_points[:primary_only.fixed_count], 12))) == set(map(tuple, vertices[orbit]))
-        assert surface.symmetry([generator], fixed_control_indices=[3], replicate_primary=True).fixed_count == 0
+        # Labels on the axis or discarded side cannot change the output orbits.
+        full = surface.symmetry([generator], fixed_control_indices=[2, *orbit], apply=True)
+        for actual, expected in zip(full, primary_only):
+            numpy.testing.assert_array_equal(actual, expected)
+    with CPGEO(vertices, triangulate_reference(vertices), influence_count=4) as surface:
+        assert surface.symmetry([generator], fixed_control_indices=[3]).fixed_count == 0
 
 
 def test_rotation_cut_removes_both_seam_rays_but_keeps_their_extensions():

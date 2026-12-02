@@ -166,7 +166,7 @@ class CPGEO:
                 fixed_control_indices=fixed_control_indices,
             )
 
-    def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None, replicate_primary=False,
+    def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None,
                  primary_direction=(1., .3535533905932738, .24743582965269675), apply=False,
                  min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.) -> capi.SymmetryProjection:
         """Preview or commit the stitched control mesh of a finite symmetry group.
@@ -176,8 +176,7 @@ class CPGEO:
                 Build them with cpgeo.symmetry_mirror and cpgeo.symmetry_rotation.
             seed_size: Target physical spacing near the cut. A wide seam can gain
                 primary controls interpolated on the original control-mesh edges.
-            fixed_control_indices: Prescribed controls in source numbering. Sites on the cutting seam are discarded.
-            replicate_primary: Copy primary fixed labels. The default validates the input fixed orbits.
+            fixed_control_indices: Source indices. Each retained primary fixed control and all its images form the output fixed prefix.
             primary_direction: Interior ray selecting the retained side of each reflecting plane.
             apply: Publish the mesh, reference parameterization and correspondence on this surface.
             min_triangle_angle_degrees: Preferred minimum new triangle angle, in [0, 60); relaxed for a valid seam.
@@ -193,7 +192,7 @@ class CPGEO:
         """
         with self._lock:
             return capi.surface_symmetry(self._handle, generators, seed_size, fixed_control_indices,
-                                         replicate_primary, primary_direction, apply,
+                                         primary_direction, apply,
                                          min_triangle_angle_degrees, max_normal_angle_degrees)
 
     def fit_spline_patches(self, tolerance=0.01, *, max_spans=64, target_nodes=64):

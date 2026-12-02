@@ -1,8 +1,8 @@
 #include "detail/surface_symmetry.h"
 #include "half_edge_mesh.h"
 #include "types/numerical_error.h"
-#include "utils/triangulation.h"
 #include "utils/mesh_quality.h"
+#include "utils/triangulation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -499,15 +499,15 @@ namespace cpgeo::detail
     }
 
     double SurfaceSymmetry::normal_transition_cost(const TriangleMesh &p_mesh, const Triangle &p_first,
-                                  const Triangle &p_second, const StitchingLimits &p_limits)
+                                  const Triangle &p_second, const MeshQualityOptions &p_limits)
     {
-        return utils::normal_difference_cost(p_mesh.m_vertices, p_first, p_second, p_limits.m_quality);
+        return utils::normal_difference_cost(p_mesh.m_vertices, p_first, p_second, p_limits);
     }
 
     double SurfaceSymmetry::candidate_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
-                                           const Triangle &p_triangle, const StitchingLimits &p_limits)
+                                           const Triangle &p_triangle, const MeshQualityOptions &p_limits)
     {
-        double cost = utils::triangle_quality_cost(p_mesh.m_vertices, p_triangle, p_limits.m_quality);
+        double cost = utils::triangle_quality_cost(p_mesh.m_vertices, p_triangle, p_limits);
         for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
         {
             const auto found = p_context.m_incident_faces.find(
@@ -522,7 +522,7 @@ namespace cpgeo::detail
 
     double SurfaceSymmetry::patch_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
                                         const std::span<const Triangle> p_triangles,
-                                        const StitchingLimits &p_limits)
+                                        const MeshQualityOptions &p_limits)
     {
         double cost = 0.;
         std::map<std::pair<Index, Index>, Triangle> incident_faces;
@@ -542,7 +542,7 @@ namespace cpgeo::detail
 
     HalfEdgeMesh SurfaceSymmetry::stitch_strip_path(std::span<const Index> p_first,
                                             std::span<const Index> p_second, const TriangleMesh &p_mesh,
-                                            const StitchingContext &context, const bool p_reverse, const StitchingLimits &p_limits)
+                                            const StitchingContext &context, const bool p_reverse, const MeshQualityOptions &p_limits)
     {
         const auto first_count = p_first.size(), second_count = p_second.size();
         if (first_count < 2 || second_count < 2 ||
@@ -691,8 +691,7 @@ namespace cpgeo::detail
         throw NumericalError("No admissible 3D zipper path for paired rails");
     }
 
-    void SurfaceSymmetry::validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces,
-                                         std::span<const Triangle> p_before_flips)
+    void SurfaceSymmetry::validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces)
     {
         const auto &topology = p_mesh.m_topology;
         const auto faces = topology.triangles();
@@ -721,12 +720,8 @@ namespace cpgeo::detail
         }
         if (pending.size() != p_mesh.m_vertices.size())
             throw NumericalError("The stitched symmetry mesh is disconnected");
-        std::vector<char> check(faces.size());
-        for (std::size_t face = 0; face < faces.size(); ++face)
+        for (std::size_t face = p_preserved_faces; face < faces.size(); ++face)
         {
-            check[face] = face >= p_preserved_faces || (!p_before_flips.empty() && faces[face] != p_before_flips[face]);
-            if (!check[face])
-                continue;
             if (!(utils::triangle_minimum_angle(p_mesh.m_vertices, faces[face]) > 0.))
                 throw NumericalError("A seam triangle is degenerate");
             for (std::size_t corner = 0; corner < 3; ++corner)
@@ -744,7 +739,7 @@ namespace cpgeo::detail
             order.push_back(bounds.size());
             bounds.push_back(triangle_bounds(p_mesh.m_vertices, triangle));
         }
-        // Sweep overlapping bounds; a flipped source face must also be checked against later faces.
+        // Check every new face against both copied and newly stitched faces.
         std::ranges::sort(order, {}, [&](std::size_t face) { return bounds[face][0]; });
         for (std::size_t position = 0; position < order.size(); ++position)
         {
@@ -754,7 +749,7 @@ namespace cpgeo::detail
                 const auto other = order[next];
                 if (bounds[other][0] > bounds[face][3])
                     break;
-                if ((!check[face] && !check[other]) || separated_bounds(bounds[face], bounds[other]))
+                if ((face < p_preserved_faces && other < p_preserved_faces) || separated_bounds(bounds[face], bounds[other]))
                     continue;
                 if (intersecting_interiors(p_mesh.m_vertices, faces[face], faces[other]))
                     throw NumericalError("A stitched seam intersects a nonadjacent triangle");
@@ -955,7 +950,7 @@ namespace cpgeo::detail
     void SurfaceSymmetry::connect_junctions(TriangleMesh &p_mesh, const SymmetryPatch &p_patch,
                                             std::span<const AffineTransform> p_group,
                                             std::vector<SeamInterface> &p_interfaces, EdgeWindings p_windings,
-                                            const StitchingLimits &p_limits)
+                                            const MeshQualityOptions &p_limits)
     {
         // Account for the oriented boundary of each future strip without committing any strip faces.
         // The remaining cycles bound precisely the central disks between branch ends.
@@ -1177,7 +1172,7 @@ namespace cpgeo::detail
 
     namespace
     {
-        // Compare final faces spanning two copies, in copy-major numbering before fixed-point remapping.
+        // Score the seam and any faces created by splitting primary boundary edges.
         struct SeamQuality
         {
             double m_longest_edge = 0.;
@@ -1187,7 +1182,7 @@ namespace cpgeo::detail
         };
 
         SeamQuality seam_quality(const TriangleMesh &p_mesh, const std::size_t p_order,
-                                            const MeshQualityOptions &p_quality)
+                                 const std::size_t p_original_primaries, const MeshQualityOptions &p_quality)
         {
             const auto count = p_mesh.m_vertices.size() / p_order;
             SeamQuality worst;
@@ -1195,7 +1190,8 @@ namespace cpgeo::detail
             for (std::size_t index = 0; index < faces.size(); ++index)
             {
                 const auto &face = faces[index];
-                if (face[0] / count == face[1] / count && face[0] / count == face[2] / count)
+                if (face[0] / count == face[1] / count && face[0] / count == face[2] / count &&
+                    std::ranges::all_of(face, [&](Index vertex) { return vertex % count < p_original_primaries; }))
                     continue;
                 worst.m_minimum_angle = std::min(worst.m_minimum_angle, utils::triangle_minimum_angle(p_mesh.m_vertices, face));
                 worst.m_worst_face_cost = std::max(worst.m_worst_face_cost,
@@ -1349,7 +1345,6 @@ namespace cpgeo::detail
                                                  std::span<const AffineTransform> p_group,
                                                  const Point3 &p_center, const Point3 &p_direction,
                                                  const double p_spacing, const double p_margin,
-                                                 std::span<const Index> p_fixed_indices,
                                                  std::span<const Index> p_collar_anchors) const
     {
         const auto planes = cutting_planes(p_group, p_center, p_direction);
@@ -1360,15 +1355,7 @@ namespace cpgeo::detail
             for (const auto &plane : planes)
                 clearance[vertex] =
                     std::min(clearance[vertex], plane.signed_distance(p_source.m_vertices[vertex]));
-        std::vector<char> fixed(p_source.m_vertices.size());
-        for (const Index vertex : p_fixed_indices)
-        {
-            if (vertex < 0 || std::size_t(vertex) >= fixed.size())
-                throw std::invalid_argument("Invalid fixed control index");
-            fixed[vertex] = true;
-        }
-        const auto region = cut_primary_region(p_source, clearance, p_margin, tolerance,
-                                               p_collar_anchors.empty() ? p_fixed_indices : p_collar_anchors);
+        const auto region = cut_primary_region(p_source, clearance, p_margin, tolerance, p_collar_anchors);
         SymmetryPatch patch;
         std::vector<Index> local(p_source.m_vertices.size(), -1);
         for (std::size_t vertex = 0; vertex < local.size(); ++vertex)
@@ -1466,45 +1453,6 @@ namespace cpgeo::detail
                         corners.insert({local[vertex], static_cast<Index>(plane + 1)});
             }
         patch.m_corner_neighbors.assign(corners.begin(), corners.end());
-        std::vector<Index> prescribed(p_fixed_indices.begin(), p_fixed_indices.end());
-        std::stable_sort(prescribed.begin(), prescribed.end(), [&](Index p_first, Index p_second) {
-            return p_source.m_vertices[p_first][0] < p_source.m_vertices[p_second][0];
-        });
-        std::vector<Index> prescribed_images(p_source.m_vertices.size(), -1);
-        const auto primary_count = patch.m_source_indices.size();
-        for (std::size_t primary = 0; primary < primary_count; ++primary)
-            if (fixed[patch.m_source_indices[primary]])
-                for (std::size_t tile = 0; tile < p_group.size(); ++tile)
-                {
-                    const auto image = apply_transform(p_group[tile], patch.m_mesh.m_vertices[primary]);
-                    auto candidate =
-                        std::lower_bound(prescribed.begin(), prescribed.end(), image[0] - tolerance,
-                                         [&](Index p_vertex, double p_coordinate) {
-                                             return p_source.m_vertices[p_vertex][0] < p_coordinate;
-                                         });
-                    for (; candidate != prescribed.end() &&
-                           p_source.m_vertices[*candidate][0] <= image[0] + tolerance;
-                         ++candidate)
-                        if (length(difference(p_source.m_vertices[*candidate], image)) <= tolerance)
-                        {
-                            prescribed_images[*candidate] =
-                                static_cast<Index>(tile * primary_count + primary);
-                            break;
-                        }
-                }
-        const bool complete_fixed_orbits = std::ranges::all_of(
-            p_fixed_indices, [&](Index p_vertex) { return prescribed_images[p_vertex] >= 0; });
-        for (const auto &face : p_source.m_topology.triangles())
-            if (complete_fixed_orbits && std::ranges::all_of(face, [&](Index p_vertex) {
-                    return fixed[p_vertex] && prescribed_images[p_vertex] >= 0;
-                }))
-            {
-                const Triangle image{prescribed_images[face[0]], prescribed_images[face[1]],
-                                     prescribed_images[face[2]]};
-                if (image[0] / primary_count != image[1] / primary_count ||
-                    image[1] / primary_count != image[2] / primary_count)
-                    patch.m_fixed_topology.append_faces(std::array<Triangle, 1>{image}, primary_count * p_group.size());
-            }
         return patch;
     }
 
@@ -1705,7 +1653,7 @@ namespace cpgeo::detail
 
     SymmetricMesh SurfaceSymmetry::copy_and_stitch(const SymmetryPatch &p_patch,
                                                    std::span<const AffineTransform> p_group,
-                                                   const StitchingLimits &p_limits) const
+                                                   const MeshQualityOptions &p_limits) const
     {
         SymmetricMesh result;
         auto &mesh = result.m_mesh;
@@ -1737,8 +1685,6 @@ namespace cpgeo::detail
             }
         }
         mesh.m_topology.append_faces({}, mesh.m_vertices.size());
-        if (p_limits.m_preserve_fixed_connectivity)
-            mesh.m_topology.append_faces(p_patch.m_fixed_topology.triangles(), mesh.m_vertices.size());
         const auto preserved_faces = mesh.m_topology.triangles().size();
         EdgeWindings windings;
         for (const auto &face : mesh.m_topology.triangles())
@@ -1793,14 +1739,17 @@ namespace cpgeo::detail
             throw NumericalError("Symmetry strips did not close a genus-zero mesh");
         validate_seams(mesh, preserved_faces);
         auto validated = mesh.m_topology;
-        utils::optimize_edge_flips(mesh.m_vertices, mesh.m_topology, 10000, {}, 0, p_limits.m_quality);
-        try
+        utils::optimize_edge_flips(mesh.m_vertices, mesh.m_topology, 10000, {}, 0, p_limits, count);
+        if (!std::ranges::equal(mesh.m_topology.triangles(), validated.triangles()))
         {
-            validate_seams(mesh, mesh.m_topology.triangles().size(), validated.triangles());
-        }
-        catch (const NumericalError &)
-        {
-            mesh.m_topology = std::move(validated);
+            try
+            {
+                validate_seams(mesh, preserved_faces);
+            }
+            catch (const NumericalError &)
+            {
+                mesh.m_topology = std::move(validated);
+            }
         }
         return result;
     }
@@ -1830,75 +1779,37 @@ namespace cpgeo::detail
         Point3 center{};
         for (const auto &transform : group)
             center = add_scaled(center, 1. / group.size(), apply_transform(transform, {}));
-        StitchingLimits limits{
-            {p_options.m_min_triangle_angle_degrees * std::numbers::pi / 180.,
-             std::cos(p_options.m_max_normal_angle_degrees * std::numbers::pi / 180.),
-             p_options.m_spacing}};
+        const MeshQualityOptions limits{
+            p_options.m_min_triangle_angle_degrees * std::numbers::pi / 180.,
+            std::cos(p_options.m_max_normal_angle_degrees * std::numbers::pi / 180.),
+            p_options.m_spacing};
         const auto planes = cutting_planes(group, center, direction);
         SymmetryPatch selected_patch;
         SymmetricMesh selected_mesh;
         double best_minimum_angle = -1.;
         bool overlong_preferred_seam = false;
         std::exception_ptr last_failure;
-        for (const bool preserve_fixed_connectivity : {true, false})
+        std::set<std::vector<Index>> attempted_regions;
+        for (const double collar_fraction : {.18, .09, 0., .36, .54, .72, .90, 1.})
         {
-            if (!preserve_fixed_connectivity && p_options.m_fixed_control_indices.empty())
-                continue;
-            limits.m_preserve_fixed_connectivity = preserve_fixed_connectivity;
-            std::set<std::vector<Index>> attempted_regions;
-            for (const double collar_fraction : {.18, .09, 0., .36, .54})
+            // Wider recovery cuts are only needed when the regular candidates all fail.
+            if (best_minimum_angle >= 0. && collar_fraction > .18 &&
+                (!overlong_preferred_seam || collar_fraction > .54))
+                break;
+            SymmetryPatch patch;
+            SymmetricMesh result;
+            std::optional<SeamQuality> quality;
+            try
             {
-                // Widen an already valid cut only to remove overlong seam triangles.
-                if (best_minimum_angle >= 0. && collar_fraction > .18 && !overlong_preferred_seam)
-                    break;
-                SymmetryPatch patch;
-                SymmetricMesh result;
-                std::optional<SeamQuality> quality;
+                patch = extract_patch(p_source.m_control_mesh, group, center, direction, p_options.m_spacing,
+                                      collar_fraction * p_options.m_spacing,
+                                      p_options.m_fixed_control_indices);
+                if (!attempted_regions.insert(patch.m_source_indices).second)
+                    continue;
                 try
                 {
-                    patch = extract_patch(p_source.m_control_mesh, group, center, direction, p_options.m_spacing,
-                                          collar_fraction * p_options.m_spacing,
-                                          p_options.m_fixed_control_indices);
-                    if (!attempted_regions.insert(patch.m_source_indices).second)
-                        continue;
-                    try
-                    {
-                        result = copy_and_stitch(patch, group, limits);
-                        quality = seam_quality(result.m_mesh, group.size(), limits.m_quality);
-                    }
-                    catch (const NumericalError &)
-                    {
-                        last_failure = std::current_exception();
-                    }
-                    catch (const std::invalid_argument &exception)
-                    {
-                        last_failure = std::make_exception_ptr(NumericalError(exception.what()));
-                    }
-                    const auto plan = plan_boundary_refinement(p_source.m_control_mesh, patch, planes, group,
-                                                              p_options.m_spacing, prescribed_controls);
-                    if (!plan.m_edge_fractions.empty() || !plan.m_restore.empty())
-                    {
-                        auto anchors = p_options.m_fixed_control_indices;
-                        anchors.insert(anchors.end(), plan.m_restore.begin(), plan.m_restore.end());
-                        std::optional<TriangleMesh> refined;
-                        if (!plan.m_edge_fractions.empty())
-                            refined.emplace(subdivide_boundary_edges(p_source.m_control_mesh, plan));
-                        auto adjusted_patch = extract_patch(refined ? *refined : p_source.m_control_mesh, group,
-                                                            center, direction, p_options.m_spacing, collar_fraction * p_options.m_spacing,
-                                                            p_options.m_fixed_control_indices, anchors);
-                        // Retained sites are in ascending source order, with new sites appended.
-                        if (std::ranges::includes(adjusted_patch.m_source_indices, patch.m_source_indices))
-                        {
-                            auto adjusted = copy_and_stitch(adjusted_patch, group, limits);
-                            const auto adjusted_quality = seam_quality(adjusted.m_mesh, group.size(), limits.m_quality);
-                            if (!quality || improves_seam(adjusted_quality, *quality))
-                            {
-                                patch = std::move(adjusted_patch);
-                                result = std::move(adjusted);
-                                quality = adjusted_quality;
-                            }
-                        }
-                    }
+                    result = copy_and_stitch(patch, group, limits);
+                    quality = seam_quality(result.m_mesh, group.size(), patch.m_source_indices.size(), limits);
                 }
                 catch (const NumericalError &)
                 {
@@ -1906,27 +1817,61 @@ namespace cpgeo::detail
                 }
                 catch (const std::invalid_argument &exception)
                 {
-                    // Generated topology errors belong to this candidate, not to caller arguments.
-                    last_failure = std::make_exception_ptr(
-                        NumericalError(std::string("Symmetry candidate topology: ") + exception.what()));
+                    last_failure = std::make_exception_ptr(NumericalError(exception.what()));
                 }
-                if (quality)
+                const auto plan = plan_boundary_refinement(p_source.m_control_mesh, patch, planes, group,
+                                                          p_options.m_spacing, prescribed_controls);
+                if (!plan.m_edge_fractions.empty() || !plan.m_restore.empty())
                 {
-                    if (best_minimum_angle < 0.)
-                        overlong_preferred_seam = quality->m_longest_edge > 2.5 * p_options.m_spacing;
-                    if (quality->m_minimum_angle > best_minimum_angle)
+                    auto anchors = p_options.m_fixed_control_indices;
+                    anchors.insert(anchors.end(), plan.m_restore.begin(), plan.m_restore.end());
+                    std::optional<TriangleMesh> refined;
+                    if (!plan.m_edge_fractions.empty())
+                        refined.emplace(subdivide_boundary_edges(p_source.m_control_mesh, plan));
+                    auto adjusted_patch = extract_patch(refined ? *refined : p_source.m_control_mesh, group,
+                                                        center, direction, p_options.m_spacing, collar_fraction * p_options.m_spacing,
+                                                        anchors);
+                    // Retained sites are in ascending source order, with new sites appended.
+                    if (std::ranges::includes(adjusted_patch.m_source_indices, patch.m_source_indices))
                     {
-                        best_minimum_angle = quality->m_minimum_angle;
-                        selected_patch = std::move(patch);
-                        selected_mesh = std::move(result);
+                        auto adjusted = copy_and_stitch(adjusted_patch, group, limits);
+                        const auto first_inserted = std::ranges::lower_bound(adjusted_patch.m_source_indices,
+                            static_cast<Index>(prescribed_controls.size()));
+                        const auto adjusted_quality = seam_quality(adjusted.m_mesh, group.size(),
+                            first_inserted - adjusted_patch.m_source_indices.begin(), limits);
+                        if (!quality || improves_seam(adjusted_quality, *quality))
+                        {
+                            patch = std::move(adjusted_patch);
+                            result = std::move(adjusted);
+                            quality = adjusted_quality;
+                        }
                     }
-                    // Search other valid cuts only when a poorly shaped seam warrants it.
-                    if (best_minimum_angle >= std::numbers::pi / 12.)
-                        break;
                 }
             }
-            if (best_minimum_angle >= 0.)
-                break;
+            catch (const NumericalError &)
+            {
+                last_failure = std::current_exception();
+            }
+            catch (const std::invalid_argument &exception)
+            {
+                // Generated topology errors belong to this candidate, not to caller arguments.
+                last_failure = std::make_exception_ptr(
+                    NumericalError(std::string("Symmetry candidate topology: ") + exception.what()));
+            }
+            if (quality)
+            {
+                if (best_minimum_angle < 0.)
+                    overlong_preferred_seam = quality->m_longest_edge > 2.5 * p_options.m_spacing;
+                if (quality->m_minimum_angle > best_minimum_angle)
+                {
+                    best_minimum_angle = quality->m_minimum_angle;
+                    selected_patch = std::move(patch);
+                    selected_mesh = std::move(result);
+                }
+                // Search other valid cuts only when a poorly shaped seam warrants it.
+                if (best_minimum_angle >= std::numbers::pi / 12.)
+                    break;
+            }
         }
         if (best_minimum_angle < 0.)
         {
@@ -1936,7 +1881,6 @@ namespace cpgeo::detail
         }
         const auto &patch = selected_patch;
         auto result = std::move(selected_mesh);
-        const auto &source = p_source.m_control_mesh;
         const double tolerance = p_options.m_spacing * 1e-8;
         const auto on_cut = [&](const Point3 &p_point) {
             Point3 primary = p_point;
@@ -1955,81 +1899,17 @@ namespace cpgeo::detail
                 return p_plane.signed_distance(primary) <= tolerance;
             });
         };
-        std::vector<char> fixed(source.m_vertices.size());
-        std::vector<Index> fixed_indices;
-        for (const Index vertex : p_options.m_fixed_control_indices)
-        {
-            if (vertex < 0 || std::size_t(vertex) >= fixed.size() || fixed[vertex])
-                throw std::invalid_argument("Invalid or duplicate fixed control index");
-            if (!on_cut(source.m_vertices[vertex]))
-            {
-                fixed[vertex] = true;
-                fixed_indices.push_back(vertex);
-            }
-        }
-        std::stable_sort(fixed_indices.begin(), fixed_indices.end(),
-                         [&](const Index p_first, const Index p_second) {
-                             return source.m_vertices[p_first][0] < source.m_vertices[p_second][0];
-                         });
-        /// Matches a position against the surviving prescribed input controls.
-        /// @param[in] p_point Physical image position.
-        /// @return Input fixed-control index within tolerance, or -1.
-        const auto find_fixed = [&](const Point3 &p_point) -> Index {
-            auto candidate =
-                std::lower_bound(fixed_indices.begin(), fixed_indices.end(), p_point[0] - tolerance,
-                                 [&](const Index p_index, const double p_coordinate) {
-                                     return source.m_vertices[p_index][0] < p_coordinate;
-                                 });
-            for (; candidate != fixed_indices.end(); ++candidate)
-            {
-                const auto &position = source.m_vertices[*candidate];
-                if (position[0] > p_point[0] + tolerance)
-                    break;
-                if (std::hypot(position[0] - p_point[0], position[1] - p_point[1],
-                               position[2] - p_point[2]) <= tolerance)
-                    return *candidate;
-            }
-            return -1;
-        };
-        const bool symmetric = std::ranges::all_of(p_options.m_fixed_control_indices, [&](Index p_vertex) {
-            return !fixed[p_vertex] || std::ranges::all_of(group, [&](const auto &p_transform) {
-                return find_fixed(apply_transform(p_transform, source.m_vertices[p_vertex])) >= 0;
-            });
-        });
-        if (!p_options.m_replicate_primary && !symmetric)
-            throw std::invalid_argument("Fixed control points must form complete symmetry orbits");
-        std::vector<char> pinned(result.m_mesh.m_vertices.size());
-        std::vector<Index> input_to_output(fixed.size(), -1);
-        for (const auto &[primary, image, transform] : result.m_correspondence.m_relations)
-            if (static_cast<std::size_t>(patch.m_source_indices[primary]) < fixed.size() &&
-                fixed[patch.m_source_indices[primary]])
-            {
-                pinned[image] = true;
-                if (symmetric)
-                {
-                    const auto original = find_fixed(result.m_mesh.m_vertices[image]);
-                    if (original < 0)
-                        throw NumericalError("A fixed primary image is absent from the prescribed set");
-                    result.m_mesh.m_vertices[image] = source.m_vertices[original];
-                    input_to_output[original] = image;
-                }
-            }
         std::vector<Index> order;
-        if (symmetric)
-            for (const Index original : p_options.m_fixed_control_indices)
-                if (fixed[original])
-                {
-                    if (input_to_output[original] < 0)
-                        throw std::invalid_argument(
-                            "A fixed control is outside the retained source triangulation");
-                    order.push_back(input_to_output[original]);
-                    pinned[input_to_output[original]] = false;
-                }
-        for (std::size_t vertex = 0; vertex < pinned.size(); ++vertex)
-            if (pinned[vertex])
-                order.push_back(static_cast<Index>(vertex));
+        order.reserve(result.m_mesh.m_vertices.size());
+        // Start with complete orbits of retained primary controls carrying a source fixed label.
+        for (const auto &relation : result.m_correspondence.m_relations)
+        {
+            const auto source_index = static_cast<std::size_t>(patch.m_source_indices[relation[0]]);
+            if (source_index < prescribed_controls.size() && prescribed_controls[source_index])
+                order.push_back(relation[1]);
+        }
         result.m_correspondence.m_fixed_count = order.size();
-        std::vector<Index> remap(pinned.size(), -1);
+        std::vector<Index> remap(result.m_mesh.m_vertices.size(), -1);
         for (const Index vertex : order)
             remap[vertex] = 0;
         for (std::size_t vertex = 0; vertex < remap.size(); ++vertex)
