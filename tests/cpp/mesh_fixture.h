@@ -36,15 +36,15 @@ namespace fixture
         const auto south = static_cast<Index>(mesh.m_vertices.size());
         mesh.m_vertices.push_back({0, 0, -2});
         for (int sector_index = 0; sector_index < p_sectors; ++sector_index) {
-            mesh.m_triangles.push_back({0, index(0, sector_index), index(0, sector_index + 1)});
+            mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{0, index(0, sector_index), index(0, sector_index + 1)}}, mesh.m_vertices.size());
             for (int ring_index = 0; ring_index + 1 < p_rings; ++ring_index) {
-                mesh.m_triangles.push_back({index(ring_index, sector_index), index(ring_index + 1, sector_index),
-                                          index(ring_index + 1, sector_index + 1)});
-                mesh.m_triangles.push_back({index(ring_index, sector_index),
+                mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{index(ring_index, sector_index), index(ring_index + 1, sector_index),
+                                          index(ring_index + 1, sector_index + 1)}}, mesh.m_vertices.size());
+                mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{index(ring_index, sector_index),
                                           index(ring_index + 1, sector_index + 1),
-                                          index(ring_index, sector_index + 1)});
+                                          index(ring_index, sector_index + 1)}}, mesh.m_vertices.size());
             }
-            mesh.m_triangles.push_back({index(p_rings-1,sector_index), south, index(p_rings-1,sector_index+1)});
+            mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{index(p_rings-1,sector_index), south, index(p_rings-1,sector_index+1)}}, mesh.m_vertices.size());
         }
         return mesh;
     }
@@ -53,7 +53,7 @@ namespace fixture
     ///
     /// @param[in] p_mesh Triangle mesh in physical space.
     /// @return A borrowed view valid for the lifetime of the underlying storage.
-    inline MeshView view(const TriangleMesh &p_mesh) { return {p_mesh.m_vertices, p_mesh.m_triangles}; }
+    inline MeshView view(const TriangleMesh &p_mesh) { return {p_mesh.m_vertices, p_mesh.m_topology}; }
 
     /// Computes the Euclidean inner product.
     ///
@@ -88,7 +88,7 @@ namespace fixture
     inline double signed_volume(MeshView p_mesh)
     {
         double sum = 0;
-        for (const auto &triangle : p_mesh.m_triangles)
+        for (const auto &triangle : p_mesh.m_topology.triangles())
             sum +=
                 determinant(p_mesh.m_vertices[triangle[0]], p_mesh.m_vertices[triangle[1]], p_mesh.m_vertices[triangle[2]]);
         return sum / 6;
@@ -100,12 +100,12 @@ namespace fixture
     /// @param[in] p_mesh Unit-sphere mesh expected to cover the sphere once with outward winding.
     inline void check_reference_mesh(MeshView p_mesh)
     {
-        CHECK(!p_mesh.m_vertices.empty() && !p_mesh.m_triangles.empty());
+        CHECK(!p_mesh.m_vertices.empty() && !p_mesh.m_topology.triangles().empty());
         for (const auto &reference_vertex : p_mesh.m_vertices)
             CHECK(std::abs(dot_product(reference_vertex, reference_vertex) - 1) < 1e-10);
         double area = 0;
         std::map<std::pair<Index, Index>, int> directed;
-        for (const auto &triangle : p_mesh.m_triangles) {
+        for (const auto &triangle : p_mesh.m_topology.triangles()) {
             for (const auto vertex_index : triangle)
                 CHECK(vertex_index >= 0 && static_cast<std::size_t>(vertex_index) < p_mesh.m_vertices.size());
             const auto &first_vertex = p_mesh.m_vertices[triangle[0]], &second_vertex = p_mesh.m_vertices[triangle[1]],

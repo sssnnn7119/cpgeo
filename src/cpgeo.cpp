@@ -124,9 +124,12 @@ namespace
     /// Flattens fixed-width rows into a contiguous C result buffer.
     /// @param[in] p_rows Source rows in kernel order.
     /// @return Owned scalars in row-major order.
-    template <class ElementType, std::size_t row_width>
-    auto flatten(const std::vector<std::array<ElementType, row_width>> &p_rows)
+    template <class RowRange>
+    auto flatten(const RowRange &p_rows)
     {
+        using Row = typename RowRange::value_type;
+        using ElementType = typename Row::value_type;
+        constexpr auto row_width = std::tuple_size_v<Row>;
         std::vector<ElementType> values;
         if (p_rows.size() > values.max_size() / row_width)
             throw std::length_error("Result exceeds the addressable size");
@@ -226,10 +229,10 @@ cpgeo_status cpgeo_surface_create(const cpgeo_mesh *p_control_mesh, const cpgeo_
                    {
         require(p_out_surface);
         *p_out_surface = nullptr;
-        const auto controls = read_mesh(p_control_mesh);
+        auto controls = read_mesh(p_control_mesh);
         const cpgeo::SurfaceOptions settings =
             p_options ? cpgeo::SurfaceOptions{p_options->m_influence_count} : cpgeo::SurfaceOptions{};
-        *p_out_surface = new cpgeo_surface{cpgeo::Surface({controls.m_vertices, controls.m_triangles}, settings)}; });
+        *p_out_surface = new cpgeo_surface{cpgeo::Surface(std::move(controls), settings)}; });
 }
 
 void cpgeo_surface_destroy(cpgeo_surface *p_surface)
@@ -242,8 +245,8 @@ cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface *p_surface, const 
     return guarded([&]
                    {
         require(p_surface);
-        const auto controls = read_mesh(p_control_mesh);
-        p_surface->m_model.replace_control_mesh({controls.m_vertices, controls.m_triangles}); });
+        auto controls = read_mesh(p_control_mesh);
+        p_surface->m_model.replace_control_mesh(std::move(controls)); });
 }
 
 cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface *p_surface, const double *p_control_points, size_t p_point_count)
@@ -264,7 +267,7 @@ cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_s
         auto snapshot = p_surface->m_model.snapshot();
         auto result = std::make_unique<OwnedSnapshot>();
         result->m_vertices = flatten(snapshot.m_control_mesh.m_vertices);
-        result->m_faces = flatten(snapshot.m_control_mesh.m_triangles);
+        result->m_faces = flatten(snapshot.m_control_mesh.m_topology.triangles());
         result->m_knots = flatten(snapshot.m_reference_nodes);
         result->m_radii = std::move(snapshot.m_thresholds);
         const auto &map = snapshot.m_symmetry;
@@ -273,7 +276,7 @@ cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_s
         result->m_symmetry = {map.m_relations.size(), result->m_groups.data(), map.m_transforms.size(),
                               result->m_transforms.data(), map.m_fixed_count};
         result->m_control_mesh = {snapshot.m_control_mesh.m_vertices.size(), result->m_vertices.data(),
-                                snapshot.m_control_mesh.m_triangles.size(), result->m_faces.data()};
+                                snapshot.m_control_mesh.m_topology.triangles().size(), result->m_faces.data()};
         result->m_reference_nodes = result->m_knots.data();
         result->m_thresholds = result->m_radii.data();
         result->m_options = {snapshot.m_options.m_influence_count};
@@ -402,9 +405,10 @@ namespace
     /// Transfers mesh coordinates and indices to an owning C descriptor.
     cpgeo_mesh owned_mesh(const cpgeo::TriangleMesh &p_mesh)
     {
+        p_mesh.m_topology.validate();
         auto vertices = copy_array(flatten(p_mesh.m_vertices));
-        auto faces = copy_array(flatten(p_mesh.m_triangles));
-        return {p_mesh.m_vertices.size(), vertices.release(), p_mesh.m_triangles.size(), faces.release()};
+        auto faces = copy_array(flatten(p_mesh.m_topology.triangles()));
+        return {p_mesh.m_vertices.size(), vertices.release(), p_mesh.m_topology.triangles().size(), faces.release()};
     }
 
     cpgeo_status sample(const cpgeo_surface *p_surface, const cpgeo_sampling_options *p_options,
@@ -626,8 +630,6 @@ cpgeo_status cpgeo_optimize_mesh_edges(const cpgeo_mesh *p_mesh, size_t p_max_it
         require(p_out_mesh);
         *p_out_mesh = nullptr;
         auto mesh = read_mesh(p_mesh);
-        const auto topology = cpgeo::utils::optimize_edge_flips(
-            mesh.m_vertices, cpgeo::HalfEdgeMesh(mesh.m_vertices.size(), std::move(mesh.m_triangles)), p_max_iterations);
-        mesh.m_triangles.assign(topology.triangles().begin(), topology.triangles().end());
+        cpgeo::utils::optimize_edge_flips(mesh.m_vertices, mesh.m_topology, p_max_iterations);
         *p_out_mesh = new cpgeo_mesh(owned_mesh(mesh)); });
 }

@@ -20,7 +20,7 @@ static void check_reconstruction(const TriangleMesh &p_mesh)
               p_mesh.m_vertices[fixed[fixed_point_index]]);
     }
     CHECK(snapshot.m_reference_nodes.size() == snapshot.m_control_mesh.m_vertices.size());
-    check_reference_mesh({snapshot.m_reference_nodes, snapshot.m_control_mesh.m_triangles});
+    check_reference_mesh({snapshot.m_reference_nodes, snapshot.m_control_mesh.m_topology});
     CHECK(signed_volume(view(p_mesh)) * signed_volume(view(snapshot.m_control_mesh)) > 0);
 }
 
@@ -32,6 +32,6 @@ int main()
     set_max_threads(2);
     auto mesh = waisted_mesh();
     check_reconstruction(mesh);
-    for (auto &triangle : mesh.m_triangles) std::swap(triangle[1], triangle[2]);
+    mesh.m_topology.reverse_winding();
     check_reconstruction(mesh);
 }

@@ -117,21 +117,24 @@ namespace cpgeo::detail
             Point3 m_tangent_v;
         };
 
-        /// Adapt an already triangulated reference mesh, preserving edges between fixed controls.
-        [[nodiscard]] TriangleMesh refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
-                                                         TriangleMesh p_mesh, std::size_t p_fixed) const;
+        /// Adapts a borrowed reference mesh in place, preserving edges between fixed controls.
+        /// @param[in] p_state Source surface used to evaluate physical geometry.
+        /// @param[in] p_options Target spacing and smoothing sweep count.
+        /// @param[in,out] p_mesh Reference coordinates and half-edge topology edited in place.
+        /// @param[in] p_fixed Number of protected leading reference vertices.
+        void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
+                                                         TriangleMesh &p_mesh, std::size_t p_fixed) const;
 
         /// Splits long edges and collapses short ones using their physical lengths.
         ///
         /// @param[in] p_source Source surface supplying the geometry and mapping for this
         ///     operation.
-        /// @param[in] p_reference_mesh Triangulated seed mesh in unit-sphere coordinates.
+        /// @param[in,out] p_reference_mesh Borrowed unit-sphere seed mesh edited in place.
         /// @param[in] p_seed_size Target edge length measured on the physical surface in model
         ///     units.
         /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
-        /// @return The updated reference mesh with its fixed seed prefix intact.
-        [[nodiscard]] TriangleMesh adapt_seed_density(const SurfaceState &p_source, TriangleMesh p_reference_mesh,
+        void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_mesh,
                                                       double p_seed_size, std::size_t p_fixed_count) const;
 
         /// Partitions a sweep into overlapping patches and divides each shared face allowance

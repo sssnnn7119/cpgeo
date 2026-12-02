@@ -316,8 +316,8 @@ namespace cpgeo::detail
                 nodes[vertex][2] = -nodes[vertex][2];
             }
         }
-        if (auto oriented = orient_reference_mesh(std::move(nodes), p_topology.triangles()))
-            return relax_hemisphere_charts(std::move(oriented->m_vertices), p_topology);
+        if (auto oriented = orient_reference_mesh(std::move(nodes), p_topology))
+            return relax_hemisphere_charts(std::move(*oriented), p_topology);
         return {};
     }
 
@@ -377,9 +377,9 @@ namespace cpgeo::detail
                                               step * (solved[vertex][axis] - coordinates[vertex][axis]);
                             candidate[vertex] = utils::lift_from_chart(point, frame);
                         }
-                    if (auto oriented = orient_reference_mesh(std::move(candidate), p_topology.triangles()))
+                    if (auto oriented = orient_reference_mesh(std::move(candidate), p_topology))
                     {
-                        p_nodes = std::move(oriented->m_vertices);
+                        p_nodes = std::move(*oriented);
                         break;
                     }
                 }
@@ -433,14 +433,14 @@ namespace cpgeo::detail
         return knots;
     }
 
-    std::optional<TriangleMesh> SurfaceBuilder::orient_reference_mesh(std::vector<Point3> p_knots,
-                                                                      const std::span<const Triangle> p_triangles)
+    std::optional<std::vector<Point3>> SurfaceBuilder::orient_reference_mesh(std::vector<Point3> p_knots,
+                                                                      const HalfEdgeMesh &p_topology)
     {
         if (p_knots.empty())
             return {};
         double area = 0;
         int sign = 0;
-        for (const auto &triangle : p_triangles)
+        for (const auto &triangle : p_topology.triangles())
         {
             const auto &first_point = p_knots[triangle[0]], &second_point = p_knots[triangle[1]],
                        &third_point = p_knots[triangle[2]];
@@ -473,10 +473,10 @@ namespace cpgeo::detail
         if (sign < 0)
             for (auto &reference_point : p_knots)
                 reference_point[0] = -reference_point[0];
-        return TriangleMesh{std::move(p_knots), {p_triangles.begin(), p_triangles.end()}};
+        return p_knots;
     }
 
-    TriangleMesh SurfaceBuilder::initialize_knots(const HalfEdgeMesh &p_topology)
+    std::vector<Point3> SurfaceBuilder::initialize_knots(const HalfEdgeMesh &p_topology)
     {
         const auto count = p_topology.vertex_count();
         std::vector<Index> seeds{count > 50 ? Index{50} : Index{0}, Index{0}, static_cast<Index>(count / 2)};
@@ -498,7 +498,7 @@ namespace cpgeo::detail
                 try
                 {
                     if (auto mesh = orient_reference_mesh(embed_overlapping_charts(*cut, p_topology),
-                                                          p_topology.triangles()))
+                                                          p_topology))
                         return std::move(*mesh);
                 }
                 catch (const NumericalError &)
@@ -507,7 +507,7 @@ namespace cpgeo::detail
                 }
             }
         }
-        if (auto mesh = orient_reference_mesh(embed_polar_disk(p_topology), p_topology.triangles()))
+        if (auto mesh = orient_reference_mesh(embed_polar_disk(p_topology), p_topology))
             return std::move(*mesh);
         throw NumericalError("Reference knots do not cover the unit sphere exactly once");
     }
@@ -556,19 +556,19 @@ namespace cpgeo::detail
     SurfaceState SurfaceBuilder::build(TriangleMesh p_mesh, const SurfaceOptions &p_options,
                                        SymmetryMap p_correspondence) const
     {
+        if (p_mesh.m_vertices.size() != p_mesh.m_topology.vertex_count())
+            throw std::invalid_argument("Control positions and topology vertex range differ");
         if (p_options.m_influence_count == 0 || p_options.m_influence_count >= p_mesh.m_vertices.size())
             throw std::invalid_argument("Influence count must be between one and the number of other knots");
         for (const auto &control_point : p_mesh.m_vertices)
             for (const double coordinate : control_point)
                 if (!std::isfinite(coordinate))
                     throw std::invalid_argument("Nonfinite control point");
-        const HalfEdgeMesh topology(p_mesh.m_vertices.size(), std::move(p_mesh.m_triangles));
-        validate_control_mesh(topology);
-        auto reference = initialize_knots(topology);
-        auto thresholds = compute_support_thresholds(reference.m_vertices, p_options.m_influence_count);
-        SupportIndex index(reference.m_vertices, thresholds);
-        p_mesh.m_triangles = std::move(reference.m_triangles);
-        return {{std::move(p_mesh), std::move(reference.m_vertices), std::move(thresholds),
+        validate_control_mesh(p_mesh.m_topology);
+        auto reference = initialize_knots(p_mesh.m_topology);
+        auto thresholds = compute_support_thresholds(reference, p_options.m_influence_count);
+        SupportIndex index(reference, thresholds);
+        return {{std::move(p_mesh), std::move(reference), std::move(thresholds),
                  std::move(p_correspondence), p_options},
                 std::move(index)};
     }

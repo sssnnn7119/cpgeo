@@ -38,6 +38,11 @@ namespace cpgeo
         /// @param[in] p_options Control influence count.
         explicit Surface(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
 
+        /// Takes ownership of an existing half-edge control mesh and builds its reference knots.
+        /// @param[in] p_control_mesh Owned physical mesh with established connectivity.
+        /// @param[in] p_options Surface construction options.
+        explicit Surface(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {});
+
         /// Releases the surface after its last concurrent operation has finished. Previously
         /// returned snapshots remain valid.
         ~Surface();
@@ -68,6 +73,10 @@ namespace cpgeo
         /// @param[in] p_control_mesh Closed genus-zero control mesh in physical space, with faces
         ///     indexing its vertices.
         void replace_control_mesh(MeshView p_control_mesh);
+
+        /// Publishes a replacement mesh by transferring its existing half-edge topology.
+        /// @param[in] p_control_mesh Owned replacement physical mesh.
+        void replace_control_mesh(TriangleMesh p_control_mesh);
 
         /// Evaluates physical positions and their fixed-chart UV derivatives through order.
         ///

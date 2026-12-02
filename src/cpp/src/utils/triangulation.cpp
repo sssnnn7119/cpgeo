@@ -1,6 +1,7 @@
 #include "utils/triangulation.h"
 #include "types/numerical_error.h"
 #include "utils/chart_derivatives.h"
+#include "utils/mesh_quality.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -83,7 +84,7 @@ namespace cpgeo::utils
         return swap_origin ? predicate <= 0 : predicate >= 0;
     }
 
-    std::vector<Triangle> triangulate_delaunay(const std::span<const Point2> p_point_input)
+    HalfEdgeMesh triangulate_delaunay(const std::span<const Point2> p_point_input)
     {
         if (p_point_input.size() < 3 || p_point_input.size() > std::numeric_limits<Index>::max() - 3)
             throw std::invalid_argument("Invalid planar site count");
@@ -101,37 +102,54 @@ namespace cpgeo::utils
                 coordinate /= scale;
         const Index site_count = static_cast<Index>(sites.size());
         sites.insert(sites.end(), {{-1e8, -1e8}, {1e8, -1e8}, {0, 1e8}});
-        std::vector<Triangle> faces{{site_count, site_count + 1, site_count + 2}};
+        HalfEdgeMesh topology(sites.size(), {{site_count, site_count + 1, site_count + 2}});
         for (Index site_index = 0; site_index < site_count; ++site_index)
         {
+            std::vector<Index> removed;
+            std::vector<char> inside(topology.triangles().size());
+            for (std::size_t face = 0; face < topology.triangles().size(); ++face)
+            {
+                const auto &triangle = topology.triangles()[face];
+                if (inside_circle(sites[triangle[0]], sites[triangle[1]], sites[triangle[2]], sites[site_index]))
+                {
+                    inside[face] = true;
+                    removed.push_back(static_cast<Index>(face));
+                }
+            }
             std::map<std::pair<Index, Index>, int> boundary;
-            std::erase_if(faces, [&](const Triangle &p_triangle) {
-                if (!inside_circle(sites[p_triangle[0]], sites[p_triangle[1]], sites[p_triangle[2]],
-                                   sites[site_index]))
-                    return false;
-                for (int corner_index = 0; corner_index < 3; ++corner_index)
-                    ++boundary[std::minmax(p_triangle[corner_index], p_triangle[(corner_index + 1) % 3])];
-                return true;
-            });
+            for (const Index face : removed)
+                for (Index corner = 0; corner < 3; ++corner)
+                {
+                    const Index edge = 3 * face + corner;
+                    const Index opposite = topology.twin(edge);
+                    if (opposite < 0 || !inside[opposite / 3])
+                        boundary[std::minmax(topology.origin(edge), topology.origin(topology.next(edge)))] = 1;
+                }
+            std::vector<Triangle> inserted;
             for (const auto &[edge, count] : boundary)
             {
-                if (count != 1)
-                    continue;
                 auto [edge_start, edge_end] = edge;
                 const auto sign = planar_determinant(sites[edge_start], sites[edge_end], sites[site_index]);
                 if (sign == 0)
                     continue;
                 if (sign < 0)
                     std::swap(edge_start, edge_end);
-                faces.push_back({edge_start, edge_end, site_index});
+                inserted.push_back({edge_start, edge_end, site_index});
             }
+            topology.replace_cavity(removed, inserted);
         }
-        std::erase_if(faces, [site_count](const Triangle &p_triangle) {
-            return *std::max_element(p_triangle.begin(), p_triangle.end()) >= site_count;
-        });
-        if (faces.empty())
+        std::vector<Index> outer_faces;
+        for (std::size_t face = 0; face < topology.triangles().size(); ++face)
+            if (*std::max_element(topology.triangles()[face].begin(), topology.triangles()[face].end()) >= site_count)
+                outer_faces.push_back(static_cast<Index>(face));
+        topology.replace_cavity(outer_faces, {});
+        if (topology.triangles().empty())
             throw std::invalid_argument("Collinear planar sites");
-        return faces;
+        std::vector<Index> numbering(sites.size(), HalfEdgeMesh::m_invalid);
+        std::iota(numbering.begin(), numbering.begin() + site_count, 0);
+        topology.remap_vertices(numbering, p_point_input.size());
+        topology.validate();
+        return topology;
     }
 
     static double determinant(const Point3 &p_first_point, const Point3 &p_second_point,
@@ -150,7 +168,7 @@ namespace cpgeo::utils
         return signed_determinant;
     }
 
-    std::vector<Triangle> triangulate_unit_sphere(const std::span<const Point3> p_points)
+    HalfEdgeMesh triangulate_unit_sphere(const std::span<const Point3> p_points)
     {
         if (p_points.size() < 4)
             throw std::invalid_argument("A spherical mesh needs four sites");
@@ -184,77 +202,42 @@ namespace cpgeo::utils
                      squared,
                  determinant(sphere_point, pole, tangent_axis) / squared});
         }
-        auto faces = triangulate_delaunay(projected_sites);
-        const HalfEdgeMesh disk(projected_sites.size(), faces);
-        const auto loops = disk.boundary_loops();
+        auto topology = triangulate_delaunay(projected_sites);
+        const auto loops = topology.boundary_loops();
         if (loops.size() != 1)
             throw NumericalError("Invalid stereographic hull");
         const auto &loop = loops.front();
+        std::vector<Triangle> pole_faces;
         for (std::size_t boundary_index = 0; boundary_index < loop.size(); ++boundary_index)
-            faces.push_back({loop[boundary_index], loop[(boundary_index + 1) % loop.size()],
-                             static_cast<Index>(projected_sites.size())});
-        for (auto &triangle : faces)
-        {
-            const auto sign =
-                determinant(p_points[triangle[0]], p_points[triangle[1]], p_points[triangle[2]]);
-            if (sign == 0)
+            pole_faces.push_back({loop[(boundary_index + 1) % loop.size()], loop[boundary_index],
+                                  static_cast<Index>(projected_sites.size())});
+        topology.append_faces(pole_faces, p_points.size());
+        const auto first_triangle = topology.triangles().front();
+        if (determinant(p_points[first_triangle[0]], p_points[first_triangle[1]], p_points[first_triangle[2]]) < 0.)
+            topology.reverse_winding();
+        for (const auto &triangle : topology.triangles())
+            if (!(determinant(p_points[triangle[0]], p_points[triangle[1]], p_points[triangle[2]]) > 0.))
                 throw NumericalError("Degenerate spherical face");
-            if (sign < 0)
-                std::swap(triangle[0], triangle[1]);
-        }
-        const HalfEdgeMesh closed(p_points.size(), faces);
-        if (!closed.boundary_loops().empty() || faces.size() != 2 * p_points.size() - 4)
+        if (!topology.boundary_loops().empty() || topology.triangles().size() != 2 * p_points.size() - 4)
             throw NumericalError("Reference sites do not triangulate the sphere");
-        return faces;
+        return topology;
     }
 
-    // Negative largest angle, in radians, increases with triangle quality.
-    static double quality(const Point3 &p_first_point, const Point3 &p_second_point,
-                          const Point3 &p_third_point)
-    {
-        const auto length = [](const Point3 &p_first_endpoint, const Point3 &p_second_endpoint) {
-            return std::hypot(p_first_endpoint[0] - p_second_endpoint[0],
-                              p_first_endpoint[1] - p_second_endpoint[1],
-                              p_first_endpoint[2] - p_second_endpoint[2]);
-        };
-        std::array<double, 3> sides{length(p_first_point, p_second_point),
-                                    length(p_second_point, p_third_point),
-                                    length(p_third_point, p_first_point)};
-        std::sort(sides.begin(), sides.end());
-        if (sides[0] * sides[1] < 1e-12)
-            return -std::acos(-1.);
-        return -std::acos(std::clamp((sides[0] * sides[0] + sides[1] * sides[1] - sides[2] * sides[2]) /
-                                         (2 * sides[0] * sides[1]),
-                                     -1., 1.));
-    }
-
-    static Point3 normal(const Point3 &p_first_point, const Point3 &p_second_point,
-                         const Point3 &p_third_point)
-    {
-        Point3 result{};
-        for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
-        {
-            const int next_axis = (coordinate_axis + 1) % 3, remaining_axis = (coordinate_axis + 2) % 3;
-            result[coordinate_axis] = (p_second_point[next_axis] - p_first_point[next_axis]) *
-                                          (p_third_point[remaining_axis] - p_first_point[remaining_axis]) -
-                                      (p_second_point[remaining_axis] - p_first_point[remaining_axis]) *
-                                          (p_third_point[next_axis] - p_first_point[next_axis]);
-        }
-        const auto norm = std::hypot(result[0], result[1], result[2]);
-        if (norm > 0)
-            for (auto &normal_component : result)
-                normal_component /= norm;
-        return result;
-    }
-
-    HalfEdgeMesh optimize_edge_flips(const std::span<const Point3> p_positions, HalfEdgeMesh p_mesh,
+    void optimize_edge_flips(const std::span<const Point3> p_positions, HalfEdgeMesh &p_mesh,
                                      const std::size_t p_limit,
                                      const std::span<const Point3> p_reference_points,
-                                     const std::size_t p_fixed)
+                                     const std::size_t p_fixed,
+                                     const MeshQualityOptions &p_quality)
     {
         if (p_positions.size() != p_mesh.vertex_count() ||
             (!p_reference_points.empty() && p_positions.size() != p_reference_points.size()))
             throw std::invalid_argument("Edge flip geometry size mismatch");
+        if (!std::isfinite(p_quality.m_minimum_angle) || p_quality.m_minimum_angle < 0. ||
+            p_quality.m_minimum_angle >= std::acos(-1.) / 3. ||
+            !std::isfinite(p_quality.m_normal_cosine) || p_quality.m_normal_cosine < -1. ||
+            p_quality.m_normal_cosine > 1. || !std::isfinite(p_quality.m_target_edge_length) ||
+            p_quality.m_target_edge_length < 0.)
+            throw std::invalid_argument("Invalid mesh quality targets");
         for (std::size_t pass = 0; pass < p_limit; ++pass)
         {
             bool changed = false;
@@ -276,55 +259,43 @@ namespace cpgeo::utils
                                                                 p_reference_points[first_opposite_vertex],
                                                                 p_reference_points[edge_start]) <= 1e-14))
                     continue;
-                const auto before_first_normal = normal(p_positions[edge_start], p_positions[edge_end],
-                                                        p_positions[first_opposite_vertex]),
-                           before_second_normal = normal(p_positions[edge_end], p_positions[edge_start],
-                                                         p_positions[second_opposite_vertex]);
-                const auto after_destination_normal =
-                               normal(p_positions[first_opposite_vertex], p_positions[second_opposite_vertex],
-                                      p_positions[edge_end]),
-                           after_origin_normal =
-                               normal(p_positions[second_opposite_vertex], p_positions[first_opposite_vertex],
-                                      p_positions[edge_start]);
-                if (std::inner_product(after_origin_normal.begin(), after_origin_normal.end(),
-                                       after_destination_normal.begin(), 0.) < .2)
+                const Triangle first_original{edge_start, edge_end, first_opposite_vertex};
+                const Triangle second_original{edge_end, edge_start, second_opposite_vertex};
+                const Triangle first_candidate{first_opposite_vertex, second_opposite_vertex, edge_end};
+                const Triangle second_candidate{second_opposite_vertex, first_opposite_vertex, edge_start};
+                double previous_cost = triangle_quality_cost(p_positions, first_original, p_quality) +
+                                       triangle_quality_cost(p_positions, second_original, p_quality) +
+                                       normal_difference_cost(p_positions, first_original, second_original, p_quality);
+                double candidate_cost = triangle_quality_cost(p_positions, first_candidate, p_quality) +
+                                        triangle_quality_cost(p_positions, second_candidate, p_quality) +
+                                        normal_difference_cost(p_positions, first_candidate, second_candidate, p_quality);
+                if (!std::isfinite(candidate_cost))
                     continue;
-                const auto compatible = [&](Index p_edge, const Point3 &p_before, const Point3 &p_after) {
-                    const auto twin = p_mesh.twin(p_edge);
-                    if (twin < 0)
-                        return true;
-                    const auto &neighbor_triangle = p_mesh.triangles()[twin / 3];
-                    const auto adjoining =
-                        normal(p_positions[neighbor_triangle[0]], p_positions[neighbor_triangle[1]],
-                               p_positions[neighbor_triangle[2]]);
-                    const auto previous =
-                        std::inner_product(p_before.begin(), p_before.end(), adjoining.begin(), 0.);
-                    const auto next =
-                        std::inner_product(p_after.begin(), p_after.end(), adjoining.begin(), 0.);
-                    return next >= .2 && next >= previous - .05;
-                };
-                if (!compatible(p_mesh.next(half_edge_index), before_first_normal,
-                                after_destination_normal) ||
-                    !compatible(p_mesh.next(p_mesh.next(half_edge_index)), before_first_normal,
-                                after_origin_normal) ||
-                    !compatible(p_mesh.next(opposite), before_second_normal, after_origin_normal) ||
-                    !compatible(p_mesh.next(p_mesh.next(opposite)), before_second_normal,
-                                after_destination_normal))
-                    continue;
-                if (std::min(quality(p_positions[first_opposite_vertex], p_positions[second_opposite_vertex],
-                                     p_positions[edge_end]),
-                             quality(p_positions[second_opposite_vertex], p_positions[first_opposite_vertex],
-                                     p_positions[edge_start])) >
-                    std::min(quality(p_positions[edge_start], p_positions[edge_end],
-                                     p_positions[first_opposite_vertex]),
-                             quality(p_positions[edge_end], p_positions[edge_start],
-                                     p_positions[second_opposite_vertex])) +
-                        1e-6)
+                const std::array<Index, 4> perimeter_edges{
+                    p_mesh.next(half_edge_index), p_mesh.next(p_mesh.next(half_edge_index)),
+                    p_mesh.next(opposite), p_mesh.next(p_mesh.next(opposite))};
+                for (const Index perimeter_edge : perimeter_edges)
+                {
+                    const Index neighbor_edge = p_mesh.twin(perimeter_edge);
+                    if (neighbor_edge < 0)
+                        continue;
+                    const auto &neighbor = p_mesh.triangles()[neighbor_edge / 3];
+                    const auto &original = p_mesh.triangles()[perimeter_edge / 3];
+                    const Index first_vertex = p_mesh.origin(perimeter_edge);
+                    const Index second_vertex = p_mesh.origin(p_mesh.next(perimeter_edge));
+                    const bool belongs_to_first =
+                        std::ranges::find(first_candidate, first_vertex) != first_candidate.end() &&
+                        std::ranges::find(first_candidate, second_vertex) != first_candidate.end();
+                    const auto &candidate = belongs_to_first ? first_candidate : second_candidate;
+                    previous_cost += normal_difference_cost(p_positions, original, neighbor, p_quality);
+                    candidate_cost += normal_difference_cost(p_positions, candidate, neighbor, p_quality);
+                }
+                if (std::isfinite(previous_cost) && candidate_cost < previous_cost -
+                        1e-10 * std::max(1., std::abs(previous_cost)))
                     changed |= p_mesh.flip_edge(half_edge_index);
             }
             if (!changed)
                 break;
         }
-        return p_mesh;
     }
 } // namespace cpgeo::utils

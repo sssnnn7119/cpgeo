@@ -13,9 +13,9 @@ static void check_construction(const TriangleMesh &p_mesh)
     Surface surface(view(p_mesh), {.m_influence_count = 8});
     const auto before = surface.snapshot();
     CHECK(before.m_control_mesh.m_vertices == p_mesh.m_vertices);
-    CHECK(before.m_control_mesh.m_triangles == p_mesh.m_triangles);
+    CHECK(std::ranges::equal(before.m_control_mesh.m_topology.triangles(), p_mesh.m_topology.triangles()));
     CHECK(before.m_reference_nodes.size() == p_mesh.m_vertices.size());
-    check_reference_mesh({before.m_reference_nodes, before.m_control_mesh.m_triangles});
+    check_reference_mesh({before.m_reference_nodes, before.m_control_mesh.m_topology});
     CHECK(signed_volume(view(p_mesh)) * signed_volume(view(before.m_control_mesh)) > 0);
     CHECK(before.m_thresholds.size() == before.m_reference_nodes.size());
     for (std::size_t node_index = 0; node_index < before.m_reference_nodes.size(); ++node_index) {
@@ -39,13 +39,13 @@ static void check_construction(const TriangleMesh &p_mesh)
     CHECK(moved.m_control_mesh.m_vertices == controls && before.m_control_mesh.m_vertices == p_mesh.m_vertices);
     CHECK(moved.m_reference_nodes == before.m_reference_nodes && moved.m_thresholds == before.m_thresholds);
     auto open = p_mesh;
-    open.m_triangles.pop_back();
+    open.m_topology.replace_cavity(std::array<Index, 1>{static_cast<Index>(open.m_topology.triangles().size() - 1)}, {});
     try {
         surface.replace_control_mesh(view(open));
         CHECK(false);
     } catch (const std::invalid_argument &) {}
     const auto after = surface.snapshot();
-    CHECK(after.m_control_mesh.m_vertices == controls && after.m_control_mesh.m_triangles == moved.m_control_mesh.m_triangles);
+    CHECK(after.m_control_mesh.m_vertices == controls && std::ranges::equal(after.m_control_mesh.m_topology.triangles(), moved.m_control_mesh.m_topology.triangles()));
     CHECK(after.m_reference_nodes == moved.m_reference_nodes && after.m_thresholds == moved.m_thresholds);
 }
 
@@ -57,6 +57,6 @@ int main()
     set_max_threads(1);
     auto mesh = waisted_mesh();
     check_construction(mesh);
-    for (auto &triangle : mesh.m_triangles) std::swap(triangle[1], triangle[2]);
+    mesh.m_topology.reverse_winding();
     check_construction(mesh);
 }

@@ -401,22 +401,21 @@ namespace cpgeo::detail
         } while (edge != first);
     }
 
-    TriangleMesh SurfaceReconstructor::adapt_seed_density(const SurfaceState &p_state, TriangleMesh p_mesh,
+    void SurfaceReconstructor::adapt_seed_density(const SurfaceState &p_state, TriangleMesh &p_mesh,
                                                           double p_size, std::size_t p_fixed) const
     {
         using Edge = std::pair<Index, Index>;
         for (int splits = 0;;)
         {
             const auto physical_points = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
-            const auto topology = utils::optimize_edge_flips(
-                physical_points, HalfEdgeMesh(physical_points.size(), p_mesh.m_triangles), 100, p_mesh.m_vertices,
-                p_fixed);
-            p_mesh.m_triangles.assign(topology.triangles().begin(), topology.triangles().end());
+            auto &topology = p_mesh.m_topology;
+            utils::optimize_edge_flips(physical_points, topology, 100, p_mesh.m_vertices,
+                                       p_fixed, {.m_target_edge_length = p_size});
             if (splits == 10)
                 break;
             using Candidate = std::tuple<double, Index, Index>;
             std::vector<Candidate> candidates;
-            for (const auto &face : p_mesh.m_triangles)
+            for (const auto &face : p_mesh.m_topology.triangles())
                 for (int corner_index = 0; corner_index < 3; ++corner_index)
                 {
                     const auto edge_start = face[corner_index], edge_end = face[(corner_index + 1) % 3];
@@ -469,7 +468,7 @@ namespace cpgeo::detail
                                 common += neighbors.contains(p_neighbor_vertex);
                                 ++degree;
                             }
-                            const auto &triangle = p_mesh.m_triangles[p_incident_face];
+                            const auto &triangle = p_mesh.m_topology.triangles()[p_incident_face];
                             if (std::find(triangle.begin(), triangle.end(), edge_start) != triangle.end() &&
                                 std::find(triangle.begin(), triangle.end(), edge_end) != triangle.end())
                                 return;
@@ -499,31 +498,9 @@ namespace cpgeo::detail
             if (!changed)
                 break;
             splits += !midpoints.empty();
-            std::vector<Triangle> faces;
-            for (auto triangle : p_mesh.m_triangles)
-            {
-                bool split = false;
-                for (int corner_index = 0; corner_index < 3; ++corner_index)
-                {
-                    const Index edge_start = triangle[corner_index],
-                                edge_end = triangle[(corner_index + 1) % 3],
-                                opposite_vertex = triangle[(corner_index + 2) % 3];
-                    const auto midpoint_entry = midpoints.find(std::minmax(edge_start, edge_end));
-                    if (midpoint_entry == midpoints.end())
-                        continue;
-                    faces.push_back({edge_start, midpoint_entry->second, opposite_vertex});
-                    faces.push_back({midpoint_entry->second, edge_end, opposite_vertex});
-                    split = true;
-                    break;
-                }
-                if (split)
-                    continue;
-                for (auto &vertex_index : triangle)
-                    if (collapse[vertex_index] >= 0)
-                        vertex_index = collapse[vertex_index];
-                if (triangle[0] != triangle[1] && triangle[1] != triangle[2] && triangle[0] != triangle[2])
-                    faces.push_back(triangle);
-            }
+            std::vector<std::array<Index, 3>> edge_splits;
+            for (const auto &[edge, midpoint] : midpoints)
+                edge_splits.push_back({edge.first, edge.second, midpoint});
             std::vector<Index> next(p_mesh.m_vertices.size());
             Index kept = 0;
             for (std::size_t vertex_index = 0; vertex_index < p_mesh.m_vertices.size(); ++vertex_index)
@@ -533,12 +510,9 @@ namespace cpgeo::detail
                     p_mesh.m_vertices[kept++] = p_mesh.m_vertices[vertex_index];
                 }
             p_mesh.m_vertices.resize(kept);
-            for (auto &triangle : faces)
-                for (auto &vertex_index : triangle)
-                    vertex_index = next[vertex_index];
-            p_mesh.m_triangles = std::move(faces);
+            topology.remesh_edges(edge_splits, collapse, next, p_mesh.m_vertices.size());
         }
-        return p_mesh;
+
     }
 
     std::vector<SurfaceReconstructor::SmoothingPatch> SurfaceReconstructor::build_smoothing_patches(std::span<const Point3> p_points,
@@ -909,27 +883,28 @@ namespace cpgeo::detail
             throw std::invalid_argument("Invalid sampling options or fixed prefix");
         // The control knots already have a valid spherical triangulation. Reuse it
         // to avoid projecting clustered knots to an ill-conditioned planar mesh.
-        auto faces = use_control_mesh ? p_state.m_geometry.m_control_mesh.m_triangles
-                                      : utils::triangulate_unit_sphere(p_seeds);
-        return refine_reference_mesh(p_state, p_options,
-                                     {{p_seeds.begin(), p_seeds.end()}, std::move(faces)}, p_fixed);
+        auto topology = use_control_mesh ? p_state.m_geometry.m_control_mesh.m_topology
+                                         : utils::triangulate_unit_sphere(p_seeds);
+        TriangleMesh mesh{{p_seeds.begin(), p_seeds.end()}, std::move(topology)};
+        refine_reference_mesh(p_state, p_options, mesh, p_fixed);
+        return mesh;
     }
 
-    TriangleMesh SurfaceReconstructor::refine_reference_mesh(const SurfaceState &p_state,
+    void SurfaceReconstructor::refine_reference_mesh(const SurfaceState &p_state,
                                                              const SamplingOptions &p_options,
-                                                             TriangleMesh p_mesh, std::size_t p_fixed) const
+                                                             TriangleMesh &p_mesh, std::size_t p_fixed) const
     {
-        p_mesh = adapt_seed_density(p_state, std::move(p_mesh), p_options.m_seed_size, p_fixed);
+        adapt_seed_density(p_state, p_mesh, p_options.m_seed_size, p_fixed);
         for (std::size_t sweep_index = 0; sweep_index < p_options.m_smoothing_sweeps; ++sweep_index)
         {
-            HalfEdgeMesh topology(p_mesh.m_vertices.size(), p_mesh.m_triangles);
+            auto &topology = p_mesh.m_topology;
             const auto patches = build_smoothing_patches(p_mesh.m_vertices, topology, p_fixed);
             p_mesh.m_vertices = run_patch_sweep(p_state, patches, std::move(p_mesh.m_vertices));
             const auto positions = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
-            topology = utils::optimize_edge_flips(positions, std::move(topology), 10000, p_mesh.m_vertices, p_fixed);
-            p_mesh.m_triangles.assign(topology.triangles().begin(), topology.triangles().end());
+            utils::optimize_edge_flips(positions, topology, 10000, p_mesh.m_vertices, p_fixed,
+                                                   {.m_target_edge_length = p_options.m_seed_size});
         }
-        return p_mesh;
+
     }
 
     TriangleMesh SurfaceReconstructor::sample_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
@@ -1046,11 +1021,10 @@ namespace cpgeo::detail
                 throw std::invalid_argument("Invalid sampling options");
             // A spherical Delaunay diagonal may cut across a pinned planar triangle.
             // Preserve its connectivity as well as its three physical control positions.
-            auto faces = p_state.m_geometry.m_control_mesh.m_triangles;
-            for (auto &face : faces)
-                for (auto &index : face)
-                    index = order[index];
-            mesh = refine_reference_mesh(p_state, p_options.m_sampling, {std::move(seeds), std::move(faces)}, anchors.size());
+            auto topology = p_state.m_geometry.m_control_mesh.m_topology;
+            topology.remap_vertices(order, order.size());
+            mesh = TriangleMesh{std::move(seeds), std::move(topology)};
+            refine_reference_mesh(p_state, p_options.m_sampling, mesh, anchors.size());
             mesh.m_vertices = m_mapper.evaluate_reference(p_state, mesh.m_vertices).m_positions;
         }
         const auto targets = mesh.m_vertices;

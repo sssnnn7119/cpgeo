@@ -24,7 +24,7 @@ namespace cpgeo
         /// @param[in] p_control_mesh Closed genus-zero control mesh in physical space, with faces
         ///     indexing its vertices.
         /// @param[in] p_options Control influence count.
-        Impl(MeshView p_control_mesh, const SurfaceOptions &p_options);
+        Impl(TriangleMesh p_control_mesh, const SurfaceOptions &p_options);
 
         /// Publishes the rebuilt candidate and its correspondence together. The caller must
         /// hold the writer lock.

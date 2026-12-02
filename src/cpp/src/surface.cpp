@@ -6,7 +6,11 @@
 namespace cpgeo
 {
     Surface::Surface(const MeshView p_mesh, const SurfaceOptions &p_options)
-        : m_impl(std::make_unique<Impl>(p_mesh, p_options))
+        : Surface(TriangleMesh{{p_mesh.m_vertices.begin(), p_mesh.m_vertices.end()}, p_mesh.m_topology}, p_options)
+    {
+    }
+    Surface::Surface(TriangleMesh p_mesh, const SurfaceOptions &p_options)
+        : m_impl(std::make_unique<Impl>(std::move(p_mesh), p_options))
     {
     }
     Surface::~Surface() = default;
@@ -32,10 +36,13 @@ namespace cpgeo
 
     void Surface::replace_control_mesh(const MeshView p_mesh)
     {
+        replace_control_mesh(TriangleMesh{{p_mesh.m_vertices.begin(), p_mesh.m_vertices.end()}, p_mesh.m_topology});
+    }
+
+    void Surface::replace_control_mesh(TriangleMesh p_mesh)
+    {
         const std::unique_lock lock(m_impl->m_state_mutex);
-        m_impl->m_state = m_impl->m_builder.build(
-            {{p_mesh.m_vertices.begin(), p_mesh.m_vertices.end()}, {p_mesh.m_triangles.begin(), p_mesh.m_triangles.end()}},
-            m_impl->m_state.m_geometry.m_options);
+        m_impl->m_state = m_impl->m_builder.build(std::move(p_mesh), m_impl->m_state.m_geometry.m_options);
     }
 
     EvaluationResult Surface::evaluate_reference(const std::span<const Point3> p_points,
