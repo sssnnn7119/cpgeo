@@ -45,6 +45,15 @@ class Mesh(ctypes.Structure):
         ("triangles", Indices),
     ]
 
+    @classmethod
+    def from_arrays(cls, vertices, triangles):
+        """Build a borrowed mesh and keep its contiguous input arrays alive for the native call."""
+        points = array(vertices, 3)
+        faces = array(triangles, 3, integer=True)
+        mesh = cls(len(points), array_data_pointer(points), len(faces), array_data_pointer(faces))
+        mesh._buffers = (points, faces)
+        return mesh
+
 
 class SymmetryMap(ctypes.Structure):
     _fields_ = [("relation_count", Size), ("relations", Indices), ("transform_count", Size),
@@ -375,6 +384,14 @@ def unpack_map(mapping):
             copy(mapping.transforms, (mapping.transform_count, 4, 4)), mapping.fixed_count)
 
 
+def _fixed_indices(values):
+    """Return a contiguous vector of nonnegative control indices for a native call."""
+    indices = array([] if values is None else values, integer=True)
+    if indices.ndim != 1:
+        raise ValueError("Expected one-dimensional fixed control indices")
+    return indices
+
+
 def _order(order):
     if order not in (0, 1, 2):
         raise ValueError("Derivative order must be 0, 1 or 2")
@@ -397,9 +414,7 @@ def surface_create(
     control_points: numpy.ndarray, triangles: numpy.ndarray, influence_count: int = 20
 ) -> Handle:
     """Create a surface from physical control points and their oriented triangles."""
-    points = array(control_points, 3)
-    faces = array(triangles, 3, integer=True)
-    mesh = Mesh(len(points), array_data_pointer(points), len(faces), array_data_pointer(faces))
+    mesh = Mesh.from_arrays(control_points, triangles)
     options = SurfaceOptions(size(influence_count))
     handle = Handle()
     _native_library.cpgeo_surface_create(ctypes.byref(mesh), ctypes.byref(options), ctypes.byref(handle))
@@ -441,9 +456,7 @@ def surface_replace_control_mesh(
     handle: Handle, control_points: numpy.ndarray, triangles: numpy.ndarray
 ) -> None:
     """Replace the control mesh and rebuild its reference parameterization."""
-    points = array(control_points, 3)
-    faces = array(triangles, 3, integer=True)
-    mesh = Mesh(len(points), array_data_pointer(points), len(faces), array_data_pointer(faces))
+    mesh = Mesh.from_arrays(control_points, triangles)
     _native_library.cpgeo_surface_replace_control_mesh(handle, ctypes.byref(mesh))
 
 
@@ -555,9 +568,7 @@ def optimize_mesh_edges(
     vertices: numpy.ndarray, faces: numpy.ndarray, max_iterations: int = 100
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     """Improve physical triangle angles while preserving vertex order."""
-    points = array(vertices, 3)
-    triangles = array(faces, 3, integer=True)
-    source = Mesh(len(points), array_data_pointer(points), len(triangles), array_data_pointer(triangles))
+    source = Mesh.from_arrays(vertices, faces)
     result = Pointer(Mesh)()
     _native_library.cpgeo_optimize_mesh_edges(
         ctypes.byref(source), size(max_iterations), ctypes.byref(result)
@@ -618,11 +629,7 @@ def surface_reconstruct(
     fixed_control_indices: numpy.ndarray | None = None,
 ) -> numpy.ndarray:
     """Rebuild the surface and return the new indices of the prescribed fixed controls."""
-    fixed = array(
-        [] if fixed_control_indices is None else fixed_control_indices, integer=True
-    )
-    if fixed.ndim != 1:
-        raise ValueError("Expected one-dimensional fixed control indices")
+    fixed = _fixed_indices(fixed_control_indices)
     indices = numpy.empty_like(fixed)
     options = Reconstruction(
         Sampling(seed_size, size(smoothing_sweeps)),
@@ -696,9 +703,7 @@ def surface_symmetry(handle, generators, spacing, fixed_indices, replicate_prima
     generators = array(generators)
     if generators.ndim != 3 or generators.shape[1:] != (4, 4) or len(generators) == 0:
         raise ValueError("Expected (N,4,4) homogeneous symmetry generators")
-    fixed = array([] if fixed_indices is None else fixed_indices, integer=True)
-    if fixed.ndim != 1:
-        raise ValueError("Expected one-dimensional fixed control indices")
+    fixed = _fixed_indices(fixed_indices)
     direction = array(primary_direction)
     if direction.shape != (3,):
         raise ValueError("Expected a three-component primary direction")

@@ -2,6 +2,8 @@
 #include "half_edge_mesh.h"
 
 #include <stdexcept>
+#include <algorithm>
+#include <future>
 
 using cpgeo::Index;
 using cpgeo::Triangle;
@@ -56,10 +58,79 @@ static void check_invalid(const std::vector<Triangle> &p_faces)
     CHECK(false);
 }
 
+/// Verifies batched edits, vertex relabeling and stable read-only sharing.
+static void check_mesh_edits()
+{
+    HalfEdgeMesh staged;
+    staged.append_faces({}, 5);
+    staged.append_faces(std::array<Triangle, 1>{{{0, 1, 2}}});
+    staged.append_faces(std::array<Triangle, 1>{{{0, 2, 3}}});
+    staged.validate();
+    check_topology(staged);
+    CHECK(staged.outgoing(4) == HalfEdgeMesh::m_invalid);
+
+    staged.replace_faces(std::array<Index, 2>{0, 1},
+                         std::array<Triangle, 2>{{{0, 1, 3}, {1, 2, 3}}});
+    check_topology(staged);
+    staged.replace_cavity(std::array<Index, 1>{1}, {});
+    CHECK(staged.triangles().size() == 1);
+    check_topology(staged);
+    staged.append_faces(std::array<Triangle, 1>{{{1, 2, 3}}});
+    staged.validate();
+    const auto before_reversal = staged;
+    staged.reverse_winding();
+    check_topology(staged);
+    staged.reverse_winding();
+    CHECK(std::ranges::equal(staged.triangles(), before_reversal.triangles()));
+    const std::array<Index, 5> permutation{3, 2, 1, 0, -1};
+    staged.remap_vertices(permutation, 4);
+    check_topology(staged);
+    CHECK(staged.triangles()[0] == Triangle({3, 2, 0}));
+
+    // A staged cut may have disconnected fans until the surrounding network is joined.
+    HalfEdgeMesh incomplete;
+    incomplete.append_faces(std::array<Triangle, 2>{{{0, 1, 2}, {0, 3, 4}}}, 5);
+    incomplete.remap_vertices(std::array<Index, 5>{4, 3, 2, 1, 0}, 5);
+    bool invalid_fan = false;
+    try { incomplete.validate(); }
+    catch (const std::invalid_argument &) { invalid_fan = true; }
+    CHECK(invalid_fan);
+    incomplete.replace_cavity(std::array<Index, 1>{1}, {});
+    check_topology(incomplete);
+
+    HalfEdgeMesh split(3, {{0, 1, 2}});
+    split.remesh_edges(std::array<std::array<Index, 3>, 1>{{{0, 1, 3}}},
+                       std::array<Index, 3>{-1, -1, -1}, std::array<Index, 4>{0, 1, 2, 3}, 4);
+    CHECK(split.triangles().size() == 2);
+    check_topology(split);
+    split.remesh_edges({}, std::array<Index, 4>{-1, -1, -1, 0},
+                       std::array<Index, 4>{0, 1, 2, -1}, 3);
+    CHECK(split.triangles().size() == 1 && split.triangles()[0] == Triangle({0, 1, 2}));
+    check_topology(split);
+
+    const auto saved = split;
+    bool invalid_edit = false;
+    try { split.replace_faces(std::array<Index, 1>{0}, std::array<Triangle, 1>{{{0, 1, 7}}}); }
+    catch (const std::invalid_argument &) { invalid_edit = true; }
+    CHECK(invalid_edit && std::ranges::equal(saved.triangles(), split.triangles()));
+    invalid_edit = false;
+    try { split.remesh_edges({}, {}, {}, 3); }
+    catch (const std::invalid_argument &) { invalid_edit = true; }
+    CHECK(invalid_edit && std::ranges::equal(saved.triangles(), split.triangles()));
+
+    staged.validate();
+    std::vector<std::future<void>> readers;
+    for (std::size_t reader_index = 0; reader_index < 4; ++reader_index)
+        readers.push_back(std::async(std::launch::async, [&staged] { check_topology(staged); }));
+    for (auto &reader : readers)
+        reader.get();
+}
+
 /// Checks closed and open fans, boundary cycles, local flips, and topology validation.
 /// @return Zero when all acceptance checks pass.
 int main()
 {
+    check_mesh_edits();
     const HalfEdgeMesh empty(0, {});
     CHECK(empty.boundary_loops().empty());
 

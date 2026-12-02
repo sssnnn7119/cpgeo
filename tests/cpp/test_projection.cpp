@@ -1,4 +1,4 @@
-#include "surface.h"
+#include "utils/surface_functions.h"
 #include "check.h"
 #include <cmath>
 #include <stdexcept>

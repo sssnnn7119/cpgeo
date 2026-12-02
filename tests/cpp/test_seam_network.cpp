@@ -31,26 +31,26 @@ static void check_interior_dent()
             retained_controls[source - mesh.m_vertices.begin()] = true;
         }
     std::vector<Triangle> retained_triangles;
-    std::vector<char> retained_faces(mesh.m_triangles.size());
-    for (std::size_t face_index = 0; face_index < mesh.m_triangles.size(); ++face_index)
+    std::vector<char> retained_faces(mesh.m_topology.triangles().size());
+    for (std::size_t face_index = 0; face_index < mesh.m_topology.triangles().size(); ++face_index)
     {
         retained_faces[face_index] =
-            std::ranges::all_of(mesh.m_triangles[face_index], [&](const Index p_vertex_index) {
+            std::ranges::all_of(mesh.m_topology.triangles()[face_index], [&](const Index p_vertex_index) {
                 return retained_controls[p_vertex_index];
             });
         if (retained_faces[face_index])
-            retained_triangles.push_back(mesh.m_triangles[face_index]);
-        if (std::ranges::find(mesh.m_triangles[face_index], dent_vertex) !=
-            mesh.m_triangles[face_index].end())
+            retained_triangles.push_back(mesh.m_topology.triangles()[face_index]);
+        if (std::ranges::find(mesh.m_topology.triangles()[face_index], dent_vertex) !=
+            mesh.m_topology.triangles()[face_index].end())
             CHECK(retained_faces[face_index]);
     }
     const HalfEdgeMesh topology(mesh.m_vertices.size(), retained_triangles);
     CHECK(topology.boundary_loops().size() == 1);
-    const HalfEdgeMesh source_topology(mesh.m_vertices.size(), mesh.m_triangles);
-    std::vector<char> reachable(mesh.m_triangles.size());
+    const auto &source_topology = mesh.m_topology;
+    std::vector<char> reachable(mesh.m_topology.triangles().size());
     std::vector<Index> frontier;
-    for (std::size_t face_index = 0; face_index < mesh.m_triangles.size(); ++face_index)
-        if (std::ranges::any_of(mesh.m_triangles[face_index], [&](const Index p_vertex_index) {
+    for (std::size_t face_index = 0; face_index < mesh.m_topology.triangles().size(); ++face_index)
+        if (std::ranges::any_of(mesh.m_topology.triangles()[face_index], [&](const Index p_vertex_index) {
                 return clearance[p_vertex_index] <= 1e-9;
             }))
         {
@@ -68,7 +68,7 @@ static void check_interior_dent()
                 frontier.push_back(neighbor_face);
             }
         }
-    for (std::size_t face_index = 0; face_index < mesh.m_triangles.size(); ++face_index)
+    for (std::size_t face_index = 0; face_index < mesh.m_topology.triangles().size(); ++face_index)
         CHECK(retained_faces[face_index] || reachable[face_index]);
     for (const auto &position : mesh.m_vertices)
         CHECK(std::isfinite(position[0]));
@@ -99,17 +99,15 @@ static void check_multiway_junction(const std::size_t p_port_count)
     {
         const Index current = static_cast<Index>(sector_index);
         const Index following = static_cast<Index>((sector_index + 1) % sector_count);
-        mesh.m_triangles.push_back({bottom_pole, following, current});
+        mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{bottom_pole, following, current}}, mesh.m_vertices.size());
         const Index top_offset = static_cast<Index>((ring_count - 1) * sector_count);
-        mesh.m_triangles.push_back({top_pole, top_offset + current, top_offset + following});
+        mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{top_pole, top_offset + current, top_offset + following}}, mesh.m_vertices.size());
         for (std::size_t ring_index = 0; ring_index + 1 < ring_count; ++ring_index)
         {
             const Index lower_offset = static_cast<Index>(ring_index * sector_count);
             const Index upper_offset = static_cast<Index>((ring_index + 1) * sector_count);
-            mesh.m_triangles.push_back(
-                {lower_offset + current, lower_offset + following, upper_offset + following});
-            mesh.m_triangles.push_back(
-                {lower_offset + current, upper_offset + following, upper_offset + current});
+            mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{lower_offset + current, lower_offset + following, upper_offset + following}}, mesh.m_vertices.size());
+            mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{lower_offset + current, upper_offset + following, upper_offset + current}}, mesh.m_vertices.size());
         }
     }
     SurfaceSnapshot snapshot;
@@ -131,12 +129,12 @@ static void check_multiway_junction(const std::size_t p_port_count)
     const AffineTransform horizontal_mirror{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0};
     const auto result = detail::SurfaceSymmetry{}.build_group(
         snapshot, {{rotation, vertical_mirror, horizontal_mirror}, .25});
-    const HalfEdgeMesh topology(result.m_mesh.m_vertices.size(), result.m_mesh.m_triangles);
+    const auto &topology = result.m_mesh.m_topology;
     CHECK(topology.boundary_loops().empty());
-    CHECK(result.m_mesh.m_triangles.size() + 4 == 2 * result.m_mesh.m_vertices.size());
+    CHECK(result.m_mesh.m_topology.triangles().size() + 4 == 2 * result.m_mesh.m_vertices.size());
     CHECK(result.m_correspondence.m_transforms.size() == 4 * p_port_count);
     CHECK(snapshot.m_control_mesh.m_vertices == mesh.m_vertices);
-    for (const auto &triangle : result.m_mesh.m_triangles)
+    for (const auto &triangle : result.m_mesh.m_topology.triangles())
     {
         const auto &first = result.m_mesh.m_vertices[triangle[0]];
         const auto &second = result.m_mesh.m_vertices[triangle[1]];
@@ -167,7 +165,7 @@ static void check_parallel_networks()
     for (const auto &result : {first_future.get(), second_future.get()})
     {
         CHECK(result.m_mesh.m_vertices == expected.m_mesh.m_vertices);
-        CHECK(result.m_mesh.m_triangles == expected.m_mesh.m_triangles);
+        CHECK(std::ranges::equal(result.m_mesh.m_topology.triangles(), expected.m_mesh.m_topology.triangles()));
         CHECK(result.m_correspondence.m_relations == expected.m_correspondence.m_relations);
         CHECK(result.m_correspondence.m_transforms == expected.m_correspondence.m_transforms);
     }

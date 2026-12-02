@@ -1,4 +1,5 @@
 #include "mesh_fixture.h"
+#include "utils/triangulation.h"
 
 using namespace fixture;
 
@@ -11,9 +12,14 @@ static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_exp
     for (auto &point : mesh.m_vertices)
         if (point[0] < 0)
             point[0] *= 1.15;
-    Surface surface(view(mesh), {.m_influence_count = 8});
+    CPGEO surface(view(mesh), {.m_influence_count = 8});
     const auto before = surface.snapshot();
     const auto result = surface.symmetry_preview(p_group);
+    auto optimized = result.m_mesh.m_topology;
+    utils::optimize_edge_flips(result.m_mesh.m_vertices, optimized, 10000, {}, 0,
+        {p_group.m_min_triangle_angle_degrees * std::numbers::pi / 180.,
+         std::cos(p_group.m_max_normal_angle_degrees * std::numbers::pi / 180.), p_group.m_spacing});
+    CHECK(std::ranges::equal(optimized.triangles(), result.m_mesh.m_topology.triangles()));
     CHECK(surface.snapshot().m_control_mesh.m_vertices == before.m_control_mesh.m_vertices);
     const auto &mapping = result.m_correspondence;
     CHECK(mapping.m_transforms.size() == p_expected_count);
@@ -39,7 +45,7 @@ static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_exp
     CHECK(after.m_symmetry.m_relations == mapping.m_relations);
     CHECK(after.m_symmetry.m_transforms == mapping.m_transforms);
     CHECK(after.m_control_mesh.m_vertices == result.m_mesh.m_vertices);
-    check_reference_mesh({after.m_reference_nodes, after.m_control_mesh.m_triangles});
+    check_reference_mesh({after.m_reference_nodes, after.m_control_mesh.m_topology});
     CHECK(signed_volume(view(after.m_control_mesh)) * signed_volume(view(before.m_control_mesh)) > 0);
 }
 

@@ -48,8 +48,8 @@ namespace cpgeo::detail
         /// Parameterizes the topology using equatorial disk boundaries and overlapping harmonic charts.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
-        /// @return One unit-sphere knot per control point and the matching oriented faces.
-        [[nodiscard]] static TriangleMesh initialize_knots(const HalfEdgeMesh &p_topology);
+        /// @return One oriented unit-sphere knot per control point; the borrowed topology remains unchanged.
+        [[nodiscard]] static std::vector<Point3> initialize_knots(const HalfEdgeMesh &p_topology);
 
         /// Finds a near-half disk cut with a valid common equatorial boundary.
         ///
@@ -88,11 +88,11 @@ namespace cpgeo::detail
         /// Checks single coverage and reconciles reference orientation with physical winding.
         ///
         /// @param[in] p_knots Unit-sphere knots in control-point order.
-        /// @param[in] p_triangles Face connectivity as zero-based vertex triples.
-        /// @return Oriented knots and faces, or an empty optional if the coverage check fails.
+        /// @param[in] p_topology Borrowed original half-edge connectivity.
+        /// @return Oriented knots, or an empty optional if the coverage check fails.
         ///     A global chart reversal reflects the knots.
-        [[nodiscard]] static std::optional<TriangleMesh> orient_reference_mesh(
-            std::vector<Point3> p_knots, std::span<const Triangle> p_triangles);
+        [[nodiscard]] static std::optional<std::vector<Point3>> orient_reference_mesh(
+            std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology);
 
         /// Alternates overlapping south and north harmonic solves using the sphere Z threshold.
         /// The free sets are z < 0.7 and z > -0.7. Each CG solve converges independently.

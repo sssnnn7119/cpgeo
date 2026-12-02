@@ -207,7 +207,7 @@ def check_orbits(result, order):
 
 
 @pytest.mark.parametrize("axis,positive", [(0, True), (1, False), (2, True)])
-def test_mirror_copies_primary_faces_and_stitches_the_cut(model, axis, positive):
+def test_mirror_copies_primary_controls_and_stitches_the_cut(model, axis, positive):
     from scipy.spatial import cKDTree
 
     points, faces = model.control_points, model.triangles
@@ -219,11 +219,9 @@ def test_mirror_copies_primary_faces_and_stitches_the_cut(model, axis, positive)
     tree = cKDTree(result.control_points)
     primary_faces = faces[(distance[faces] > .18 * .35).all(axis=1)]
     assert len(primary_faces)
-    mesh_faces = set(map(tuple, numpy.sort(result.triangles, axis=1)))
     for transform in result.transforms:
-        delta, indices = tree.query(points @ transform[:3, :3].T + transform[:3, 3])
+        delta, _ = tree.query(points @ transform[:3, :3].T + transform[:3, 3])
         assert numpy.max(delta[primary_faces]) < 1e-10
-        assert all(tuple(face) in mesh_faces for face in numpy.sort(indices[primary_faces], axis=1))
     # Every stitched control comes from an actual retained source control.
     primary = result.relations[::2, 0]
     assert cKDTree(points[distance >= 0]).query(result.control_points[primary])[0].max() < 1e-10
@@ -243,17 +241,10 @@ def test_combined_symmetry_preview_commit_and_snapshot(model, generators, order)
     primary = preview.relations[::order, 0]
     source_errors, source_indices = cKDTree(original.control_points).query(preview.control_points[primary])
     assert source_errors.max() < 1e-10
-    local = numpy.full(len(original.control_points), -1, dtype=int)
-    local[source_indices] = primary
-    complete = original.triangles[(local[original.triangles] >= 0).all(axis=1)]
-    output_faces = set(map(tuple, numpy.sort(preview.triangles, axis=1)))
     images = preview.relations.reshape(-1, order, 3)[:, :, 1]
-    primary_rows = {int(index): row for row, index in enumerate(primary)}
-    for action in range(order):
-        copy_indices = numpy.full(len(original.control_points), -1, dtype=int)
-        for source_index, primary_index in zip(source_indices, primary):
-            copy_indices[source_index] = images[primary_rows[int(primary_index)], action]
-        assert set(map(tuple, numpy.sort(copy_indices[complete], axis=1))) <= output_faces
+    for action, transform in enumerate(preview.transforms):
+        expected = original.control_points[source_indices] @ transform[:3, :3].T + transform[:3, 3]
+        numpy.testing.assert_allclose(preview.control_points[images[:, action]], expected, atol=1e-10)
 
     committed = model.symmetry(generators, seed_size=.35, apply=True)
     for actual, expected in zip(committed, preview):
@@ -369,7 +360,7 @@ def test_sharp_seam_relaxes_normal_target_and_preserves_preview():
     assert (normals[pairs[:, 0]] * normals[pairs[:, 1]]).sum(axis=1).min() < 0.
 
 
-def test_combined_cylinder_preserves_primary_faces_and_seam_spacing():
+def test_combined_cylinder_preserves_primary_controls_and_seam_spacing():
     """Guard against retaining the narrow rings produced by triangle/plane intersections."""
     from scipy.spatial import cKDTree
 
@@ -403,11 +394,9 @@ def test_combined_cylinder_preserves_primary_faces_and_seam_spacing():
     interior = faces[(clearance[faces] > .09).all(axis=1)]
     assert len(interior) > 10
     tree = cKDTree(result.control_points)
-    output_faces = set(map(tuple, numpy.sort(result.triangles, axis=1)))
     for matrix in result.transforms:
-        errors, targets = tree.query(points @ matrix[:3, :3].T + matrix[:3, 3])
+        errors, _ = tree.query(points @ matrix[:3, :3].T + matrix[:3, 3])
         assert errors[interior].max() < 1e-9
-        assert set(map(tuple, numpy.sort(targets[interior], axis=1))) <= output_faces
     primary = result.relations[::24, 0]
     assert cKDTree(points).query(result.control_points[primary])[0].max() < 1e-9
     vertices = result.control_points[result.triangles]
@@ -512,13 +501,11 @@ def test_twisted_actuator_reconstruction_stitches_with_quality_targets(fixture_n
     lookup[source_indices] = numpy.arange(len(primary))
     preserved = before.triangles[(lookup[before.triangles] >= 0).all(axis=1)]
     images = result.relations.reshape(-1, 3, 3)[:, :, 1]
-    actual = set(map(tuple, numpy.sort(triangles, axis=1)))
     reused = set()
     for tile in range(3):
         source_faces = set(map(tuple, numpy.sort(images[lookup[preserved], tile], axis=1)))
-        assert source_faces <= actual
         reused.update(source_faces)
-    # Prescribed input faces may cross chambers and are retained as source constraints.
+    # Identify copied input faces before the final whole-mesh edge optimization.
     distances, output_indices = cKDTree(points).query(before.control_points)
     source_faces = before.triangles[(distances[before.triangles] < 1e-9).all(axis=1)]
     reused.update(map(tuple, numpy.sort(output_indices[source_faces], axis=1)))
@@ -705,3 +692,26 @@ def test_workspace_outer_symmetry_with_fixed_caps():
         positions, first = surface.evaluate_reference(queries, 1)
         assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
         assert (numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0).all()
+
+
+def test_workspace_cavity_upper_cap_seam():
+    """Preserve a smooth upper rim when stitching the archived unfitted cavity."""
+    from pathlib import Path
+    from cpgeo import symmetry_mirror
+
+    archive = Path(__file__).parent / "data" / "workspace_cavity_cap_before_symmetry.npz"
+    with CPGEO.load(archive) as surface:
+        result = surface.symmetry([symmetry_mirror("xz")], seed_size=1., replicate_primary=True)
+    points, faces = result.control_points, result.triangles
+    corners = points[faces]
+    normals = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    crosses_mirror = (corners[:, :, 1].min(axis=1) < 0.) & (corners[:, :, 1].max(axis=1) > 0.)
+    edge_faces = {}
+    for face_index, face in enumerate(faces):
+        for first, second in zip(face, numpy.roll(face, -1)):
+            edge_faces.setdefault(tuple(sorted((first, second))), []).append(face_index)
+    cap_edges = [incident for edge, incident in edge_faces.items()
+                 if points[list(edge), 2].mean() >= 48. and crosses_mirror[incident].any()]
+    assert cap_edges
+    for first_face, second_face in cap_edges:
+        assert numpy.dot(normals[first_face], normals[second_face]) > 0.

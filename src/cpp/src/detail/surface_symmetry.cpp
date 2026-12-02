@@ -4,6 +4,7 @@
 #include "types/numerical_error.h"
 #include "utils/conjugate_gradient.h"
 #include "utils/triangulation.h"
+#include "utils/mesh_quality.h"
 
 #include <algorithm>
 #include <cmath>
@@ -237,24 +238,6 @@ namespace cpgeo::detail
             return static_cast<Index>(found - p_group.begin());
         }
 
-        /// Measures the minimum angle in a physical triangle.
-        /// @param[in] p_vertices Physical coordinates.
-        /// @param[in] p_triangle Triangle to score.
-        /// @return Minimum interior angle in radians.
-        double triangle_quality(std::span<const Point3> p_vertices, const Triangle &p_triangle)
-        {
-            std::array<double, 3> sides{};
-            for (std::size_t corner = 0; corner < 3; ++corner)
-                sides[corner] = length(
-                    difference(p_vertices[p_triangle[corner]], p_vertices[p_triangle[(corner + 1) % 3]]));
-            std::ranges::sort(sides);
-            if (sides.front() == 0.)
-                return 0.;
-            return std::acos(std::clamp((sides[1] * sides[1] + sides[2] * sides[2] - sides[0] * sides[0]) /
-                                            (2 * sides[1] * sides[2]),
-                                        -1., 1.));
-        }
-
         /// Orders all directed boundary edges facing one neighboring tile into chains.
         /// @param[in] p_edges Directed boundary rows in primary numbering.
         /// @param[in] p_neighbor Group element labeling the requested seam.
@@ -303,10 +286,10 @@ namespace cpgeo::detail
         std::map<std::pair<Index, Index>, std::vector<Index>> incident_faces(const TriangleMesh &p_mesh)
         {
             std::map<std::pair<Index, Index>, std::vector<Index>> edges;
-            for (std::size_t face = 0; face < p_mesh.m_triangles.size(); ++face)
+            for (std::size_t face = 0; face < p_mesh.m_topology.triangles().size(); ++face)
                 for (std::size_t corner = 0; corner < 3; ++corner)
-                    edges[std::minmax(p_mesh.m_triangles[face][corner],
-                                      p_mesh.m_triangles[face][(corner + 1) % 3])]
+                    edges[std::minmax(p_mesh.m_topology.triangles()[face][corner],
+                                      p_mesh.m_topology.triangles()[face][(corner + 1) % 3])]
                         .push_back(static_cast<Index>(face));
             return edges;
         }
@@ -326,15 +309,17 @@ namespace cpgeo::detail
             return length(first_normal) > 0. && length(second_normal) > 0.;
         }
 
-        /// Tests overlap of two closed physical triangles with separating axes.
-        /// @param[in] p_points Physical vertices.
-        /// @param[in] p_first First triangle.
-        /// @param[in] p_second Second triangle sharing no vertex with the first.
-        /// @param[in] p_allow_shared_boundary Permits supporting-axis contact at a shared simplex.
-        /// @return Whether the triangles intersect, including coplanar contact.
-        bool intersecting_triangles(std::span<const Point3> p_points, const Triangle &p_first,
-                                    const Triangle &p_second, const bool p_allow_shared_boundary = false)
+        /// Tests intersections away from a shared topological vertex or edge.
+        /// @param[in] p_points Physical control coordinates.
+        /// @param[in] p_first First oriented triangle.
+        /// @param[in] p_second Second oriented triangle.
+        /// @return Whether their interiors overlap beyond a shared simplex, within geometric tolerance.
+        bool intersecting_interiors(std::span<const Point3> p_points, const Triangle &p_first,
+                                    const Triangle &p_second)
         {
+            const bool shares_control = std::ranges::any_of(p_first, [&](const Index p_vertex_index) {
+                return std::ranges::find(p_second, p_vertex_index) != p_second.end();
+            });
             std::array<Point3, 3> first_edges{}, second_edges{};
             double scale = 1.;
             for (std::size_t edge = 0; edge < 3; ++edge)
@@ -362,7 +347,7 @@ namespace cpgeo::detail
                     second_max = std::max(second_max, second);
                 }
                 const double tolerance = 1e-10 * scale;
-                if (p_allow_shared_boundary &&
+                if (shares_control &&
                     std::max(first_max, second_max) - std::min(first_min, second_min) > tolerance)
                     return first_max <= second_min + tolerance || second_max <= first_min + tolerance;
                 return first_max < second_min - tolerance || second_max < first_min - tolerance;
@@ -383,20 +368,6 @@ namespace cpgeo::detail
                 if (separates(cross_product(second_normal, second)))
                     return false;
             return true;
-        }
-
-        /// Tests intersections away from a shared topological vertex or edge.
-        /// @param[in] p_points Physical control coordinates.
-        /// @param[in] p_first First oriented triangle.
-        /// @param[in] p_second Second oriented triangle.
-        /// @return Whether their interiors overlap beyond a shared simplex, within geometric tolerance.
-        bool intersecting_interiors(std::span<const Point3> p_points, const Triangle &p_first,
-                                    const Triangle &p_second)
-        {
-            const bool shares_control = std::ranges::any_of(p_first, [&](const Index p_vertex_index) {
-                return std::ranges::find(p_second, p_vertex_index) != p_second.end();
-            });
-            return intersecting_triangles(p_points, p_first, p_second, shares_control);
         }
 
         /// Measures a physical triangle's axis-aligned bounds.
@@ -437,26 +408,6 @@ namespace cpgeo::detail
             return p_triangle;
         }
 
-        /// Scores one triangle by normalized shape distortion.
-        /// @param[in] p_mesh Physical control mesh.
-        /// @param[in] p_triangle Proposed triangle.
-        /// @return Reciprocal distortion cost, with value one for an equilateral triangle.
-        double triangle_score(const TriangleMesh &p_mesh, const Triangle &p_triangle)
-        {
-            const auto &points = p_mesh.m_vertices;
-            double squared_edges = 0.;
-            for (std::size_t corner = 0; corner < 3; ++corner)
-            {
-                const auto edge =
-                    difference(points[p_triangle[corner]], points[p_triangle[(corner + 1) % 3]]);
-                squared_edges += dot_product(edge, edge);
-            }
-            const double double_area =
-                length(normal(points[p_triangle[0]], points[p_triangle[1]], points[p_triangle[2]]));
-            const double distortion = squared_edges / (2. * std::sqrt(3.) * double_area);
-            return 1. / (distortion * distortion);
-        }
-
     } // namespace
 
     std::vector<SurfaceSymmetry::PlanarSeamFeature> SurfaceSymmetry::planar_features(const TriangleMesh &p_mesh)
@@ -467,9 +418,9 @@ namespace cpgeo::detail
             physical_scale = std::max(physical_scale, length(difference(position, vertices.front())));
         const double tolerance = 1e-8 * physical_scale;
         std::map<std::array<long long, 4>, std::vector<Index>> planar_groups;
-        for (std::size_t face_index = 0; face_index < p_mesh.m_triangles.size(); ++face_index)
+        for (std::size_t face_index = 0; face_index < p_mesh.m_topology.triangles().size(); ++face_index)
         {
-            const auto &triangle = p_mesh.m_triangles[face_index];
+            const auto &triangle = p_mesh.m_topology.triangles()[face_index];
             const auto face_normal =
                 normal(vertices[triangle[0]], vertices[triangle[1]], vertices[triangle[2]]);
             if (length(face_normal) == 0.)
@@ -487,7 +438,7 @@ namespace cpgeo::detail
         {
             if (face_indices.size() < 4)
                 continue;
-            const auto &triangle = p_mesh.m_triangles[face_indices.front()];
+            const auto &triangle = p_mesh.m_topology.triangles()[face_indices.front()];
             const auto unit_normal = unit_direction(
                 normal(vertices[triangle[0]], vertices[triangle[1]], vertices[triangle[2]]));
             const double plane_offset = dot_product(unit_normal, vertices[triangle[0]]);
@@ -535,7 +486,7 @@ namespace cpgeo::detail
     }
 
     SurfaceSymmetry::StitchingContext SurfaceSymmetry::stitching_context(const TriangleMesh &p_mesh, std::span<const Index> p_first,
-                                       std::span<const Index> p_second)
+                                       std::span<const Index> p_second, const std::span<const Index> p_excluded_faces)
     {
         StitchingContext context;
         const auto &origin = p_mesh.m_vertices[p_first.front()];
@@ -547,14 +498,16 @@ namespace cpgeo::detail
                     region[axis] = std::min(region[axis], p_mesh.m_vertices[vertex][axis]);
                     region[axis + 3] = std::max(region[axis + 3], p_mesh.m_vertices[vertex][axis]);
                 }
-        for (std::size_t face = 0; face < p_mesh.m_triangles.size(); ++face)
+        for (std::size_t face = 0; face < p_mesh.m_topology.triangles().size(); ++face)
         {
-            const auto bounds = triangle_bounds(p_mesh.m_vertices, p_mesh.m_triangles[face]);
+            if (std::ranges::find(p_excluded_faces, static_cast<Index>(face)) != p_excluded_faces.end())
+                continue;
+            const auto bounds = triangle_bounds(p_mesh.m_vertices, p_mesh.m_topology.triangles()[face]);
             if (!separated_bounds(region, bounds))
             {
                 context.m_face_indices.push_back(static_cast<Index>(face));
                 context.m_face_bounds.push_back(bounds);
-                const auto &triangle = p_mesh.m_triangles[face];
+                const auto &triangle = p_mesh.m_topology.triangles()[face];
                 // Every candidate edge lies within the rim bounds. All existing
                 // faces incident to that edge therefore survive this broad phase.
                 for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
@@ -568,7 +521,7 @@ namespace cpgeo::detail
     }
 
     bool SurfaceSymmetry::boundary_compatible(const TriangleMesh &p_mesh, const StitchingContext &p_context,
-                             const Triangle &p_triangle, const StitchingLimits &p_limits)
+                             const Triangle &p_triangle)
     {
         if (p_triangle[0] == p_triangle[1] || p_triangle[1] == p_triangle[2] ||
             p_triangle[2] == p_triangle[0])
@@ -590,7 +543,7 @@ namespace cpgeo::detail
                 continue;
             if (found->second.size() != 1)
                 return false;
-            const auto &existing = p_mesh.m_triangles[found->second.front()];
+            const auto &existing = p_mesh.m_topology.triangles()[found->second.front()];
             bool reversed = false;
             for (std::size_t adjacent = 0; adjacent < 3; ++adjacent)
                 if (existing[adjacent] == end && existing[(adjacent + 1) % 3] == start)
@@ -603,7 +556,7 @@ namespace cpgeo::detail
         {
             if (separated_bounds(bounds, p_context.m_face_bounds[candidate]))
                 continue;
-            const auto &existing = p_mesh.m_triangles[p_context.m_face_indices[candidate]];
+            const auto &existing = p_mesh.m_topology.triangles()[p_context.m_face_indices[candidate]];
             if (intersecting_interiors(points, p_triangle, existing))
                 return false;
         }
@@ -613,44 +566,46 @@ namespace cpgeo::detail
     double SurfaceSymmetry::normal_transition_cost(const TriangleMesh &p_mesh, const Triangle &p_first,
                                   const Triangle &p_second, const StitchingLimits &p_limits)
     {
-        const auto &positions = p_mesh.m_vertices;
-        const auto first_normal =
-            normal(positions[p_first[0]], positions[p_first[1]], positions[p_first[2]]);
-        const auto second_normal =
-            normal(positions[p_second[0]], positions[p_second[1]], positions[p_second[2]]);
-        const double magnitude = length(first_normal) * length(second_normal);
-        if (!(magnitude > 0.))
-            return 0.;
-        const double cosine = std::clamp(dot_product(first_normal, second_normal) / magnitude, -1., 1.);
-        const double deficit = std::max(0., p_limits.m_normal_cosine - cosine);
-        const double relative_deficit = deficit / std::max(1e-3, 1. + cosine);
-        return 8. * relative_deficit * relative_deficit;
+        return utils::normal_difference_cost(p_mesh.m_vertices, p_first, p_second, p_limits.m_quality);
     }
 
     double SurfaceSymmetry::candidate_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
-                          const Triangle &p_triangle, const StitchingLimits &p_limits)
+                                           const Triangle &p_triangle, const StitchingLimits &p_limits)
     {
-        const double shape_score = triangle_score(p_mesh, p_triangle);
-        if (!(shape_score > 0.) || !std::isfinite(shape_score))
-            return std::numeric_limits<double>::infinity();
-        const double minimum_angle = triangle_quality(p_mesh.m_vertices, p_triangle);
-        const double angle_deficit = p_limits.m_minimum_angle > 0.
-                                         ? std::max(0., 1. - minimum_angle / p_limits.m_minimum_angle)
-                                         : 0.;
-        double penalty = 8. * angle_deficit * angle_deficit;
+        double cost = utils::triangle_quality_cost(p_mesh.m_vertices, p_triangle, p_limits.m_quality);
         for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
         {
             const auto found = p_context.m_incident_faces.find(
                 std::minmax(p_triangle[corner_index], p_triangle[(corner_index + 1) % 3]));
             if (found == p_context.m_incident_faces.end() || found->second.size() != 1)
                 continue;
-            const auto &existing = p_mesh.m_triangles[found->second.front()];
-            penalty += normal_transition_cost(p_mesh, p_triangle, existing, p_limits);
+            cost += normal_transition_cost(p_mesh, p_triangle,
+                                            p_mesh.m_topology.triangles()[found->second.front()], p_limits);
         }
-        return (1. + penalty) / shape_score;
+        return cost;
     }
 
-    std::vector<Triangle> SurfaceSymmetry::stitch_strip_path(std::span<const Index> p_first,
+    double SurfaceSymmetry::patch_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
+                                        const std::span<const Triangle> p_triangles,
+                                        const StitchingLimits &p_limits)
+    {
+        double cost = 0.;
+        std::map<std::pair<Index, Index>, Triangle> incident_faces;
+        for (const auto &triangle : p_triangles)
+        {
+            cost += candidate_cost(p_mesh, p_context, triangle, p_limits);
+            for (std::size_t corner = 0; corner < 3; ++corner)
+            {
+                const auto [entry, inserted] = incident_faces.try_emplace(
+                    std::minmax(triangle[corner], triangle[(corner + 1) % 3]), triangle);
+                if (!inserted)
+                    cost += normal_transition_cost(p_mesh, entry->second, triangle, p_limits);
+            }
+        }
+        return cost;
+    }
+
+    HalfEdgeMesh SurfaceSymmetry::stitch_strip_path(std::span<const Index> p_first,
                                             std::span<const Index> p_second, const TriangleMesh &p_mesh,
                                             const bool p_reverse, const StitchingLimits &p_limits)
     {
@@ -707,7 +662,7 @@ namespace cpgeo::detail
                                 candidate_scores[(first * second_count + second) * 2 + step];
                             if (!cached_score.has_value())
                                 cached_score =
-                                    boundary_compatible(p_mesh, context, triangle, p_limits)
+                                    boundary_compatible(p_mesh, context, triangle)
                                         ? 1. / candidate_cost(p_mesh, context, triangle, p_limits)
                                         : -1.;
                             if (cached_score.value() < 0.)
@@ -778,7 +733,7 @@ namespace cpgeo::detail
                     "No positive-area seam path respects the existing boundary geometry");
             const auto conflict = seam_conflict(p_mesh, best_strip);
             if (conflict.m_first_face < 0)
-                return best_strip;
+                return HalfEdgeMesh(p_mesh.m_vertices.size(), std::move(best_strip));
             const auto &first_triangle = best_strip[conflict.m_first_face];
             const auto &second_triangle = best_strip[conflict.m_second_face];
             forbidden_triangles.insert(
@@ -790,7 +745,7 @@ namespace cpgeo::detail
         throw NumericalError("Strip candidates exhaust the local intersection repairs");
     }
 
-    std::vector<Triangle> SurfaceSymmetry::stitch_small_disk(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
+    HalfEdgeMesh SurfaceSymmetry::stitch_small_disk(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
                                             const StitchingLimits &p_limits,
                                             const std::set<Triangle> &p_forbidden_triangles,
                                             const StitchingContext &p_context)
@@ -816,7 +771,7 @@ namespace cpgeo::detail
                 {
                     const auto triangle = triangle_at(first_index, last_index, split_index);
                     if (p_forbidden_triangles.contains(triangle_key(triangle)) ||
-                        !boundary_compatible(p_mesh, p_context, triangle, p_limits))
+                        !boundary_compatible(p_mesh, p_context, triangle))
                         continue;
                     double combined_score = 1. / candidate_cost(p_mesh, p_context, triangle, p_limits);
                     std::array<Index, 2> selected_children{-1, -1};
@@ -888,10 +843,10 @@ namespace cpgeo::detail
                 pending_states.push_back(
                     {split_index, last_index, static_cast<std::size_t>(selected_children[1])});
         }
-        return disk_triangles;
+        return HalfEdgeMesh(p_mesh.m_vertices.size(), std::move(disk_triangles));
     }
 
-            std::vector<Triangle> SurfaceSymmetry::stitch_complete_loop(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
+            HalfEdgeMesh SurfaceSymmetry::stitch_complete_loop(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
                                                        const StitchingLimits &p_limits)
             {
                 const auto count = p_loop.size();
@@ -929,10 +884,18 @@ namespace cpgeo::detail
                                 if (!std::isfinite(children))
                                     continue;
                                 const Triangle triangle{p_loop[last], p_loop[split], p_loop[first]};
-                                const double score = triangle_score(p_mesh, triangle);
-                                const double cost = children + 1. / score;
+                                double cost = children + candidate_cost(p_mesh, context, triangle, p_limits);
+                                for (const auto &[child_first, child_last] :
+                                     {std::pair{first, split}, std::pair{split, last}})
+                                    if (child_last > child_first + 1)
+                                    {
+                                        const auto child_split = static_cast<std::size_t>(
+                                            splits[child_first * count + child_last]);
+                                        const Triangle child{p_loop[child_last], p_loop[child_split], p_loop[child_first]};
+                                        cost += normal_transition_cost(p_mesh, triangle, child, p_limits);
+                                    }
                                 if (!(cost < costs[first * count + last]) ||
-                                    !boundary_compatible(p_mesh, context, triangle, p_limits))
+                                    !boundary_compatible(p_mesh, context, triangle))
                                     continue;
                                 costs[first * count + last] = cost;
                                 splits[first * count + last] = static_cast<Index>(split);
@@ -955,13 +918,13 @@ namespace cpgeo::detail
                     pending.push_back({first, split});
                     pending.push_back({split, last});
                 }
-                return triangles;
+                return HalfEdgeMesh(p_mesh.m_vertices.size(), std::move(triangles));
             }
 
-    void SurfaceSymmetry::validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces,
-                        const StitchingLimits &p_limits)
+    void SurfaceSymmetry::validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces)
     {
-        const HalfEdgeMesh topology(p_mesh.m_vertices.size(), p_mesh.m_triangles);
+        const auto &topology = p_mesh.m_topology;
+        const auto faces = topology.triangles();
         std::vector<char> visited(p_mesh.m_vertices.size());
         std::vector<Index> pending{0};
         visited[0] = true;
@@ -987,47 +950,32 @@ namespace cpgeo::detail
         }
         if (pending.size() != p_mesh.m_vertices.size())
             throw NumericalError("The stitched symmetry mesh is disconnected");
-        for (std::size_t face = p_preserved_faces; face < p_mesh.m_triangles.size(); ++face)
-            if (!(triangle_quality(p_mesh.m_vertices, p_mesh.m_triangles[face]) > 0.))
+        for (std::size_t face = p_preserved_faces; face < faces.size(); ++face)
+            if (!(utils::triangle_minimum_angle(p_mesh.m_vertices, faces[face]) > 0.))
                 throw NumericalError("A seam triangle is degenerate");
-        for (std::size_t face = p_preserved_faces; face < p_mesh.m_triangles.size(); ++face)
+        for (std::size_t face = p_preserved_faces; face < faces.size(); ++face)
             for (std::size_t corner = 0; corner < 3; ++corner)
             {
                 const auto adjacent = topology.twin(static_cast<Index>(3 * face + corner)) / 3;
-                if (!nondegenerate_faces(p_mesh, p_mesh.m_triangles[face], p_mesh.m_triangles[adjacent]))
+                if (!nondegenerate_faces(p_mesh, faces[face], faces[adjacent]))
                     throw NumericalError("A stitched seam adjoins a degenerate triangle");
             }
         std::vector<std::array<double, 6>> bounds;
-        for (const auto &triangle : p_mesh.m_triangles)
-        {
-            std::array<double, 6> box{};
-            for (std::size_t axis = 0; axis < 3; ++axis)
-            {
-                box[axis] =
-                    std::min({p_mesh.m_vertices[triangle[0]][axis], p_mesh.m_vertices[triangle[1]][axis],
-                              p_mesh.m_vertices[triangle[2]][axis]});
-                box[axis + 3] =
-                    std::max({p_mesh.m_vertices[triangle[0]][axis], p_mesh.m_vertices[triangle[1]][axis],
-                              p_mesh.m_vertices[triangle[2]][axis]});
-            }
-            bounds.push_back(box);
-        }
-        for (std::size_t face = p_preserved_faces; face < p_mesh.m_triangles.size(); ++face)
+        bounds.reserve(faces.size());
+        for (const auto &triangle : faces)
+            bounds.push_back(triangle_bounds(p_mesh.m_vertices, triangle));
+        for (std::size_t face = p_preserved_faces; face < faces.size(); ++face)
             for (std::size_t other = 0; other < face; ++other)
             {
-                bool separated = false;
-                for (std::size_t axis = 0; axis < 3; ++axis)
-                    separated |= bounds[face][axis] > bounds[other][axis + 3] ||
-                                 bounds[other][axis] > bounds[face][axis + 3];
-                if (separated)
+                if (separated_bounds(bounds[face], bounds[other]))
                     continue;
-                const auto &first = p_mesh.m_triangles[face], &second = p_mesh.m_triangles[other];
+                const auto &first = faces[face], &second = faces[other];
                 if (intersecting_interiors(p_mesh.m_vertices, first, second))
                     throw NumericalError("A stitched seam intersects a nonadjacent triangle");
             }
     }
 
-    std::vector<Triangle> SurfaceSymmetry::triangulate_constrained(const std::span<const Point2> p_points,
+    HalfEdgeMesh SurfaceSymmetry::triangulate_constrained(const std::span<const Point2> p_points,
                                                   const std::span<const std::array<Index, 2>> p_segments)
     {
         auto triangles = utils::triangulate_delaunay(p_points);
@@ -1120,14 +1068,14 @@ namespace cpgeo::detail
         }
         for (const auto &segment : requested_edges)
         {
-            const HalfEdgeMesh topology(p_points.size(), triangles);
+            const auto &topology = triangles;
             bool already_present = false;
             std::set<Index> cavity_faces;
-            for (std::size_t face_index = 0; face_index < triangles.size(); ++face_index)
+            for (std::size_t face_index = 0; face_index < triangles.triangles().size(); ++face_index)
                 for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
                 {
                     const std::pair<Index, Index> edge_key = std::minmax(
-                        triangles[face_index][corner_index], triangles[face_index][(corner_index + 1) % 3]);
+                        triangles.triangles()[face_index][corner_index], triangles.triangles()[face_index][(corner_index + 1) % 3]);
                     if (edge_key == segment)
                         already_present = true;
                     if (proper_crossing(segment, edge_key))
@@ -1148,7 +1096,7 @@ namespace cpgeo::detail
             }
             std::vector<Triangle> cavity_triangles;
             for (const Index face_index : cavity_faces)
-                cavity_triangles.push_back(triangles[face_index]);
+                cavity_triangles.push_back(triangles.triangles()[face_index]);
             const HalfEdgeMesh cavity_topology(p_points.size(), std::move(cavity_triangles));
             const auto loops = cavity_topology.boundary_loops();
             if (loops.size() != 1)
@@ -1175,18 +1123,14 @@ namespace cpgeo::detail
                 const auto side_triangles = triangulate_cavity(std::move(polygon));
                 replacement.insert(replacement.end(), side_triangles.begin(), side_triangles.end());
             }
-            std::vector<Triangle> updated_triangles;
-            for (std::size_t face_index = 0; face_index < triangles.size(); ++face_index)
-                if (!cavity_faces.contains(static_cast<Index>(face_index)))
-                    updated_triangles.push_back(triangles[face_index]);
-            updated_triangles.insert(updated_triangles.end(), replacement.begin(), replacement.end());
-            triangles = std::move(updated_triangles);
+            const std::vector<Index> removed(cavity_faces.begin(), cavity_faces.end());
+            triangles.replace_cavity(removed, replacement);
             prescribed_edges.insert(segment);
         }
         return triangles;
     }
 
-    TriangleMesh SurfaceSymmetry::complete_planar_junctions(TriangleMesh p_mesh, const StitchingLimits &p_limits)
+    void SurfaceSymmetry::complete_planar_junctions(TriangleMesh &p_mesh, const StitchingLimits &p_limits)
     {
         for (const auto &feature : p_limits.m_planar_features)
         {
@@ -1231,7 +1175,7 @@ namespace cpgeo::detail
             }
             std::set<std::array<Index, 2>> constraint_set;
             std::set<Triangle> existing_triangles;
-            for (const auto &triangle : p_mesh.m_triangles)
+            for (const auto &triangle : p_mesh.m_topology.triangles())
             {
                 auto triangle_key = triangle;
                 std::ranges::sort(triangle_key);
@@ -1247,10 +1191,10 @@ namespace cpgeo::detail
             }
             const std::vector<std::array<Index, 2>> constraints(constraint_set.begin(),
                                                                 constraint_set.end());
-            std::vector<Triangle> planar_triangles;
+            HalfEdgeMesh planar_topology;
             try
             {
-                planar_triangles = triangulate_constrained(parameters, constraints);
+                planar_topology = triangulate_constrained(parameters, constraints);
             }
             catch (const NumericalError &)
             {
@@ -1263,6 +1207,7 @@ namespace cpgeo::detail
                 // A supporting source plane may meet the copied region in a line.
                 continue;
             }
+            const auto planar_triangles = planar_topology.triangles();
             auto context = stitching_context(p_mesh, plane_controls);
             std::vector<char> committed(planar_triangles.size());
             bool changed = true;
@@ -1292,10 +1237,10 @@ namespace cpgeo::detail
                         touches_open_edge |=
                             found != context.m_incident_faces.end() && found->second.size() == 1;
                     }
-                    if (!touches_open_edge || !boundary_compatible(p_mesh, context, triangle, p_limits))
+                    if (!touches_open_edge || !boundary_compatible(p_mesh, context, triangle))
                         continue;
-                    const Index new_face_index = static_cast<Index>(p_mesh.m_triangles.size());
-                    p_mesh.m_triangles.push_back(triangle);
+                    const Index new_face_index = static_cast<Index>(p_mesh.m_topology.triangles().size());
+                    p_mesh.m_topology.append_faces(std::array<Triangle, 1>{triangle}, p_mesh.m_vertices.size());
                     for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
                         context
                             .m_incident_faces[std::minmax(triangle[corner_index],
@@ -1308,7 +1253,7 @@ namespace cpgeo::detail
                 }
             }
         }
-        return p_mesh;
+
     }
 
     SurfaceSymmetry::CutRegion SurfaceSymmetry::cut_primary_region(const TriangleMesh &p_mesh,
@@ -1318,7 +1263,7 @@ namespace cpgeo::detail
     {
         if (p_clearance.size() != p_mesh.m_vertices.size() || p_margin < 0. || p_tolerance < 0.)
             throw std::invalid_argument("Invalid chamber clearance or collar width");
-        const HalfEdgeMesh source_topology(p_mesh.m_vertices.size(), p_mesh.m_triangles);
+        const auto &source_topology = p_mesh.m_topology;
         std::vector<char> protected_vertices(p_mesh.m_vertices.size());
         for (const Index vertex_index : p_fixed_indices)
         {
@@ -1327,18 +1272,18 @@ namespace cpgeo::detail
             protected_vertices[vertex_index] = true;
         }
         CutRegion result;
-        result.m_retained_faces.resize(p_mesh.m_triangles.size());
+        result.m_retained_faces.resize(p_mesh.m_topology.triangles().size());
         result.m_retained_vertices.resize(p_mesh.m_vertices.size());
-        for (std::size_t face_index = 0; face_index < p_mesh.m_triangles.size(); ++face_index)
+        for (std::size_t face_index = 0; face_index < p_mesh.m_topology.triangles().size(); ++face_index)
             result.m_retained_faces[face_index] =
-                std::ranges::all_of(p_mesh.m_triangles[face_index], [&](const Index p_vertex_index) {
+                std::ranges::all_of(p_mesh.m_topology.triangles()[face_index], [&](const Index p_vertex_index) {
                     return p_clearance[p_vertex_index] > p_tolerance;
                 });
         // A coarse chamber may contain a source edge but no complete source face.
         // Its two omitted incident faces describe the two distinct seam ports.
         if (std::ranges::none_of(result.m_retained_faces, [](const char p_retained) { return p_retained; }))
         {
-            for (const auto &triangle : p_mesh.m_triangles)
+            for (const auto &triangle : p_mesh.m_topology.triangles())
                 for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
                 {
                     const Index first_index = triangle[corner_index];
@@ -1423,7 +1368,7 @@ namespace cpgeo::detail
                 if (result.m_retained_faces[source_edge / 3])
                 {
                     removed_faces.push_back(source_edge / 3);
-                    for (const Index neighbor_index : p_mesh.m_triangles[source_edge / 3])
+                    for (const Index neighbor_index : p_mesh.m_topology.triangles()[source_edge / 3])
                         if (neighbor_index != vertex_index)
                             affected_vertices.push_back(neighbor_index);
                 }
@@ -1457,10 +1402,10 @@ namespace cpgeo::detail
             for (const Index neighbor_index : affected_vertices)
                 enqueue_boundary(neighbor_index);
         }
-        for (std::size_t face_index = 0; face_index < p_mesh.m_triangles.size(); ++face_index)
+        for (std::size_t face_index = 0; face_index < p_mesh.m_topology.triangles().size(); ++face_index)
             if (result.m_retained_faces[face_index])
             {
-                for (const Index vertex_index : p_mesh.m_triangles[face_index])
+                for (const Index vertex_index : p_mesh.m_topology.triangles()[face_index])
                     result.m_retained_vertices[vertex_index] = true;
                 for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
                 {
@@ -1476,7 +1421,7 @@ namespace cpgeo::detail
         // Preserve coarse one-dimensional chamber spines, including fixed cap controls.
         // Each incident omitted face contributes its own port; no artificial face is introduced.
         const auto face_supported_vertices = result.m_retained_vertices;
-        for (std::size_t face_index = 0; face_index < p_mesh.m_triangles.size(); ++face_index)
+        for (std::size_t face_index = 0; face_index < p_mesh.m_topology.triangles().size(); ++face_index)
             if (!result.m_retained_faces[face_index])
                 for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
                 {
@@ -1503,7 +1448,7 @@ namespace cpgeo::detail
 
     std::vector<Point2> SurfaceSymmetry::parameterize_seam_disk(
         const std::span<const Point3> p_vertices, const std::span<const Index> p_boundary,
-        const std::span<const Triangle> p_reference_triangles)
+        const HalfEdgeMesh &p_reference_topology)
     {
         const std::size_t control_count = p_boundary.size();
         if (control_count < 3 ||
@@ -1514,13 +1459,17 @@ namespace cpgeo::detail
             static_cast<std::size_t>(*unique_controls.rbegin()) >= p_vertices.size())
             throw NumericalError("Seam chart boundary has duplicate or invalid controls");
         std::vector<Point2> parameter_nodes(control_count);
-        std::vector<Triangle> reference_triangles(p_reference_triangles.begin(), p_reference_triangles.end());
+        HalfEdgeMesh fan_topology;
         std::vector<std::array<Index, 4>> rectangles;
-        if (reference_triangles.empty())
+        if (p_reference_topology.triangles().empty())
             for (std::size_t corner_index = 1; corner_index + 1 < control_count; ++corner_index)
-                reference_triangles.push_back(
-                    {0, static_cast<Index>(corner_index), static_cast<Index>(corner_index + 1)});
-        const HalfEdgeMesh reference_topology(control_count, reference_triangles);
+                fan_topology.append_faces(
+                    std::array<Triangle, 1>{{{0, static_cast<Index>(corner_index),
+                                             static_cast<Index>(corner_index + 1)}}},
+                    control_count);
+        const auto &reference_topology =
+            p_reference_topology.triangles().empty() ? fan_topology : p_reference_topology;
+        const auto reference_triangles = reference_topology.triangles();
         const auto reference_loops = reference_topology.boundary_loops();
         if (reference_loops.size() != 1 || reference_loops.front().size() != control_count ||
             reference_triangles.size() != control_count - 2)
@@ -1654,27 +1603,29 @@ namespace cpgeo::detail
     /// @param[in] p_loop Existing boundary in incident-face winding order.
     /// @param[in] p_mesh Physical source mesh and the current network candidate.
     /// @param[in] p_limits Soft angle and normal preferences.
-    /// @param[in] p_reference_triangles Optional reference disk in local boundary numbering.
+    /// @param[in] p_reference_topology Optional reference disk in local boundary numbering.
+    /// @param[in] p_excluded_faces Existing faces omitted from this local replacement solve.
     /// @return Reverse-wound disk triangles using only the original boundary controls.
-    std::vector<Triangle> SurfaceSymmetry::stitch_disk_candidate(
+    HalfEdgeMesh SurfaceSymmetry::stitch_polygon(
         std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
-        std::span<const Triangle> p_reference_triangles)
+        const HalfEdgeMesh &p_reference_topology, std::span<const Index> p_excluded_faces)
     {
         const std::size_t control_count = p_loop.size();
         if (control_count < 3 || control_count > std::numeric_limits<std::size_t>::max() / control_count)
             throw NumericalError("Invalid symmetry junction disk");
-        const auto parameters = parameterize_seam_disk(p_mesh.m_vertices, p_loop, p_reference_triangles);
-        const auto context = stitching_context(p_mesh, p_loop);
+        const auto parameters = parameterize_seam_disk(p_mesh.m_vertices, p_loop, p_reference_topology);
+        const auto context = stitching_context(p_mesh, p_loop, {}, p_excluded_faces);
         std::set<Triangle> forbidden_triangles;
         for (std::size_t repair_index = 0; repair_index < 8; ++repair_index)
         {
             if (control_count <= 16)
             {
-                const auto triangles =
+                auto disk =
                     stitch_small_disk(p_loop, p_mesh, p_limits, forbidden_triangles, context);
+                const auto triangles = disk.triangles();
                 const auto conflict = seam_conflict(p_mesh, triangles);
                 if (conflict.m_first_face < 0)
-                    return triangles;
+                    return disk;
                 const auto &first_triangle = triangles[conflict.m_first_face];
                 const auto &second_triangle = triangles[conflict.m_second_face];
                 forbidden_triangles.insert(
@@ -1708,11 +1659,19 @@ namespace cpgeo::detail
                         if (!(signed_area > 0.))
                             continue;
                         const Triangle triangle{p_loop[last_index], p_loop[split_index], p_loop[first_index]};
-                        const double total_cost =
-                            child_cost + candidate_cost(p_mesh, context, triangle, p_limits);
+                        double total_cost = child_cost + candidate_cost(p_mesh, context, triangle, p_limits);
+                        for (const auto &[child_first, child_last] :
+                             {std::pair{first_index, split_index}, std::pair{split_index, last_index}})
+                            if (child_last > child_first + 1)
+                            {
+                                const auto child_split = static_cast<std::size_t>(
+                                    splits[child_first * control_count + child_last]);
+                                const Triangle child{p_loop[child_last], p_loop[child_split], p_loop[child_first]};
+                                total_cost += normal_transition_cost(p_mesh, triangle, child, p_limits);
+                            }
                         if (!forbidden_triangles.contains(triangle_key(triangle)) &&
                             total_cost < costs[first_index * control_count + last_index] &&
-                            boundary_compatible(p_mesh, context, triangle, p_limits))
+                            boundary_compatible(p_mesh, context, triangle))
                         {
                             costs[first_index * control_count + last_index] = total_cost;
                             splits[first_index * control_count + last_index] =
@@ -1738,7 +1697,7 @@ namespace cpgeo::detail
             }
             const auto conflict = seam_conflict(p_mesh, triangles);
             if (conflict.m_first_face < 0)
-                return triangles;
+                return HalfEdgeMesh(p_mesh.m_vertices.size(), std::move(triangles));
             const auto &first_triangle = triangles[conflict.m_first_face];
             const auto &second_triangle = triangles[conflict.m_second_face];
             forbidden_triangles.insert(
@@ -1750,31 +1709,6 @@ namespace cpgeo::detail
         throw NumericalError("Junction candidates exhaust the local intersection repairs");
     }
 
-    /// Selects a valid disk, with shape-only local recovery after an angularly biased search fails.
-    /// @param[in] p_loop Incident-face boundary order of the complete disk.
-    /// @param[in] p_mesh Physical source and already established network faces.
-    /// @param[in] p_limits Soft physical quality targets.
-    /// @param[in] p_reference_triangles Optional reference disk in local boundary numbering.
-    /// @return Geometrically and topologically checked local disk connectivity.
-    std::vector<Triangle> SurfaceSymmetry::stitch_polygon(std::span<const Index> p_loop,
-                                                          const TriangleMesh &p_mesh,
-                                                          const StitchingLimits &p_limits,
-                                                          std::span<const Triangle> p_reference_triangles)
-    {
-        try
-        {
-            return stitch_disk_candidate(p_loop, p_mesh, p_limits, p_reference_triangles);
-        }
-        catch (const NumericalError &)
-        {
-            if (p_limits.m_normal_cosine <= -1.)
-                throw;
-            auto recovery_limits = p_limits;
-            recovery_limits.m_normal_cosine = -1.;
-            return stitch_disk_candidate(p_loop, p_mesh, recovery_limits, p_reference_triangles);
-        }
-    }
-
     /// Solves a long interface as adjoining harmonic rectangular disk blocks.
     /// @param[in] p_first Source rail in strip traversal order.
     /// @param[in] p_second Target rail in reverse boundary traversal.
@@ -1782,7 +1716,7 @@ namespace cpgeo::detail
     /// @param[in] p_reverse Reverses output winding for a reflected source copy.
     /// @param[in] p_limits Soft physical quality targets.
     /// @return A checked strip using every input rail edge and no temporary control sites.
-    std::vector<Triangle> SurfaceSymmetry::stitch_rectangular_blocks(std::span<const Index> p_first,
+    HalfEdgeMesh SurfaceSymmetry::stitch_rectangular_blocks(std::span<const Index> p_first,
                                                                      std::span<const Index> p_second,
                                                                      const TriangleMesh &p_mesh,
                                                                      const bool p_reverse,
@@ -1825,9 +1759,9 @@ namespace cpgeo::detail
                     std::ranges::reverse(boundary);
                 try
                 {
-                    const auto block = stitch_polygon(boundary, current_mesh, p_limits);
-                    current_mesh.m_triangles.insert(current_mesh.m_triangles.end(), block.begin(),
-                                                    block.end());
+                    const auto block_topology = stitch_polygon(boundary, current_mesh, p_limits);
+                    const auto block = block_topology.triangles();
+                    current_mesh.m_topology.append_faces(block, current_mesh.m_vertices.size());
                     result.insert(result.end(), block.begin(), block.end());
                     begin_anchor = end_anchor;
                     accepted = true;
@@ -1843,7 +1777,7 @@ namespace cpgeo::detail
         }
         if (seam_conflict(p_mesh, result).m_first_face >= 0)
             throw NumericalError("Rectangular seam blocks have an internal topology or geometry conflict");
-        return result;
+        return HalfEdgeMesh(p_mesh.m_vertices.size(), std::move(result));
     }
 
     /// Separates planar end-face runs before solving the curved connecting strip.
@@ -1853,7 +1787,7 @@ namespace cpgeo::detail
     /// @param[in] p_reverse Reverses the strip winding for a reflected tile.
     /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
     /// @return Planar interval-DP triangles followed by the normal-compatible strip path.
-    std::vector<Triangle> SurfaceSymmetry::stitch_strip(std::span<const Index> p_first,
+    HalfEdgeMesh SurfaceSymmetry::stitch_strip(std::span<const Index> p_first,
                                                         std::span<const Index> p_second,
                                                         const TriangleMesh &p_mesh, const bool p_reverse,
                                                         const StitchingLimits &p_limits)
@@ -1866,24 +1800,14 @@ namespace cpgeo::detail
             catch (const NumericalError &)
             {
             }
+        std::exception_ptr path_failure;
         try
         {
             return stitch_strip_path(p_first, p_second, p_mesh, p_reverse, p_limits);
         }
         catch (const NumericalError &)
         {
-            if (p_limits.m_normal_cosine > -1.)
-            {
-                auto recovery_limits = p_limits;
-                recovery_limits.m_normal_cosine = -1.;
-                try
-                {
-                    return stitch_strip_path(p_first, p_second, p_mesh, p_reverse, recovery_limits);
-                }
-                catch (const NumericalError &)
-                {
-                }
-            }
+            path_failure = std::current_exception();
         }
         if (p_first.size() + p_second.size() > 24 && p_first.size() + p_second.size() <= 256)
             try
@@ -1924,7 +1848,7 @@ namespace cpgeo::detail
             Point3 reference_normal{};
             if (initial != edges.end() && initial->second.size() == 1)
             {
-                const auto reference = context.m_triangles[initial->second.front()];
+                const auto reference = context.m_topology.triangles()[initial->second.front()];
                 reference_normal = normal(context.m_vertices[reference[0]], context.m_vertices[reference[1]],
                                           context.m_vertices[reference[2]]);
             }
@@ -1954,7 +1878,7 @@ namespace cpgeo::detail
                     {
                         if (found->second.size() != 1)
                             break;
-                        const auto &face = context.m_triangles[found->second.front()];
+                        const auto &face = context.m_topology.triangles()[found->second.front()];
                         const auto face_normal =
                             normal(context.m_vertices[face[0]], context.m_vertices[face[1]],
                                    context.m_vertices[face[2]]);
@@ -1974,8 +1898,9 @@ namespace cpgeo::detail
                 polygon.push_back(vertex_at(second, position - 1));
             if (p_reverse == from_end)
                 std::ranges::reverse(polygon);
-            auto cap = stitch_polygon(polygon, context, p_limits);
-            context.m_triangles.insert(context.m_triangles.end(), cap.begin(), cap.end());
+            const auto cap_topology = stitch_polygon(polygon, context, p_limits);
+            const auto cap = cap_topology.triangles();
+            context.m_topology.append_faces(cap, context.m_vertices.size());
             result.insert(result.end(), cap.begin(), cap.end());
             if (from_end)
             {
@@ -1988,20 +1913,23 @@ namespace cpgeo::detail
                 second.erase(second.begin(), second.begin() + ends[1]);
             }
         }
-        auto strip = stitch_strip_path(first, second, context, p_reverse, p_limits);
+        // Unchanged rails and geometry have already been searched with these quality targets.
+        if (result.empty())
+            std::rethrow_exception(path_failure);
+        const auto strip_topology = stitch_strip_path(first, second, context, p_reverse, p_limits);
+        const auto strip = strip_topology.triangles();
         result.insert(result.end(), strip.begin(), strip.end());
-        return result;
+        return HalfEdgeMesh(p_mesh.m_vertices.size(), std::move(result));
     }
 
     /// Optimizes junctions and adjoining strips together through overlapping harmonic disk pockets.
-    /// @param[in] p_mesh Owned complete network candidate before acceptance.
+    /// @param[in,out] p_mesh Borrowed complete network candidate edited in place.
     /// @param[in] p_preserved_faces Leading copied source and prescribed faces protected from changes.
     /// @param[in] p_limits Soft physical quality preferences.
-    /// @return Improved connectivity with identical controls and identical leading source faces.
-    TriangleMesh SurfaceSymmetry::optimize_network(TriangleMesh p_mesh, const std::size_t p_preserved_faces,
+    void SurfaceSymmetry::optimize_network(TriangleMesh &p_mesh, const std::size_t p_preserved_faces,
                                                    const StitchingLimits &p_limits)
     {
-        HalfEdgeMesh topology(p_mesh.m_vertices.size(), p_mesh.m_triangles);
+        auto &topology = p_mesh.m_topology;
         /// Extracts a boundary-only disk from a small connected face selection.
         /// @param[in] p_face_indices Selected network faces in current global numbering.
         /// @return Disk boundary in selected-face winding, or an empty boundary for other topologies.
@@ -2010,9 +1938,9 @@ namespace cpgeo::detail
             std::set<Index> local_controls;
             for (const Index face_index : p_face_indices)
             {
-                local_triangles.push_back(p_mesh.m_triangles[face_index]);
-                local_controls.insert(p_mesh.m_triangles[face_index].begin(),
-                                      p_mesh.m_triangles[face_index].end());
+                local_triangles.push_back(p_mesh.m_topology.triangles()[face_index]);
+                local_controls.insert(p_mesh.m_topology.triangles()[face_index].begin(),
+                                      p_mesh.m_topology.triangles()[face_index].end());
             }
             if (local_controls.size() != local_triangles.size() + 2)
                 return std::vector<Index>{};
@@ -2031,12 +1959,12 @@ namespace cpgeo::detail
         for (std::size_t sweep_index = 0; sweep_index < 2; ++sweep_index)
         {
             std::vector<std::pair<double, Index>> ranked_faces;
-            for (std::size_t face_index = p_preserved_faces; face_index < p_mesh.m_triangles.size();
+            for (std::size_t face_index = p_preserved_faces; face_index < p_mesh.m_topology.triangles().size();
                  ++face_index)
-                ranked_faces.emplace_back(-1. / triangle_score(p_mesh, p_mesh.m_triangles[face_index]),
+                ranked_faces.emplace_back(-utils::triangle_quality_cost(p_mesh.m_vertices, p_mesh.m_topology.triangles()[face_index], p_limits.m_quality),
                                           static_cast<Index>(face_index));
             std::ranges::sort(ranked_faces);
-            std::vector<char> processed(p_mesh.m_triangles.size());
+            std::vector<char> processed(p_mesh.m_topology.triangles().size());
             bool improved = false;
             for (const auto &[priority, root_face] : ranked_faces)
             {
@@ -2075,56 +2003,27 @@ namespace cpgeo::detail
                     continue;
                 auto boundary = disk_boundary(selected_faces);
                 std::ranges::reverse(boundary);
-                TriangleMesh remaining_mesh;
-                remaining_mesh.m_vertices = p_mesh.m_vertices;
-                remaining_mesh.m_triangles.reserve(p_mesh.m_triangles.size() - selected_faces.size());
-                for (std::size_t face_index = 0; face_index < p_mesh.m_triangles.size(); ++face_index)
-                    if (std::ranges::find(selected_faces, static_cast<Index>(face_index)) ==
-                        selected_faces.end())
-                        remaining_mesh.m_triangles.push_back(p_mesh.m_triangles[face_index]);
-                std::vector<Triangle> reference_triangles, old_triangles;
+                HalfEdgeMesh reference_topology;
+                std::vector<Triangle> old_triangles;
                 for (const Index face_index : selected_faces)
                 {
-                    const auto &triangle = p_mesh.m_triangles[face_index];
+                    const auto &triangle = p_mesh.m_topology.triangles()[face_index];
                     old_triangles.push_back(triangle);
                     Triangle reference{};
                     for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
                         reference[2 - corner_index] = static_cast<Index>(
                             std::ranges::find(boundary, triangle[corner_index]) - boundary.begin());
-                    reference_triangles.push_back(reference);
+                    reference_topology.append_faces(std::array<Triangle, 1>{reference}, boundary.size());
                 }
                 try
                 {
-                    const auto replacement =
-                        stitch_polygon(boundary, remaining_mesh, p_limits, reference_triangles);
-                    const auto context = stitching_context(remaining_mesh, boundary);
-                    /// Scores a whole disk including its internal normal transitions.
-                    /// @param[in] p_triangles Existing or replacement disk connectivity.
-                    /// @return Total physical distortion and soft boundary/normal penalties.
-                    const auto disk_cost = [&](const std::vector<Triangle> &p_triangles) {
-                        double total_cost = 0.;
-                        for (std::size_t first_index = 0; first_index < p_triangles.size(); ++first_index)
-                        {
-                            const auto &first_triangle = p_triangles[first_index];
-                            total_cost += candidate_cost(remaining_mesh, context, first_triangle, p_limits);
-                            for (std::size_t second_index = 0; second_index < first_index; ++second_index)
-                            {
-                                const auto &second_triangle = p_triangles[second_index];
-                                const std::size_t shared_count =
-                                    std::ranges::count_if(first_triangle, [&](const Index p_control_index) {
-                                        return std::ranges::find(second_triangle, p_control_index) !=
-                                               second_triangle.end();
-                                    });
-                                if (shared_count != 2)
-                                    continue;
-                                total_cost +=
-                                    normal_transition_cost(p_mesh, first_triangle, second_triangle, p_limits);
-                            }
-                        }
-                        return total_cost;
-                    };
+                    const auto replacement_topology =
+                        stitch_polygon(boundary, p_mesh, p_limits, reference_topology, selected_faces);
+                    const auto replacement = replacement_topology.triangles();
+                    const auto context = stitching_context(p_mesh, boundary, {}, selected_faces);
                     if (replacement.size() != selected_faces.size() ||
-                        !(disk_cost(replacement) < disk_cost(old_triangles) * (1. - 1e-10)))
+                        !(patch_cost(p_mesh, context, replacement, p_limits) <
+                          patch_cost(p_mesh, context, old_triangles, p_limits) * (1. - 1e-10)))
                         continue;
                     bool valid = true;
                     for (std::size_t first_index = 0; first_index < replacement.size() && valid;
@@ -2138,9 +2037,7 @@ namespace cpgeo::detail
                             }
                     if (!valid)
                         continue;
-                    for (std::size_t face_index = 0; face_index < selected_faces.size(); ++face_index)
-                        p_mesh.m_triangles[selected_faces[face_index]] = replacement[face_index];
-                    topology = HalfEdgeMesh(p_mesh.m_vertices.size(), p_mesh.m_triangles);
+                    topology.replace_faces(selected_faces, replacement);
                     improved = true;
                 }
                 catch (const NumericalError &)
@@ -2151,22 +2048,21 @@ namespace cpgeo::detail
             if (!improved)
                 break;
         }
-        return p_mesh;
+
     }
 
     /// Closes junction loops between stitched boundary strips using their existing rim vertices.
-    /// @param[in] p_mesh Copied source faces and inter-patch strips.
+    /// @param[in,out] p_mesh Copied source faces and inter-patch strips.
     /// @param[in] p_patch Original boundary vertex provenance.
     /// @param[in] p_group Copy transformations.
     /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
-    /// @return Closed mesh with the original vertices and source faces preserved.
-    TriangleMesh SurfaceSymmetry::close_junctions(TriangleMesh p_mesh, const SymmetryPatch &p_patch,
+    void SurfaceSymmetry::close_junctions(TriangleMesh &p_mesh, const SymmetryPatch &p_patch,
                                                   std::span<const AffineTransform> p_group,
                                                   const StitchingLimits &p_limits)
     {
         std::map<std::pair<Index, Index>, std::vector<std::pair<Index, Index>>> directed_edges;
         std::set<std::pair<Index, Index>> existing;
-        for (const auto &face : p_mesh.m_triangles)
+        for (const auto &face : p_mesh.m_topology.triangles())
             for (std::size_t corner = 0; corner < 3; ++corner)
             {
                 const auto start = face[corner], end = face[(corner + 1) % 3];
@@ -2250,8 +2146,9 @@ namespace cpgeo::detail
                 std::vector<Index> first(loop.rbegin(), loop.rend()), second(image.rbegin(), image.rend());
                 first.push_back(first.front());
                 second.push_back(second.front());
-                auto strip = stitch_strip(first, second, p_mesh, false, p_limits);
-                p_mesh.m_triangles.insert(p_mesh.m_triangles.end(), strip.begin(), strip.end());
+                const auto strip_topology = stitch_strip(first, second, p_mesh, false, p_limits);
+                const auto strip = strip_topology.triangles();
+                p_mesh.m_topology.append_faces(strip, p_mesh.m_vertices.size());
                 joined[index] = joined[found->second] = true;
                 break;
             }
@@ -2260,16 +2157,17 @@ namespace cpgeo::detail
         {
             if (joined[index])
                 continue;
-            const auto cap = stitch_polygon(loops[index], p_mesh, p_limits);
-            p_mesh.m_triangles.insert(p_mesh.m_triangles.end(), cap.begin(), cap.end());
+            const auto cap_topology = stitch_polygon(loops[index], p_mesh, p_limits);
+            const auto cap = cap_topology.triangles();
+            p_mesh.m_topology.append_faces(cap, p_mesh.m_vertices.size());
         }
-        const HalfEdgeMesh topology(p_mesh.m_vertices.size(), p_mesh.m_triangles);
+        const auto &topology = p_mesh.m_topology;
         if (!topology.boundary_loops().empty() ||
-            p_mesh.m_triangles.size() + 4 != 2 * p_mesh.m_vertices.size())
+            p_mesh.m_topology.triangles().size() + 4 != 2 * p_mesh.m_vertices.size())
             throw NumericalError("Symmetry stitching did not close a genus-zero mesh: vertices=" +
                                  std::to_string(p_mesh.m_vertices.size()) +
-                                 " faces=" + std::to_string(p_mesh.m_triangles.size()));
-        return p_mesh;
+                                 " faces=" + std::to_string(p_mesh.m_topology.triangles().size()));
+
     }
 
     double SurfaceSymmetry::CuttingPlane::signed_distance(const Point3 &p_point) const noexcept
@@ -2379,11 +2277,12 @@ namespace cpgeo::detail
                 patch.m_mesh.m_vertices.push_back(source.m_vertices[vertex]);
                 patch.m_source_indices.push_back(static_cast<Index>(vertex));
             }
-        for (std::size_t face_index = 0; face_index < source.m_triangles.size(); ++face_index)
+        patch.m_mesh.m_topology.append_faces({}, patch.m_mesh.m_vertices.size());
+        for (std::size_t face_index = 0; face_index < source.m_topology.triangles().size(); ++face_index)
             if (region.m_retained_faces[face_index])
             {
-                const auto &face = source.m_triangles[face_index];
-                patch.m_mesh.m_triangles.push_back({local[face[0]], local[face[1]], local[face[2]]});
+                const auto &face = source.m_topology.triangles()[face_index];
+                patch.m_mesh.m_topology.append_faces(std::array<Triangle, 1>{Triangle{local[face[0]], local[face[1]], local[face[2]]}}, patch.m_mesh.m_vertices.size());
             }
         for (const auto &[start, end, outside] : region.m_boundary_edges)
         {
@@ -2427,7 +2326,7 @@ namespace cpgeo::detail
             if (!(sides.size() == 2 && sides[0][2] == sides[1][2]))
                 patch.m_boundary_edges.insert(patch.m_boundary_edges.end(), sides.begin(), sides.end());
         std::vector<char> used_controls(patch.m_mesh.m_vertices.size());
-        for (const auto &triangle : patch.m_mesh.m_triangles)
+        for (const auto &triangle : patch.m_mesh.m_topology.triangles())
             for (const Index control_index : triangle)
                 used_controls[control_index] = true;
         for (const auto &boundary_edge : patch.m_boundary_edges)
@@ -2442,9 +2341,7 @@ namespace cpgeo::detail
                 compact_positions.push_back(patch.m_mesh.m_vertices[control_index]);
                 compact_sources.push_back(patch.m_source_indices[control_index]);
             }
-        for (auto &triangle : patch.m_mesh.m_triangles)
-            for (auto &control_index : triangle)
-                control_index = compact_indices[control_index];
+        patch.m_mesh.m_topology.remap_vertices(compact_indices, compact_positions.size());
         for (auto &boundary_edge : patch.m_boundary_edges)
         {
             boundary_edge[0] = compact_indices[boundary_edge[0]];
@@ -2456,7 +2353,7 @@ namespace cpgeo::detail
         patch.m_mesh.m_vertices = std::move(compact_positions);
         patch.m_source_indices = std::move(compact_sources);
         std::set<std::array<Index, 2>> corners;
-        for (const auto &face : source.m_triangles)
+        for (const auto &face : source.m_topology.triangles())
             for (std::size_t corner = 0; corner < 3; ++corner)
             {
                 const auto vertex = face[corner], outside = face[(corner + 1) % 3];
@@ -2496,7 +2393,7 @@ namespace cpgeo::detail
                 }
         const bool complete_fixed_orbits = std::ranges::all_of(
             p_fixed_indices, [&](Index p_vertex) { return prescribed_images[p_vertex] >= 0; });
-        for (const auto &face : source.m_triangles)
+        for (const auto &face : source.m_topology.triangles())
             if (complete_fixed_orbits && std::ranges::all_of(face, [&](Index p_vertex) {
                     return fixed[p_vertex] && prescribed_images[p_vertex] >= 0;
                 }))
@@ -2505,7 +2402,7 @@ namespace cpgeo::detail
                                      prescribed_images[face[2]]};
                 if (image[0] / primary_count != image[1] / primary_count ||
                     image[1] / primary_count != image[2] / primary_count)
-                    patch.m_fixed_triangles.push_back(image);
+                    patch.m_fixed_topology.append_faces(std::array<Triangle, 1>{image}, primary_count * p_group.size());
             }
         return patch;
     }
@@ -2680,9 +2577,7 @@ namespace cpgeo::detail
                         assignment_costs[matrix_position] = ranked_phases.front().first;
                         auto &interface = candidate_interfaces[matrix_position];
                         interface.m_source_copy = static_cast<Index>(copy_index);
-                        interface.m_target_copy = target_copy;
                         interface.m_source_neighbor = static_cast<Index>(neighbor_index);
-                        interface.m_target_neighbor = inverse_index;
                         interface.m_reverse_faces = determinant(p_group[copy_index]) < 0.;
                         for (const Index control_index : first_chain)
                             interface.m_first_chain.push_back(
@@ -2734,29 +2629,32 @@ namespace cpgeo::detail
                 result.m_correspondence.m_relations[primary * p_group.size() + tile] = {
                     static_cast<Index>(primary), image, static_cast<Index>(tile)};
             }
-            for (auto face : p_patch.m_mesh.m_triangles)
+            for (auto face : p_patch.m_mesh.m_topology.triangles())
             {
                 for (auto &corner : face)
                     corner += static_cast<Index>(tile * count);
                 if (determinant(transform) < 0)
                     std::swap(face[0], face[2]);
-                mesh.m_triangles.push_back(face);
+                mesh.m_topology.append_faces(std::array<Triangle, 1>{face}, mesh.m_vertices.size());
             }
         }
+        mesh.m_topology.append_faces({}, mesh.m_vertices.size());
         if (p_limits.m_preserve_fixed_connectivity)
-            mesh.m_triangles.insert(mesh.m_triangles.end(), p_patch.m_fixed_triangles.begin(),
-                                    p_patch.m_fixed_triangles.end());
-        const auto preserved_faces = mesh.m_triangles.size();
-        mesh = complete_planar_junctions(std::move(mesh), p_limits);
+            mesh.m_topology.append_faces(p_patch.m_fixed_topology.triangles(), mesh.m_vertices.size());
+        const auto preserved_faces = mesh.m_topology.triangles().size();
+        complete_planar_junctions(mesh, p_limits);
         const auto interfaces = pair_interfaces(p_patch, p_group, mesh);
-        const auto &limits = p_limits;
-        const TriangleMesh source_mesh = mesh;
+        // Fallback edits only connectivity. Retain it only for candidates eligible for disk closure.
+        std::optional<HalfEdgeMesh> fallback_topology;
+        if (p_group.size() == 1 ||
+            (p_limits.m_preserve_fixed_connectivity && !p_patch.m_fixed_topology.triangles().empty()))
+            fallback_topology.emplace(mesh.m_topology);
         try
         {
             for (const auto &interface : interfaces)
             {
                 double best_cost = std::numeric_limits<double>::infinity();
-                std::vector<Triangle> selected_strip;
+                HalfEdgeMesh selected_strip;
                 std::string failure_reason;
                 const auto context =
                     stitching_context(mesh, interface.m_first_chain, interface.m_second_candidates.front());
@@ -2764,10 +2662,8 @@ namespace cpgeo::detail
                     try
                     {
                         auto candidate = stitch_strip(interface.m_first_chain, second_chain, mesh,
-                                                      interface.m_reverse_faces, limits);
-                        double total_cost = 0.;
-                        for (const auto &triangle : candidate)
-                            total_cost += candidate_cost(mesh, context, triangle, limits);
+                                                      interface.m_reverse_faces, p_limits);
+                        const double total_cost = patch_cost(mesh, context, candidate.triangles(), p_limits);
                         if (total_cost < best_cost)
                         {
                             best_cost = total_cost;
@@ -2778,7 +2674,7 @@ namespace cpgeo::detail
                     {
                         failure_reason = exception.what();
                     }
-                if (selected_strip.empty())
+                if (selected_strip.triangles().empty())
                 {
                     const bool open_junction_port =
                         interface.m_first_chain.front() != interface.m_first_chain.back() &&
@@ -2795,27 +2691,28 @@ namespace cpgeo::detail
                                          " controls=" + std::to_string(interface.m_first_chain.size()) +
                                          ": " + failure_reason);
                 }
-                mesh.m_triangles.insert(mesh.m_triangles.end(), selected_strip.begin(), selected_strip.end());
+                mesh.m_topology.append_faces(selected_strip.triangles(), mesh.m_vertices.size());
             }
-            mesh = close_junctions(std::move(mesh), p_patch, p_group, limits);
-            mesh = optimize_network(std::move(mesh), preserved_faces, limits);
-            validate_seams(mesh, preserved_faces, limits);
+            close_junctions(mesh, p_patch, p_group, p_limits);
+            optimize_network(mesh, preserved_faces, p_limits);
+            validate_seams(mesh, preserved_faces);
         }
         catch (const NumericalError &)
         {
             // Closing each source boundary with a disk cannot join separate symmetry copies.
-            if (p_group.size() > 1 &&
-                (!limits.m_preserve_fixed_connectivity || p_patch.m_fixed_triangles.empty()))
+            if (!fallback_topology)
                 throw;
-            mesh = source_mesh;
-            const auto loops = HalfEdgeMesh(mesh.m_vertices.size(), mesh.m_triangles).boundary_loops();
+            mesh.m_topology = std::move(*fallback_topology);
+            const auto loops = mesh.m_topology.boundary_loops();
             for (const auto &loop : loops)
             {
-                const auto triangles = stitch_complete_loop(loop, mesh, limits);
-                mesh.m_triangles.insert(mesh.m_triangles.end(), triangles.begin(), triangles.end());
+                const auto triangles_topology = stitch_complete_loop(loop, mesh, p_limits);
+                const auto triangles = triangles_topology.triangles();
+                mesh.m_topology.append_faces(triangles, mesh.m_vertices.size());
             }
-            validate_seams(mesh, preserved_faces, limits);
+            validate_seams(mesh, preserved_faces);
         }
+        utils::optimize_edge_flips(mesh.m_vertices, mesh.m_topology, 10000, {}, 0, p_limits.m_quality);
         return result;
     }
 
@@ -2844,9 +2741,10 @@ namespace cpgeo::detail
         Point3 center{};
         for (const auto &transform : group)
             center = add_scaled(center, 1. / group.size(), apply_transform(transform, {}));
-        const StitchingLimits configured_limits{
-            p_options.m_min_triangle_angle_degrees * std::numbers::pi / 180.,
-            std::cos(p_options.m_max_normal_angle_degrees * std::numbers::pi / 180.),
+        StitchingLimits limits{
+            {p_options.m_min_triangle_angle_degrees * std::numbers::pi / 180.,
+             std::cos(p_options.m_max_normal_angle_degrees * std::numbers::pi / 180.),
+             p_options.m_spacing},
             planar_features(p_source.m_control_mesh)};
         SymmetryPatch patch;
         SymmetricMesh result;
@@ -2856,7 +2754,6 @@ namespace cpgeo::detail
         {
             if (!preserve_fixed_connectivity && p_options.m_fixed_control_indices.empty())
                 continue;
-            auto limits = configured_limits;
             limits.m_preserve_fixed_connectivity = preserve_fixed_connectivity;
             std::set<std::vector<Index>> attempted_regions;
             for (const double collar_fraction : {.18, .09, 0., .36, .54})
@@ -2998,9 +2895,7 @@ namespace cpgeo::detail
             remap[order[vertex]] = static_cast<Index>(vertex);
             result.m_mesh.m_vertices.push_back(positions[order[vertex]]);
         }
-        for (auto &face : result.m_mesh.m_triangles)
-            for (auto &corner : face)
-                corner = remap[corner];
+        result.m_mesh.m_topology.remap_vertices(remap, result.m_mesh.m_vertices.size());
         for (auto &relation : result.m_correspondence.m_relations)
         {
             relation[0] = remap[relation[0]];

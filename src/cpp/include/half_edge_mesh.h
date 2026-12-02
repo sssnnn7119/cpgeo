@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <span>
+#include <array>
 #include <vector>
 
 namespace cpgeo
@@ -15,6 +16,9 @@ namespace cpgeo
     public:
         static constexpr Index m_invalid = -1;
 
+        /// Creates an empty topology with no vertices or faces.
+        HalfEdgeMesh() = default;
+
         /// Builds half-edge connectivity, preserving vertex indices and face winding.
         ///
         /// @param[in] p_vertex_count Number of vertices, including isolated vertices.
@@ -24,8 +28,47 @@ namespace cpgeo
         /// @throws std::length_error The vertex or half-edge index range exceeds capacity.
         HalfEdgeMesh(std::size_t p_vertex_count, std::vector<Triangle> p_triangles);
 
+        /// Validates staged edits and prepares immutable adjacency for concurrent readers.
+        /// Call under exclusive ownership before publishing an edited mesh to worker threads.
+        /// @throws std::invalid_argument Invalid winding or a nonmanifold edge or vertex.
+        void validate() const;
+
+        /// Appends candidate faces while preserving existing face indices.
+        /// Structural edits invalidate cached adjacency; validate or the first adjacency query
+        /// rebuilds it once for the completed edit batch.
+        /// @param[in] p_triangles New oriented faces borrowed for this edit.
+        /// @param[in] p_vertex_count Updated vertex range; zero retains the current range.
+        void append_faces(std::span<const Triangle> p_triangles, std::size_t p_vertex_count = 0);
+
+        /// Replaces equal-sized face slots and invalidates cached adjacency.
+        /// @param[in] p_face_indices Existing face slots replaced by this edit.
+        /// @param[in] p_triangles Replacement faces in matching slot order.
+        void replace_faces(std::span<const Index> p_face_indices, std::span<const Triangle> p_triangles);
+
+        /// Removes selected faces and appends a new cavity triangulation in one edit.
+        /// @param[in] p_removed_faces Existing face indices removed by the edit.
+        /// @param[in] p_triangles New cavity faces appended after retained faces.
+        void replace_cavity(std::span<const Index> p_removed_faces, std::span<const Triangle> p_triangles);
+
+        /// Relabels vertices without changing face slots or half-edge adjacency.
+        /// @param[in] p_vertex_indices Old-to-new vertex indices, including isolated vertices.
+        /// @param[in] p_vertex_count Updated size of the vertex index range.
+        void remap_vertices(std::span<const Index> p_vertex_indices, std::size_t p_vertex_count);
+
+        /// Reverses every face while retaining the face order and vertex indices.
+        void reverse_winding();
+
+        /// Applies independent edge splits and collapses followed by vertex compaction.
+        /// @param[in] p_split_edges Rows contain first endpoint, second endpoint and inserted vertex.
+        /// @param[in] p_collapses Old vertex to retained vertex, or m_invalid for an unchanged vertex.
+        /// @param[in] p_vertex_indices Expanded old-to-new compact vertex numbering.
+        /// @param[in] p_vertex_count Compacted vertex range.
+        void remesh_edges(std::span<const std::array<Index, 3>> p_split_edges,
+                          std::span<const Index> p_collapses, std::span<const Index> p_vertex_indices,
+                          std::size_t p_vertex_count);
+
         /// Borrows the current oriented faces in input face order.
-        /// @return A view valid for the lifetime of the mesh or until assignment.
+        /// @return A zero-copy view valid until the next topology edit, assignment or destruction.
         [[nodiscard]] std::span<const Triangle> triangles() const noexcept;
 
         /// Counts all vertices, including isolated vertices.
@@ -62,8 +105,13 @@ namespace cpgeo
         [[nodiscard]] bool flip_edge(Index p_edge);
 
     private:
+        /// Refreshes cached twins and outgoing edges after a structural edit.
+        void ensure_connectivity() const;
+
+        std::size_t m_vertex_count = 0;
         std::vector<Triangle> m_triangles;
-        std::vector<Index> m_twins;
-        std::vector<Index> m_outgoing;
+        mutable std::vector<Index> m_twins;
+        mutable std::vector<Index> m_outgoing;
+        mutable bool m_connectivity_dirty = false;
     };
 } // namespace cpgeo

@@ -39,7 +39,7 @@ static void check_cocircular_rings()
         vertices.push_back({0., 0., 1.});
         vertices.push_back({0., 0., -1.});
         const auto triangles = utils::triangulate_unit_sphere(vertices);
-        CHECK(triangles.size() == 72);
+        CHECK(triangles.triangles().size() == 72);
         check_reference_mesh({vertices, triangles});
     }
 }
@@ -62,9 +62,9 @@ int main()
     // Interleave the poles and equator to check faces against the caller's site order.
     const std::array<Point3, 6> octahedron{{{0,0,1}, {0,-1,0}, {-1,0,0}, {0,0,-1}, {1,0,0}, {0,1,0}}};
     const auto faces = utils::triangulate_unit_sphere(octahedron);
-    CHECK(faces.size() == 8);
+    CHECK(faces.triangles().size() == 8);
     check_reference_mesh({octahedron, faces});
-    const HalfEdgeMesh topology(octahedron.size(), faces);
+    const auto &topology = faces;
     for (Index vertex = 0; vertex < 6; ++vertex) {
         const Index start = topology.outgoing(vertex);
         Index edge = start;
@@ -76,18 +76,19 @@ int main()
     }
     CHECK(topology.boundary_loops().empty());
     auto open = faces;
-    const auto hole = open.back();
-    open.pop_back();
-    const auto loops = HalfEdgeMesh(octahedron.size(), open).boundary_loops();
+    const auto hole = open.triangles().back();
+    open.replace_cavity(std::array<Index, 1>{static_cast<Index>(open.triangles().size() - 1)}, {});
+    const auto loops = open.boundary_loops();
     CHECK(loops.size() == 1 && loops[0].size() == 3);
     CHECK(std::is_permutation(hole.begin(), hole.end(), loops[0].begin()));
-    const auto flipped = utils::optimize_edge_flips(octahedron, topology, 3, octahedron);
-    check_reference_mesh({octahedron, flipped.triangles()});
+    auto flipped = topology;
+    utils::optimize_edge_flips(octahedron, flipped, 3, octahedron);
+    check_reference_mesh({octahedron, flipped});
 
     const std::array<Point2, 4> points{{{0,0}, {2,0}, {2,1}, {0,2}}};
     const auto planar = utils::triangulate_delaunay(points);
-    CHECK(planar.size() == 2);
-    for (const auto &triangle : planar) {
+    CHECK(planar.triangles().size() == 2);
+    for (const auto &triangle : planar.triangles()) {
         const auto first_vertex = points.at(triangle[0]), second_vertex = points.at(triangle[1]),
                    third_vertex = points.at(triangle[2]);
         CHECK((second_vertex[0] - first_vertex[0]) * (third_vertex[1] - first_vertex[1]) -

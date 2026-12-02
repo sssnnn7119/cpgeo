@@ -73,7 +73,7 @@ static void check_basis(const BasisValue &p_basis, std::span<const double> p_ent
 /// Checks batched row ordering, derivative layout and deterministic parallel reduction.
 ///
 /// @param[in] p_surface Surface with fixed control points.
-static void check_parallel_mapping(const Surface &p_surface)
+static void check_parallel_mapping(const CPGEO &p_surface)
 {
     std::vector<Point2> points;
     for (int query_index = 0; query_index < 320; ++query_index)
@@ -136,7 +136,7 @@ int main()
 {
     set_max_threads(1);
     const auto mesh = waisted_mesh();
-    const Surface surface(view(mesh), {.m_influence_count = 12});
+    const CPGEO surface(view(mesh), {.m_influence_count = 12});
     check_parallel_mapping(surface);
     check_local_frame(mesh);
     const std::array<Point2, 1> uv_points{{{0.37, -0.51}}};

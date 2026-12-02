@@ -1,5 +1,10 @@
 #pragma once
 
+#include "detail/surface_builder.h"
+#include "detail/surface_mapper.h"
+#include "detail/surface_reconstructor.h"
+#include "detail/surface_symmetry.h"
+#include "types/surface_state.h"
 #include "types/basis_value.h"
 #include "types/coordinates.h"
 #include "types/evaluation_order.h"
@@ -18,7 +23,7 @@
 #include "utils/surface_functions.h"
 
 #include <cstddef>
-#include <memory>
+#include <shared_mutex>
 #include <span>
 #include <vector>
 
@@ -27,7 +32,7 @@ namespace cpgeo
     // Owns a fully initialized, closed genus-zero surface. Inputs are borrowed
     // only for the call. Readers may overlap; mutations serialize with all other
     // operations on this instance and publish only on success.
-    class Surface final
+    class CPGEO final
     {
     public:
         /// Builds a surface from a closed genus-zero control mesh. The surface owns its
@@ -36,19 +41,24 @@ namespace cpgeo
         /// @param[in] p_control_mesh Closed genus-zero control mesh in physical space, with faces
         ///     indexing its vertices.
         /// @param[in] p_options Control influence count.
-        explicit Surface(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
+        explicit CPGEO(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
+
+        /// Takes ownership of an existing half-edge control mesh and builds its reference knots.
+        /// @param[in] p_control_mesh Owned physical mesh with established connectivity.
+        /// @param[in] p_options Surface construction options.
+        explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {});
 
         /// Releases the surface after its last concurrent operation has finished. Previously
         /// returned snapshots remain valid.
-        ~Surface();
+        ~CPGEO() = default;
         /// Keeps each surface bound to its own geometry and synchronization state.
         ///
         /// @param[in] p_other Source surface for the deleted copy operation.
-        Surface(const Surface &p_other) = delete;
+        CPGEO(const CPGEO &p_other) = delete;
         /// Prevents replacing a surface by copying another instance.
         ///
         /// @param[in] p_other Source surface for the deleted copy operation.
-        Surface &operator=(const Surface &p_other) = delete;
+        CPGEO &operator=(const CPGEO &p_other) = delete;
 
         /// Captures the surface at one point in time.
         ///
@@ -68,6 +78,10 @@ namespace cpgeo
         /// @param[in] p_control_mesh Closed genus-zero control mesh in physical space, with faces
         ///     indexing its vertices.
         void replace_control_mesh(MeshView p_control_mesh);
+
+        /// Publishes a replacement mesh by transferring its existing half-edge topology.
+        /// @param[in] p_control_mesh Owned replacement physical mesh.
+        void replace_control_mesh(TriangleMesh p_control_mesh);
 
         /// Evaluates physical positions and their fixed-chart UV derivatives through order.
         ///
@@ -161,7 +175,12 @@ namespace cpgeo
         void symmetry_apply(const SymmetryGroup &p_options);
 
     private:
-        class Impl;
-        std::unique_ptr<Impl> m_impl;
+        // The reconstructor borrows the builder and mapper throughout its lifetime.
+        mutable std::shared_mutex m_state_mutex;
+        const detail::SurfaceBuilder m_builder{};
+        const detail::SurfaceMapper m_mapper{};
+        const detail::SurfaceReconstructor m_reconstructor;
+        const detail::SurfaceSymmetry m_symmetry{};
+        detail::SurfaceState m_state;
     };
 } // namespace cpgeo
