@@ -14,10 +14,6 @@ Size, Int, Double = ctypes.c_size_t, ctypes.c_int32, ctypes.c_double
 Doubles, Indices, Handle = Pointer(Double), Pointer(Int), ctypes.c_void_p
 
 
-class SurfaceOptions(ctypes.Structure):
-    _fields_ = [("influence_count", Size)]
-
-
 class Sampling(ctypes.Structure):
     _fields_ = [("seed_size", Double), ("sweeps", Size)]
 
@@ -32,7 +28,7 @@ class FitOptions(ctypes.Structure):
 
 class SymmetryGroup(ctypes.Structure):
     _fields_ = [("generators", Doubles), ("generator_count", Size), ("spacing", Double),
-                ("fixed_control_indices", Indices), ("fixed_count", Size), ("replicate_primary", ctypes.c_bool),
+                ("fixed_control_indices", Indices), ("fixed_count", Size),
                 ("primary_direction", Double * 3), ("min_triangle_angle_degrees", Double),
                 ("max_normal_angle_degrees", Double)]
 
@@ -58,6 +54,11 @@ class Mesh(ctypes.Structure):
 class SymmetryMap(ctypes.Structure):
     _fields_ = [("relation_count", Size), ("relations", Indices), ("transform_count", Size),
                 ("transforms", Doubles), ("fixed_count", Size)]
+
+
+class SurfaceOptions(ctypes.Structure):
+    _fields_ = [("influence_count", Size), ("constraints", Pointer(SymmetryGroup)),
+                ("restored_map", Pointer(SymmetryMap))]
 
 
 class Snapshot(ctypes.Structure):
@@ -181,6 +182,12 @@ class SurfaceSnapshot(NamedTuple):
     transforms: numpy.ndarray
     fixed_count: int
     influence_count: int
+    fixed_control_indices: numpy.ndarray
+    generators: numpy.ndarray
+    symmetry_spacing: float
+    primary_direction: numpy.ndarray
+    min_triangle_angle_degrees: float
+    max_normal_angle_degrees: float
 
 
 def _check_status(status, function, arguments):
@@ -208,6 +215,9 @@ _native_library.cpgeo_get_max_threads.errcheck = _check_status
 _native_library.cpgeo_surface_create.argtypes = [Pointer(Mesh), Pointer(SurfaceOptions), Pointer(Handle)]
 _native_library.cpgeo_surface_create.restype = ctypes.c_int
 _native_library.cpgeo_surface_create.errcheck = _check_status
+_native_library.cpgeo_surface_create_with_reference.argtypes = [Pointer(Mesh), Pointer(SurfaceOptions), Doubles, Pointer(Handle)]
+_native_library.cpgeo_surface_create_with_reference.restype = ctypes.c_int
+_native_library.cpgeo_surface_create_with_reference.errcheck = _check_status
 
 _native_library.cpgeo_surface_destroy.argtypes = [Handle]
 _native_library.cpgeo_surface_destroy.restype = None
@@ -219,13 +229,13 @@ _native_library.cpgeo_snapshot_create.errcheck = _check_status
 _native_library.cpgeo_snapshot_destroy.argtypes = [Pointer(Snapshot)]
 _native_library.cpgeo_snapshot_destroy.restype = None
 
-_native_library.cpgeo_surface_set_control_points.argtypes = [Handle, Doubles, Size]
+_native_library.cpgeo_surface_fixed_control_indices.argtypes = [Handle, Indices, Size, Pointer(Size)]
+_native_library.cpgeo_surface_fixed_control_indices.restype = ctypes.c_int
+_native_library.cpgeo_surface_fixed_control_indices.errcheck = _check_status
+
+_native_library.cpgeo_surface_set_control_points.argtypes = [Handle, Doubles, Size, ctypes.c_bool]
 _native_library.cpgeo_surface_set_control_points.restype = ctypes.c_int
 _native_library.cpgeo_surface_set_control_points.errcheck = _check_status
-
-_native_library.cpgeo_surface_replace_control_mesh.argtypes = [Handle, Pointer(Mesh)]
-_native_library.cpgeo_surface_replace_control_mesh.restype = ctypes.c_int
-_native_library.cpgeo_surface_replace_control_mesh.errcheck = _check_status
 
 _native_library.cpgeo_reference_to_uv.argtypes = [Doubles, Size, Doubles]
 _native_library.cpgeo_reference_to_uv.restype = ctypes.c_int
@@ -293,13 +303,7 @@ _native_library.cpgeo_surface_sample_mesh.errcheck = _check_status
 _native_library.cpgeo_mesh_destroy.argtypes = [Pointer(Mesh)]
 _native_library.cpgeo_mesh_destroy.restype = None
 
-_native_library.cpgeo_surface_reconstruct.argtypes = [
-    Handle,
-    Pointer(Reconstruction),
-    Indices,
-    Size,
-    Indices,
-]
+_native_library.cpgeo_surface_reconstruct.argtypes = [Handle, Pointer(Reconstruction)]
 _native_library.cpgeo_surface_reconstruct.restype = ctypes.c_int
 _native_library.cpgeo_surface_reconstruct.errcheck = _check_status
 
@@ -384,14 +388,6 @@ def unpack_map(mapping):
             copy(mapping.transforms, (mapping.transform_count, 4, 4)), mapping.fixed_count)
 
 
-def _fixed_indices(values):
-    """Return a contiguous vector of nonnegative control indices for a native call."""
-    indices = array([] if values is None else values, integer=True)
-    if indices.ndim != 1:
-        raise ValueError("Expected one-dimensional fixed control indices")
-    return indices
-
-
 def _order(order):
     if order not in (0, 1, 2):
         raise ValueError("Derivative order must be 0, 1 or 2")
@@ -411,13 +407,31 @@ def get_max_threads() -> int:
 
 
 def surface_create(
-    control_points: numpy.ndarray, triangles: numpy.ndarray, influence_count: int = 20
+    control_points, triangles, influence_count, generators, spacing, fixed_indices, primary_direction,
+    min_angle, max_angle, restored=None, reference_nodes=None,
 ) -> Handle:
     """Create a surface from physical control points and their oriented triangles."""
     mesh = Mesh.from_arrays(control_points, triangles)
-    options = SurfaceOptions(size(influence_count))
+    group = group_options(generators, spacing, fixed_indices, primary_direction, min_angle, max_angle)
+    options = SurfaceOptions(size(influence_count), ctypes.pointer(group))
+    if restored is not None:
+        relations, transforms = restored
+        relations = array(relations, 3, integer=True)
+        transforms = array(transforms)
+        if transforms.ndim != 3 or transforms.shape[1:] != (4, 4):
+            raise ValueError("Expected homogeneous checkpoint transforms")
+        mapping = SymmetryMap(len(relations), array_data_pointer(relations), len(transforms),
+                              array_data_pointer(transforms), group.fixed_count)
+        options.restored_map = ctypes.pointer(mapping)
     handle = Handle()
-    _native_library.cpgeo_surface_create(ctypes.byref(mesh), ctypes.byref(options), ctypes.byref(handle))
+    if reference_nodes is None:
+        _native_library.cpgeo_surface_create(ctypes.byref(mesh), ctypes.byref(options), ctypes.byref(handle))
+    else:
+        nodes = array(reference_nodes, 3)
+        if len(nodes) != len(control_points):
+            raise ValueError("Expected one reference node per control point")
+        _native_library.cpgeo_surface_create_with_reference(
+            ctypes.byref(mesh), ctypes.byref(options), array_data_pointer(nodes), ctypes.byref(handle))
     return handle
 
 
@@ -434,6 +448,7 @@ def snapshot_create(handle: Handle) -> SurfaceSnapshot:
         snapshot = result.contents
         points, faces = unpack_mesh(snapshot.mesh)
         vertex_count = len(points)
+        constraints = snapshot.options.constraints.contents
         return SurfaceSnapshot(
             points,
             faces,
@@ -441,23 +456,29 @@ def snapshot_create(handle: Handle) -> SurfaceSnapshot:
             copy(snapshot.thresholds, (vertex_count,)),
             *unpack_map(snapshot.symmetry),
             snapshot.options.influence_count,
+            copy(constraints.fixed_control_indices, (constraints.fixed_count,)),
+            copy(constraints.generators, (constraints.generator_count, 4, 4)),
+            constraints.spacing, numpy.array(constraints.primary_direction),
+            constraints.min_triangle_angle_degrees, constraints.max_normal_angle_degrees,
         )
     finally:
         _native_library.cpgeo_snapshot_destroy(result)
 
 
-def surface_set_control_points(handle: Handle, control_points: numpy.ndarray) -> None:
+def surface_fixed_control_indices(handle: Handle) -> numpy.ndarray:
+    count = Size()
+    query = _native_library.cpgeo_surface_fixed_control_indices
+    query(handle, None, 0, ctypes.byref(count))
+    indices = numpy.empty(count.value, dtype=numpy.int32)
+    if len(indices):
+        query(handle, array_data_pointer(indices), len(indices), ctypes.byref(count))
+    return indices
+
+
+def surface_set_control_points(handle: Handle, control_points: numpy.ndarray, force=False) -> None:
     """Update the physical positions of the current controls."""
     points = array(control_points, 3)
-    _native_library.cpgeo_surface_set_control_points(handle, array_data_pointer(points), len(points))
-
-
-def surface_replace_control_mesh(
-    handle: Handle, control_points: numpy.ndarray, triangles: numpy.ndarray
-) -> None:
-    """Replace the control mesh and rebuild its reference parameterization."""
-    mesh = Mesh.from_arrays(control_points, triangles)
-    _native_library.cpgeo_surface_replace_control_mesh(handle, ctypes.byref(mesh))
+    _native_library.cpgeo_surface_set_control_points(handle, array_data_pointer(points), len(points), force)
 
 
 def _evaluation_buffers(count, derivative):
@@ -626,20 +647,14 @@ def surface_reconstruct(
     smoothing_sweeps: int = 10,
     *,
     matching_alpha: float | None = 0.1,
-    fixed_control_indices: numpy.ndarray | None = None,
-) -> numpy.ndarray:
-    """Rebuild the surface and return the new indices of the prescribed fixed controls."""
-    fixed = _fixed_indices(fixed_control_indices)
-    indices = numpy.empty_like(fixed)
+) -> None:
+    """Rebuild the mesh under the instance constraints."""
     options = Reconstruction(
         Sampling(seed_size, size(smoothing_sweeps)),
         matching_alpha is not None,
         0.0 if matching_alpha is None else matching_alpha,
     )
-    _native_library.cpgeo_surface_reconstruct(
-        handle, ctypes.byref(options), array_data_pointer(fixed), len(fixed), array_data_pointer(indices)
-    )
-    return indices
+    _native_library.cpgeo_surface_reconstruct(handle, ctypes.byref(options))
 
 
 def symmetry_mirror(plane="yz", offset=0.) -> numpy.ndarray:
@@ -697,18 +712,26 @@ def symmetry_rotation(axis="z", periods=2, point=None) -> numpy.ndarray:
     return result
 
 
-def surface_symmetry(handle, generators, spacing, fixed_indices, replicate_primary, primary_direction, apply,
-                     min_triangle_angle_degrees, max_normal_angle_degrees):
-    """Call the native group preview or commit and copy the resulting mesh and shared map."""
-    generators = array(generators)
-    if generators.ndim != 3 or generators.shape[1:] != (4, 4) or len(generators) == 0:
+def group_options(generators, spacing, fixed_indices, primary_direction, min_triangle_angle_degrees, max_normal_angle_degrees):
+    generators = numpy.empty((0, 4, 4)) if generators is None else array(generators)
+    if generators.ndim != 3 or generators.shape[1:] != (4, 4):
         raise ValueError("Expected (N,4,4) homogeneous symmetry generators")
-    fixed = _fixed_indices(fixed_indices)
+    fixed = array([] if fixed_indices is None else fixed_indices, integer=True)
+    if fixed.ndim != 1:
+        raise ValueError("Expected one-dimensional fixed control indices")
     direction = array(primary_direction)
     if direction.shape != (3,):
         raise ValueError("Expected a three-component primary direction")
     group = SymmetryGroup(array_data_pointer(generators), len(generators), spacing,
-                          array_data_pointer(fixed), len(fixed), bool(replicate_primary), (Double * 3)(*direction),
+                          array_data_pointer(fixed), len(fixed), (Double * 3)(*direction),
+                          min_triangle_angle_degrees, max_normal_angle_degrees)
+    group._buffers = (generators, fixed)
+    return group
+
+
+def surface_symmetry(handle, generators, spacing, fixed_indices, primary_direction, apply,
+                     min_triangle_angle_degrees, max_normal_angle_degrees):
+    group = group_options(generators, spacing, fixed_indices, primary_direction,
                           min_triangle_angle_degrees, max_normal_angle_degrees)
     if apply:
         _native_library.cpgeo_surface_symmetry_apply(handle, ctypes.byref(group))

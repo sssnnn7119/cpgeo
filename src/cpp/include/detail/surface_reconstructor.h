@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../types/reconstruction.h"
+#include "../types/symmetric_mesh.h"
 #include "surface_builder.h"
 #include "surface_mapper.h"
 #include "../types/surface_state.h"
@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <vector>
 
 namespace cpgeo::detail
@@ -75,13 +76,25 @@ namespace cpgeo::detail
         ///     operation.
         /// @param[in] p_options Sampling settings, control-fitting switch, and regularization
         ///     weight.
-        /// @param[in] p_fixed_control_indices Current indices of controls to retain at their
-        ///     exact physical positions.
-        /// @return The candidate state and the new fixed-control indices in input order.
-        [[nodiscard]] Reconstruction reconstruct(const SurfaceState &p_source,
-                                                 const ReconstructionOptions &p_options, std::span<const Index> p_fixed_control_indices) const;
+        /// @return Complete candidate, including its current fixed labels and group action.
+        [[nodiscard]] SurfaceState reconstruct(const SurfaceState &p_source,
+                                               const ReconstructionOptions &p_options) const;
 
     private:
+        struct ReconstructionSample
+        {
+            SymmetricMesh m_controls;
+            std::vector<Point3> m_fixed_targets; // Surface samples before restoring prescribed controls.
+        };
+
+        /// Orders reference seeds with fixed controls first and remaps their original faces.
+        static TriangleMesh order_fixed_seeds(const SurfaceSnapshot &p_geometry);
+        /// Samples the physical surface and restores the prescribed control positions.
+        ReconstructionSample sample_reconstruction_mesh(const SurfaceState &p_source, const SamplingOptions &p_sampling) const;
+        /// Stitches the sampled mesh and validates its fixed orbits and seam geometry.
+        static void apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints);
+        void fit_primary(SurfaceState &p_candidate, double p_alpha) const;
+
         /// Local spring problem. Movable vertices precede its read-only boundary.
         struct SmoothingPatch
         {
@@ -124,6 +137,15 @@ namespace cpgeo::detail
         /// @param[in] p_fixed Number of protected leading reference vertices.
         void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
                                                          TriangleMesh &p_mesh, std::size_t p_fixed) const;
+
+        using SeedEdge = std::tuple<double, Index, Index>; // Signed length priority and endpoints.
+        enum class DensityChange { none, collapsed, split };
+
+        /// Ranks admissible edge lengths for one density adjustment.
+        static std::vector<SeedEdge> rank_seed_edges(const TriangleMesh &p_mesh, std::span<const Point3> p_positions,
+                                                     double p_size, std::size_t p_fixed);
+        /// Applies compatible collapses and splits and compacts the resulting reference mesh.
+        static DensityChange apply_seed_edits(TriangleMesh &p_mesh, std::span<const SeedEdge> p_candidates);
 
         /// Splits long edges and collapses short ones using their physical lengths.
         ///
@@ -260,14 +282,6 @@ namespace cpgeo::detail
         /// @param[in] p_breaks Strictly increasing normalized knot breaks.
         /// @return One parameter per control point.
         [[nodiscard]] static std::vector<double> spline_sites(std::span<const double> p_breaks);
-        /// Solves the tensor-product interpolation equations on the Greville grid.
-        /// @param[in] p_u_breaks Normalized knot breaks on the first axis.
-        /// @param[in] p_v_breaks Normalized knot breaks on the second axis.
-        /// @param[in] p_samples Physical grid sites with v varying fastest.
-        /// @return Bicubic poles in the sample grid order.
-        [[nodiscard]] static std::vector<Point3> interpolate_grid(std::span<const double> p_u_breaks,
-                                                           std::span<const double> p_v_breaks,
-                                                           std::vector<Point3> p_samples);
         /// Evaluates position and both tangent vectors in patch coordinates.
         /// @param[in] p_patch Fitted surface and its normalized knot breaks.
         /// @param[in] p_u_parameter Local parameter on the first axis.

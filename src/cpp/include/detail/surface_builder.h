@@ -29,7 +29,7 @@ namespace cpgeo::detail
         /// @return An owned surface state with oriented knots, connectivity, support index, and
         ///     symmetry map.
         [[nodiscard]] SurfaceState build(TriangleMesh p_control_mesh, const SurfaceOptions &p_options,
-                                         SymmetryMap p_correspondence = {}) const;
+                                         SymmetryMap p_correspondence = {}, std::vector<Point3> p_reference = {}) const;
 
       private:
         /// Near-half disk membership and its ordered common boundary.
@@ -39,11 +39,10 @@ namespace cpgeo::detail
             std::vector<Index> m_boundary; // Ordered vertices of the common loop.
         };
 
-        /// Checks that the supplied topology describes a connected, closed genus-zero mesh.
-        ///
-        /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
-        /// @throws std::invalid_argument The mesh fails the closed genus-zero topology checks.
-        static void validate_control_mesh(const HalfEdgeMesh &p_topology);
+        /// Validates physical coordinates, influence count and closed mesh connectivity.
+        static void validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_influence_count);
+        /// Restores stored unit-sphere knots after checking coverage and orientation.
+        static std::vector<Point3> restore_reference_nodes(std::vector<Point3> p_reference, const HalfEdgeMesh &p_topology);
 
         /// Parameterizes the topology using equatorial disk boundaries and overlapping harmonic charts.
         ///
@@ -92,7 +91,7 @@ namespace cpgeo::detail
         /// @return Oriented knots, or an empty optional if the coverage check fails.
         ///     A global chart reversal reflects the knots.
         [[nodiscard]] static std::optional<std::vector<Point3>> orient_reference_mesh(
-            std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology);
+            std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology, bool p_allow_reflection = true);
 
         /// Alternates overlapping south and north harmonic solves using the sphere Z threshold.
         /// The free sets are z < 0.7 and z > -0.7. Each CG solve converges independently.

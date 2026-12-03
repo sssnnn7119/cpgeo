@@ -41,7 +41,7 @@ static void check_construction(const TriangleMesh &p_mesh)
     auto open = p_mesh;
     open.m_topology.replace_cavity(std::array<Index, 1>{static_cast<Index>(open.m_topology.triangles().size() - 1)}, {});
     try {
-        surface.replace_control_mesh(view(open));
+        CPGEO rejected(view(open), {.m_influence_count = 8});
         CHECK(false);
     } catch (const std::invalid_argument &) {}
     const auto after = surface.snapshot();
@@ -49,7 +49,7 @@ static void check_construction(const TriangleMesh &p_mesh)
     CHECK(after.m_reference_nodes == moved.m_reference_nodes && after.m_thresholds == moved.m_thresholds);
 }
 
-/// Checks that both input windings survive parameterization and failed model replacement.
+/// Checks that both input windings survive parameterization and invalid input rejection.
 ///
 /// @return Zero when all acceptance checks pass.
 int main()

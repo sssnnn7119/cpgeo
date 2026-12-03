@@ -13,11 +13,20 @@ from .capi import BasisValue, SurfaceSnapshot
 
 
 class CPGEO:
-    """Own a closed genus-zero control mesh and its reference parameterization."""
+    """Own a closed genus-zero mesh, its fixed control indices and finite symmetry group.
 
-    def __init__(self, control_points, triangles, influence_count=20):
+    Fixed indices refer to the supplied mesh. Generators select the primary chamber
+    and its images. To restore an already stitched mesh in its exact numbering,
+    pass its (correspondence, transforms) pair as restored_map.
+    """
+
+    def __init__(self, control_points, triangles, influence_count=20, *, generators=None,
+                 fixed_control_indices=None, seed_size=1., primary_direction=(1., .3535533905932738, .24743582965269675),
+                 min_triangle_angle_degrees=.1, max_normal_angle_degrees=150., restored_map=None, reference_nodes=None):
         self._lock = RLock()
-        self._handle = capi.surface_create(control_points, triangles, influence_count)
+        self._handle = capi.surface_create(control_points, triangles, influence_count, generators, seed_size,
+                                           fixed_control_indices, primary_direction, min_triangle_angle_degrees,
+                                           max_normal_angle_degrees, restored_map, reference_nodes)
 
     def snapshot(self) -> SurfaceSnapshot:
         """Copy a complete native snapshot into independently owned NumPy arrays."""
@@ -25,7 +34,7 @@ class CPGEO:
             return capi.snapshot_create(self._handle)
 
     def save(self, file: str | PathLike[str] | BinaryIO) -> None:
-        """Save the control mesh and influence count in the legacy NPZ format.
+        """Save the mesh, construction constraints and current symmetry orbits in an NPZ archive.
 
         Args:
             file: Destination path or writable binary stream. Paths receive the
@@ -35,8 +44,16 @@ class CPGEO:
         fields = dict(
             control_points=state.control_points,
             cp_faces=state.triangles,
+            reference_nodes=state.reference_nodes,
             knot_influence_num=state.influence_count,
         )
+        if len(state.fixed_control_indices):
+            fields["fixed_control_indices"] = state.fixed_control_indices
+        if len(state.generators):
+            fields.update(symmetry_generators=state.generators, symmetry_spacing=state.symmetry_spacing,
+                          primary_direction=state.primary_direction, min_triangle_angle_degrees=state.min_triangle_angle_degrees,
+                          max_normal_angle_degrees=state.max_normal_angle_degrees, correspondence=state.correspondence,
+                          transforms=state.transforms)
         if isinstance(file, (str, PathLike)):
             path = Path(file)
             if not path.name.endswith(".npz"):
@@ -64,6 +81,13 @@ class CPGEO:
                 archive["control_points"],
                 archive["cp_faces"],
                 archive["knot_influence_num"].item(),
+                reference_nodes=archive.get("reference_nodes"),
+                fixed_control_indices=archive.get("fixed_control_indices", archive.get("cap_indices")),
+                generators=archive.get("symmetry_generators"), seed_size=archive.get("symmetry_spacing", 1.),
+                primary_direction=archive.get("primary_direction", (1., .3535533905932738, .24743582965269675)),
+                min_triangle_angle_degrees=archive.get("min_triangle_angle_degrees", .1),
+                max_normal_angle_degrees=archive.get("max_normal_angle_degrees", 150.),
+                restored_map=(archive["correspondence"], archive["transforms"]) if "correspondence" in archive else None,
             )
 
     def close(self):
@@ -89,8 +113,18 @@ class CPGEO:
 
     @control_points.setter
     def control_points(self, values):
+        self.set_control_points(values)
+
+    def set_control_points(self, values, *, force=False):
+        """Set physical controls. Changing a fixed coordinate requires force=True."""
         with self._lock:
-            capi.surface_set_control_points(self._handle, values)
+            capi.surface_set_control_points(self._handle, values, force)
+
+    @property
+    def fixed_control_indices(self):
+        """Indices of fixed controls in the current mesh numbering."""
+        with self._lock:
+            return capi.surface_fixed_control_indices(self._handle)
 
     @property
     def reference_nodes(self):
@@ -103,11 +137,6 @@ class CPGEO:
     @property
     def correspondence(self):
         return self.snapshot().correspondence
-
-    def replace_control_mesh(self, points, triangles):
-        """Rebuild from physical coordinates and oriented triangles."""
-        with self._lock:
-            capi.surface_replace_control_mesh(self._handle, points, triangles)
 
     def evaluate_reference(self, points, derivative=0):
         with self._lock:
@@ -155,18 +184,16 @@ class CPGEO:
         smoothing_sweeps=10,
         *,
         matching_alpha=0.1,
-        fixed_control_indices=None,
     ):
         with self._lock:
-            return capi.surface_reconstruct(
+            capi.surface_reconstruct(
                 self._handle,
                 seed_size,
                 smoothing_sweeps,
                 matching_alpha=matching_alpha,
-                fixed_control_indices=fixed_control_indices,
             )
 
-    def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None, replicate_primary=False,
+    def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None,
                  primary_direction=(1., .3535533905932738, .24743582965269675), apply=False,
                  min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.) -> capi.SymmetryProjection:
         """Preview or commit the stitched control mesh of a finite symmetry group.
@@ -174,9 +201,9 @@ class CPGEO:
         Args:
             generators: Physical mirror or rotation matrices with shape (N, 4, 4).
                 Build them with cpgeo.symmetry_mirror and cpgeo.symmetry_rotation.
-            seed_size: Physical control spacing near the cut.
-            fixed_control_indices: Prescribed controls in source numbering. Sites on the cutting seam are discarded.
-            replicate_primary: Copy primary fixed labels. The default validates the input fixed orbits.
+            seed_size: Target physical spacing near the cut. A wide seam can gain
+                primary controls interpolated on the original control-mesh edges.
+            fixed_control_indices: Source indices. Each retained primary fixed control and all its images form the output fixed prefix.
             primary_direction: Interior ray selecting the retained side of each reflecting plane.
             apply: Publish the mesh, reference parameterization and correspondence on this surface.
             min_triangle_angle_degrees: Preferred minimum new triangle angle, in [0, 60); relaxed for a valid seam.
@@ -192,7 +219,7 @@ class CPGEO:
         """
         with self._lock:
             return capi.surface_symmetry(self._handle, generators, seed_size, fixed_control_indices,
-                                         replicate_primary, primary_direction, apply,
+                                         primary_direction, apply,
                                          min_triangle_angle_degrees, max_normal_angle_degrees)
 
     def fit_spline_patches(self, tolerance=0.01, *, max_spans=64, target_nodes=64):

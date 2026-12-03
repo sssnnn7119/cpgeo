@@ -171,7 +171,7 @@ static void check_parallel_networks()
     }
 }
 
-/// Exercises cutting connectivity, harmonic disk blocks and inverse-port assignment.
+/// Exercises cutting connectivity, multiway pole junctions and paired seam strips.
 int main()
 {
     check_interior_dent();

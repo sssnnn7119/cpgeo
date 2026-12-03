@@ -24,7 +24,7 @@ int main(void)
     CHECK(reconstruction.m_sampling.m_smoothing_sweeps == sampling.m_smoothing_sweeps);
     CHECK(reconstruction.m_fit_controls == 1 && reconstruction.m_matching_alpha == 0.1);
     CHECK(fit.m_tolerance == 0.01 && fit.m_max_spans == 64 && fit.m_target_nodes == 64);
-    CHECK(group.m_generator_count == 0 && !group.m_replicate_primary && group.m_spacing == 1.0);
+    CHECK(group.m_generator_count == 0 && group.m_spacing == 1.0);
     CHECK(group.m_min_triangle_angle_degrees == .1 && group.m_max_normal_angle_degrees == 150.);
     return 0;
 }

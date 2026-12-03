@@ -13,6 +13,8 @@ static void test_snapshot_lifetime(void)
     cpgeo_surface *surface = NULL;
     const cpgeo_snapshot *before = NULL, *after = NULL;
     CHECK(cpgeo_surface_create(&mesh, &options, &surface) == CPGEO_OK && surface);
+    size_t fixed_count = 1;
+    CHECK(cpgeo_surface_fixed_control_indices(surface, NULL, 0, &fixed_count) == CPGEO_OK && fixed_count == 0);
     cpgeo_symmetry_group group = CPGEO_SYMMETRY_GROUP_INIT;
     const double reflection[16] = {-1,0,0,-0.5, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     group.m_generators = reflection;
@@ -20,11 +22,7 @@ static void test_snapshot_lifetime(void)
     const int32_t fixed_primary = 0;
     group.m_fixed_control_indices = &fixed_primary;
     group.m_fixed_count = 1;
-    group.m_replicate_primary = false;
     const cpgeo_symmetric_mesh *candidate = NULL;
-    CHECK(cpgeo_surface_symmetry_preview(surface, &group, &candidate) == CPGEO_INVALID_ARGUMENT);
-    CHECK(candidate == NULL);
-    group.m_replicate_primary = true;
     CHECK(cpgeo_surface_symmetry_preview(surface, &group, &candidate) == CPGEO_OK);
     CHECK(candidate->m_mesh.m_vertex_count == 10 && candidate->m_correspondence.m_transform_count == 2);
     CHECK(candidate->m_correspondence.m_relation_count == 10 && candidate->m_correspondence.m_fixed_count == 2);
@@ -72,15 +70,12 @@ static void test_snapshot_lifetime(void)
     const cpgeo_snapshot *failed = before;
     CHECK(cpgeo_snapshot_create(NULL, &failed) == CPGEO_INVALID_ARGUMENT && failed == NULL);
     vertices[0] = 1.25;
-    CHECK(cpgeo_surface_set_control_points(surface, vertices, 5) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_surface_set_control_points(surface, vertices, 5, false) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_snapshot_create(surface, &after) == CPGEO_OK && after);
     CHECK(after->m_control_mesh.m_vertices[0] == 1.0);
     cpgeo_snapshot_destroy(after);
-    CHECK(cpgeo_surface_set_control_points(surface, vertices, 6) == CPGEO_OK);
+    CHECK(cpgeo_surface_set_control_points(surface, vertices, 6, false) == CPGEO_OK);
     CHECK(cpgeo_snapshot_create(surface, &after) == CPGEO_OK && after);
-    const cpgeo_mesh open = {6,vertices,7,triangles};
-    CHECK(cpgeo_surface_replace_control_mesh(surface,&open) == CPGEO_INVALID_ARGUMENT);
-    CHECK(cpgeo_surface_replace_control_mesh(surface,&mesh) == CPGEO_OK);
     const cpgeo_basis_value *persistent = NULL;
     CHECK(cpgeo_surface_basis_uv(surface,uv_point,1,CPGEO_BASIS_SECOND,&persistent) == CPGEO_OK);
     cpgeo_surface_destroy(surface);

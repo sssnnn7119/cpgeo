@@ -17,7 +17,9 @@ The C++20 kernel exposes a C99 interface and a NumPy-based Python class.
 - **Surface evaluation** at reference-sphere or UV coordinates, with positions,
   first and second UV derivatives, and sparse control-point weights.
 - **Sampling and reconstruction** with adaptive seed spacing, patch-based
-  smoothing, and fixed control points.
+  smoothing, and instance-owned fixed control indices. All models use the same surface sampling and smoothing.
+  Symmetric models then stitch copies of the primary region before the global edge-flip sweep.
+  Control fitting uses the resulting topology and maps primary displacements to each copy.
 - **Mirror and rotational symmetry** with mesh previews and control-point
   correspondence between symmetric regions.
 - **CAD export** through bicubic B-spline patch fitting with a specified
@@ -142,7 +144,7 @@ cmake --install build/native --config Release --prefix ./build/install
 | [`tests/packaging/`](tests/packaging/) | Wheel layout, native binary format, and installed-library checks |
 | [`docs/releasing.md`](docs/releasing.md) | Source builds, platform wheels, and PyPI publication (Chinese) |
 | [`docs/api.md`](docs/api.md) | C API reference with parameter types, array layouts, and ownership rules (Chinese) |
-| [`docs/cpp_kernel.md`](docs/cpp_kernel.md) | Complete C++ kernel reference with per-type sections and a dedicated half-edge mesh chapter (Chinese) |
+| [`docs/cpp_kernel.md`](docs/cpp_kernel.md) | C++ kernel modules, algorithms, and interface reference (Chinese) |
 
 ## Citation
 

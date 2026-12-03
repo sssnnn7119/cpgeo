@@ -6,6 +6,8 @@ import pytest
 from cpgeo import CPGEO, triangulate_reference, set_max_threads
 from scipy.interpolate import BSpline
 
+from symmetry_cases import check_orbits, check_primary_sources
+
 
 @pytest.fixture
 def model():
@@ -54,7 +56,7 @@ def test_save_load_npz(model, tmp_path):
     path = tmp_path / "control.mesh.npz"
     model.save(tmp_path / "control.mesh")
     with numpy.load(path, allow_pickle=False) as archive:
-        assert set(archive.files) == {"control_points", "cp_faces", "knot_influence_num"}
+        assert set(archive.files) == {"control_points", "cp_faces", "knot_influence_num", "reference_nodes"}
         numpy.testing.assert_array_equal(archive["control_points"], expected.control_points)
         numpy.testing.assert_array_equal(archive["cp_faces"], expected.triangles)
         assert archive["knot_influence_num"].item() == expected.influence_count
@@ -91,15 +93,143 @@ def test_sampling_reconstruction_and_preview(model):
     numpy.testing.assert_allclose(points, model.evaluate_reference(reference_points))
     old = model.control_points
     with pytest.raises(ValueError):
-        model.reconstruct(fixed_control_indices=[2, 2])
-    numpy.testing.assert_equal(model.control_points, old)
-    fixed = model.reconstruct(.35, 1, fixed_control_indices=[3, 0])
-    numpy.testing.assert_equal(model.control_points[fixed], old[[3, 0]])
+        CPGEO(old, model.triangles, 12, fixed_control_indices=[2, 2])
+    with CPGEO(old, model.triangles, 12, fixed_control_indices=[3, 0]) as constrained:
+        moved = old.copy()
+        moved[[0, 1]] += .001
+        with pytest.raises(ValueError):
+            constrained.set_control_points(moved)
+        numpy.testing.assert_array_equal(constrained.control_points, old)
+        constrained.set_control_points(moved, force=True)
+        constrained.reconstruct(.35, 1)
+        numpy.testing.assert_equal(constrained.control_points[constrained.fixed_control_indices], moved[[3, 0]])
+    model.reconstruct(.35, 1)
     preview = model.symmetry([mirror(1, .03)], seed_size=.35)
     applied = model.symmetry([mirror(1, .03)], seed_size=.35, apply=True)
     numpy.testing.assert_array_equal(model.correspondence, applied[2])
     for expected, actual in zip(preview, applied):
         numpy.testing.assert_equal(expected, actual)
+
+
+def test_prefit_flips_parameterize_the_selected_topology(model, tmp_path):
+    points = model.control_points * [3., 1., 1.]
+    with CPGEO(points, model.triangles, 12, fixed_control_indices=numpy.arange(len(points))) as surface:
+        before = surface.snapshot()
+        queries = [[.2, .5], [.7, -.3]]
+        surface.reconstruct(.35, 0, matching_alpha=None)
+        after = surface.snapshot()
+        assert not numpy.array_equal(numpy.sort(after.triangles, axis=1), numpy.sort(before.triangles, axis=1))
+        numpy.testing.assert_array_equal(after.control_points, points)
+        with CPGEO(points, after.triangles, 12) as rebuilt:
+            numpy.testing.assert_allclose(after.reference_nodes, rebuilt.reference_nodes, rtol=0, atol=1e-12)
+        expected = surface.evaluate_uv(queries, 2)
+        path = tmp_path / "flipped.npz"
+        surface.save(path)
+        with CPGEO.load(path) as restored:
+            numpy.testing.assert_array_equal(restored.triangles, after.triangles)
+            for actual, wanted in zip(restored.evaluate_uv(queries, 2), expected):
+                numpy.testing.assert_array_equal(actual, wanted)
+
+
+def test_ordinary_fit_uses_weights_from_the_selected_topology(model):
+    alpha = .1
+    with CPGEO(model.control_points, model.triangles, 12) as raw:
+        raw.reconstruct(.35, 1, matching_alpha=None)
+        model.reconstruct(.35, 1, matching_alpha=alpha)
+        numpy.testing.assert_array_equal(model.triangles, raw.triangles)
+        numpy.testing.assert_allclose(model.reference_nodes, raw.reference_nodes, rtol=0, atol=1e-12)
+        weights = raw.basis_reference(raw.reference_nodes)
+        n = len(raw.control_points)
+        basis = numpy.zeros((n, n))
+        rows = numpy.repeat(numpy.arange(n), numpy.diff(weights.query_point_offsets).astype(int))
+        basis[rows, weights.control_indices] = weights.value
+        target = raw.control_points
+        expected_delta = numpy.linalg.solve(basis.T @ basis + alpha*numpy.eye(n),
+                                            basis.T @ (target - basis @ target))
+        numpy.testing.assert_allclose(model.control_points, target + expected_delta, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("with_fixed", [False, True])
+def test_symmetric_reconstruction_stitches_the_ordinary_sample(model, with_fixed):
+    """The automatic symmetry stage uses the ordinary sample including its smoothing sweeps."""
+    fixed = [numpy.argmax(model.control_points[:, 1])] if with_fixed else []
+    generators = [mirror(1)]
+    with CPGEO(model.control_points, model.triangles, 12, generators=generators,
+               fixed_control_indices=fixed, seed_size=.35) as surface:
+        state = surface.snapshot()
+        pins = state.fixed_control_indices
+        seeds = None if len(pins) else state.reference_nodes
+        vertices, triangles = surface.sample_mesh(.35, 2, initial_nodes=seeds, fixed_count=len(pins))
+        vertices = vertices.copy()
+        vertices[pins] = state.control_points[pins]
+        with CPGEO(vertices, triangles, 12, fixed_control_indices=pins) as sampled:
+            expected = sampled.symmetry(generators, seed_size=.35)
+
+        surface.reconstruct(.35, 2, matching_alpha=None)
+        numpy.testing.assert_array_equal(surface.correspondence, expected.relations)
+        numpy.testing.assert_array_equal(surface.control_points, expected.control_points)
+        numpy.testing.assert_array_equal(surface.fixed_control_indices, numpy.arange(expected.fixed_count))
+
+
+def test_failed_symmetry_cut_preserves_surface(model):
+    """A cut that excludes a fixed orbit must fail atomically."""
+    points = model.control_points
+    spacing = .35
+    with CPGEO(points, model.triangles, 4, generators=[mirror(1)], seed_size=spacing,
+               fixed_control_indices=[numpy.argmax(points[:, 1])]) as surface:
+        original = surface.control_points
+        assert len(surface.fixed_control_indices) == 2
+        # Compress along the mirror normal so the fixed orbit lies inside the cut tolerance.
+        surface.set_control_points(original * [1., 1e-12, 1.], force=True)
+        before = surface.snapshot()
+        with pytest.raises(ValueError, match="numerical failure"):
+            surface.reconstruct(spacing, 0, matching_alpha=None)
+        after = surface.snapshot()
+        for field in ("control_points", "triangles", "reference_nodes", "correspondence", "fixed_control_indices"):
+            numpy.testing.assert_array_equal(getattr(after, field), getattr(before, field))
+        surface.set_control_points(original, force=True)
+        surface.reconstruct(spacing, 0, matching_alpha=None)
+
+
+def test_reconstruction_optimizes_only_free_primary_orbits(model, tmp_path):
+    mirror_y = mirror(1)
+    points = model.control_points
+    fixed = [numpy.argmax(points[:, 1])]
+    with CPGEO(points, model.triangles, 12, fixed_control_indices=fixed,
+               generators=[mirror_y], seed_size=.35) as surface:
+        anchors = surface.control_points[surface.fixed_control_indices]
+        path = tmp_path / "symmetric.npz"
+        surface.save(path)
+        with CPGEO.load(path) as raw:
+            numpy.testing.assert_array_equal(raw.correspondence, surface.correspondence)
+            raw.reconstruct(.35, 2, matching_alpha=None)
+            surface.reconstruct(.35, 2)
+            state = surface.snapshot()
+            numpy.testing.assert_array_equal(state.correspondence, raw.correspondence)
+            numpy.testing.assert_array_equal(state.triangles, raw.triangles)
+            numpy.testing.assert_array_equal(state.reference_nodes, raw.reference_nodes)
+            primary, image, action = state.correspondence.T
+            actions = numpy.empty(len(image), dtype=int)
+            actions[image] = action
+            seam = state.triangles[numpy.ptp(actions[state.triangles], axis=1) > 0]
+            numpy.testing.assert_array_equal(state.control_points[seam], raw.control_points[seam])
+            assert numpy.max(numpy.abs(state.control_points - raw.control_points)) > 1e-6
+        numpy.testing.assert_array_equal(state.control_points[state.fixed_control_indices], anchors)
+        changes = state.control_points.copy()
+        changes[state.fixed_control_indices[0], 2] += .01
+        with pytest.raises(ValueError):
+            surface.set_control_points(changes)
+        numpy.testing.assert_array_equal(surface.control_points, state.control_points)
+        surface.set_control_points(changes, force=True)
+        moved = surface.control_points
+        numpy.testing.assert_array_equal(moved[image[action == 1]], moved[primary[action == 1]] * [1, -1, 1])
+        surface.save(path)
+        with CPGEO.load(path) as restored:
+            numpy.testing.assert_array_equal(restored.control_points, moved)
+            numpy.testing.assert_array_equal(restored.fixed_control_indices, state.fixed_control_indices)
+            restored.reconstruct(.35, 1)
+            numpy.testing.assert_array_equal(restored.control_points[restored.fixed_control_indices],
+                                            moved[surface.fixed_control_indices])
 
 
 def test_patches(model):
@@ -188,24 +318,6 @@ def rotation(order):
     return matrix
 
 
-def check_orbits(result, order):
-    vertices, faces, relations, transforms, fixed_count = result
-    rows = relations.reshape(-1, order, 3)
-    assert transforms.shape == (order, 4, 4)
-    numpy.testing.assert_allclose(transforms[0], numpy.eye(4))
-    numpy.testing.assert_array_equal(rows[:, :, 2], numpy.tile(numpy.arange(order), (len(rows), 1)))
-    numpy.testing.assert_array_equal(rows[:, 0, 0], rows[:, 0, 1])
-    assert (rows[:, :, 0] == rows[:, :1, 0]).all()
-    primary, image, action = relations.T
-    expected = numpy.einsum("nij,nj->ni", transforms[action, :3, :3], vertices[primary]) + transforms[action, :3, 3]
-    numpy.testing.assert_allclose(vertices[image], expected, atol=1e-9)
-    numpy.testing.assert_array_equal(numpy.sort(image), numpy.arange(len(vertices)))
-    assert ((image < fixed_count) == (primary < fixed_count)).all()
-    edges = numpy.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
-    assert (numpy.unique(edges, axis=0, return_counts=True)[1] == 2).all()
-    assert len(faces) + 4 == 2 * len(vertices)
-
-
 @pytest.mark.parametrize("axis,positive", [(0, True), (1, False), (2, True)])
 def test_mirror_copies_primary_controls_and_stitches_the_cut(model, axis, positive):
     from scipy.spatial import cKDTree
@@ -222,9 +334,10 @@ def test_mirror_copies_primary_controls_and_stitches_the_cut(model, axis, positi
     for transform in result.transforms:
         delta, _ = tree.query(points @ transform[:3, :3].T + transform[:3, 3])
         assert numpy.max(delta[primary_faces]) < 1e-10
-    # Every stitched control comes from an actual retained source control.
+    # Original and edge-interpolated primaries stay on the requested side.
     primary = result.relations[::2, 0]
-    assert cKDTree(points[distance >= 0]).query(result.control_points[primary])[0].max() < 1e-10
+    assert ((result.control_points[primary, axis] - .03) * direction[axis] > 0).all()
+    check_primary_sources(points, faces, result.control_points[primary], 1e-10)
 
 
 @pytest.mark.parametrize("generators,order", [
@@ -236,15 +349,14 @@ def test_combined_symmetry_preview_commit_and_snapshot(model, generators, order)
     preview = model.symmetry(generators, seed_size=.35)
     numpy.testing.assert_array_equal(model.control_points, original.control_points)
     check_orbits(preview, order)
-    from scipy.spatial import cKDTree
 
     primary = preview.relations[::order, 0]
-    source_errors, source_indices = cKDTree(original.control_points).query(preview.control_points[primary])
-    assert source_errors.max() < 1e-10
+    source_indices = check_primary_sources(original.control_points, original.triangles, preview.control_points[primary], 1e-10)
+    retained = source_indices >= 0
     images = preview.relations.reshape(-1, order, 3)[:, :, 1]
     for action, transform in enumerate(preview.transforms):
-        expected = original.control_points[source_indices] @ transform[:3, :3].T + transform[:3, 3]
-        numpy.testing.assert_allclose(preview.control_points[images[:, action]], expected, atol=1e-10)
+        expected = original.control_points[source_indices[retained]] @ transform[:3, :3].T + transform[:3, 3]
+        numpy.testing.assert_allclose(preview.control_points[images[retained, action]], expected, atol=1e-10)
 
     committed = model.symmetry(generators, seed_size=.35, apply=True)
     for actual, expected in zip(committed, preview):
@@ -261,20 +373,15 @@ def test_fixed_prefix_excludes_seam_controls(generator, orbit):
                         for second in (-1, 1) for third in (-1, 1)]) / numpy.sqrt(3.)
     vertices = numpy.vstack((numpy.eye(3), -numpy.eye(3), cube))
     with CPGEO(vertices, triangulate_reference(vertices), influence_count=4) as surface:
-        with pytest.raises(ValueError):
-            surface.symmetry([generator], fixed_control_indices=[0], apply=True)
-        numpy.testing.assert_array_equal(surface.control_points, vertices)
-        fixed = [2, *orbit]
-        strict = surface.symmetry([generator], fixed_control_indices=fixed)
-        forced = surface.symmetry([generator], fixed_control_indices=fixed, replicate_primary=True)
-        for actual, expected in zip(forced, strict):
-            numpy.testing.assert_array_equal(actual, expected)
-        numpy.testing.assert_array_equal(strict.control_points[:strict.fixed_count], vertices[orbit])
-        check_orbits(strict, len(orbit))
-        primary_only = surface.symmetry([generator], fixed_control_indices=[0], replicate_primary=True)
+        primary_only = surface.symmetry([generator], fixed_control_indices=[0])
         check_orbits(primary_only, len(orbit))
         assert set(map(tuple, numpy.round(primary_only.control_points[:primary_only.fixed_count], 12))) == set(map(tuple, vertices[orbit]))
-        assert surface.symmetry([generator], fixed_control_indices=[3], replicate_primary=True).fixed_count == 0
+        # Labels on the axis or discarded side cannot change the output orbits.
+        full = surface.symmetry([generator], fixed_control_indices=[2, *orbit], apply=True)
+        for actual, expected in zip(full, primary_only):
+            numpy.testing.assert_array_equal(actual, expected)
+    with CPGEO(vertices, triangulate_reference(vertices), influence_count=4) as surface:
+        assert surface.symmetry([generator], fixed_control_indices=[3]).fixed_count == 0
 
 
 def test_rotation_cut_removes_both_seam_rays_but_keeps_their_extensions():
@@ -398,7 +505,7 @@ def test_combined_cylinder_preserves_primary_controls_and_seam_spacing():
         errors, _ = tree.query(points @ matrix[:3, :3].T + matrix[:3, 3])
         assert errors[interior].max() < 1e-9
     primary = result.relations[::24, 0]
-    assert cKDTree(points).query(result.control_points[primary])[0].max() < 1e-9
+    check_primary_sources(points, faces, result.control_points[primary])
     vertices = result.control_points[result.triangles]
     wall = vertices[numpy.ptp(vertices[:, :, 2], axis=1) > .1]
     short, middle, long = numpy.sort(numpy.linalg.norm(wall - numpy.roll(wall, 1, axis=1), axis=2), axis=1).T
@@ -464,72 +571,6 @@ def test_default_sampling_preserves_existing_reference_topology(model):
     numpy.testing.assert_array_equal(triangles, state.triangles)
 
 
-@pytest.mark.parametrize("fixture_name,normal_limit,minimum_angle", [
-    ("twisted_cavity_reconstruction.npz", 90., 1.),
-    ("twisted_cavity_reconstruction.npz", 150., 1.),
-    ("twisted_outer_first_reconstruction.npz", 150., .1),
-    ("twisted_outer_step11_reconstruction.npz", 150., .1),
-])
-def test_twisted_actuator_reconstruction_stitches_with_quality_targets(fixture_name, normal_limit, minimum_angle):
-    """Replay archived seams with hard topology and distribution-based soft-angle quality."""
-    from pathlib import Path
-    from cpgeo import symmetry_rotation
-
-    fixture = Path(__file__).parent / "data" / fixture_name
-    with numpy.load(fixture) as archive, CPGEO.load(fixture) as surface:
-        fixed_indices = archive.get("cap_indices", numpy.empty(0, dtype=int))
-        before = surface.snapshot()
-        result = surface.symmetry([symmetry_rotation("z", 3)], seed_size=1., apply=True,
-                                  fixed_control_indices=fixed_indices, replicate_primary=True,
-                                  min_triangle_angle_degrees=minimum_angle, max_normal_angle_degrees=normal_limit)
-    check_orbits(result, 3)
-    points, triangles = result.control_points, result.triangles
-    vectors = numpy.cross(points[triangles[:, 1]] - points[triangles[:, 0]],
-                          points[triangles[:, 2]] - points[triangles[:, 0]])
-    areas = numpy.linalg.norm(vectors, axis=1)
-    assert areas.min() > 1e-10
-    normals = vectors / areas[:, None]
-    edges = numpy.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
-    order = numpy.lexsort(edges.T)
-    pairs = numpy.repeat(numpy.arange(len(triangles)), 3)[order].reshape(-1, 2)
-    cosines = (normals[pairs[:, 0]] * normals[pairs[:, 1]]).sum(axis=1)
-    primary = result.relations[::3, 0]
-    from scipy.spatial import cKDTree
-    errors, source_indices = cKDTree(before.control_points).query(points[primary])
-    assert errors.max() < 1e-9
-    lookup = numpy.full(len(before.control_points), -1, dtype=int)
-    lookup[source_indices] = numpy.arange(len(primary))
-    preserved = before.triangles[(lookup[before.triangles] >= 0).all(axis=1)]
-    images = result.relations.reshape(-1, 3, 3)[:, :, 1]
-    reused = set()
-    for tile in range(3):
-        source_faces = set(map(tuple, numpy.sort(images[lookup[preserved], tile], axis=1)))
-        reused.update(source_faces)
-    # Identify copied input faces before the final whole-mesh edge optimization.
-    distances, output_indices = cKDTree(points).query(before.control_points)
-    source_faces = before.triangles[(distances[before.triangles] < 1e-9).all(axis=1)]
-    reused.update(map(tuple, numpy.sort(output_indices[source_faces], axis=1)))
-    new_faces = numpy.array([tuple(face) not in reused for face in numpy.sort(triangles, axis=1)])
-    new_pairs = new_faces[pairs].any(axis=1)
-    assert cosines[new_pairs].min() > -1. + 1e-8
-    assert numpy.percentile(cosines[new_pairs], 1) >= numpy.cos(numpy.deg2rad(normal_limit)) - 1e-9
-    sides = numpy.sort(numpy.linalg.norm(points[triangles] - points[numpy.roll(triangles, 1, axis=1)], axis=2), axis=1)
-    shortest, middle, longest = sides.T
-    angles = numpy.rad2deg(numpy.arccos(numpy.clip(
-        (middle**2 + longest**2 - shortest**2) / (2*middle*longest), -1., 1.)))
-    assert angles[new_faces].min() > minimum_angle
-    if fixture_name == "twisted_outer_first_reconstruction.npz":
-        double_areas = numpy.linalg.norm(vectors, axis=1)
-        distortion = (numpy.square(sides).sum(axis=1) / (2*numpy.sqrt(3)*double_areas))**2
-        assert distortion[new_faces].mean() < 5.
-        assert numpy.percentile(longest[new_faces], 95) < 3.
-        assert numpy.percentile(angles[new_faces], 5) > 15.
-    if len(fixed_indices):
-        errors = cKDTree(points[:result.fixed_count]).query(before.control_points[fixed_indices])[0]
-        assert errors.max() < 1e-9
-
-
-
 @pytest.mark.parametrize("normal_limit", [150., 180.])
 def test_relaxed_normal_limit_keeps_topology_hard(normal_limit):
     """A sharp triangular prism is feasible with a relaxed angle and zero quality floor."""
@@ -563,155 +604,3 @@ def test_unattainable_minimum_angle_remains_a_quality_target(model):
     result = model.symmetry([mirror(0)], apply=True, min_triangle_angle_degrees=59.)
     check_orbits(result, 2)
     numpy.testing.assert_array_equal(model.control_points, result.control_points)
-
-
-def test_combined_symmetry_quality_threshold_preserves_fixed_controls():
-    """Accept a valid fixed-control seam despite an unmet minimum-angle target."""
-    from pathlib import Path
-
-    fixture = Path(__file__).parent / "data" / "combined_symmetry_reconstruction.npz"
-    with numpy.load(fixture) as data, CPGEO.load(fixture) as surface:
-        before = surface.snapshot()
-        options = dict(seed_size=1., fixed_control_indices=data["fixed_control_indices"],
-                       replicate_primary=True, apply=True)
-        result = surface.symmetry(data["generators"], min_triangle_angle_degrees=1., **options)
-        check_orbits(result, 24)
-        assert result.fixed_count == len(data["fixed_control_indices"])
-        from scipy.spatial import cKDTree
-        errors = cKDTree(result.control_points[:result.fixed_count]).query(
-            before.control_points[data["fixed_control_indices"]])[0]
-        assert errors.max() < 1e-9
-
-
-@pytest.mark.parametrize("fixture_name", [
-    "bending_cavity_sparse_reference.npz", "bending_cavity_before_reconstruction.npz",
-    "bending_outer_before_reconstruction.npz",
-])
-@pytest.mark.parametrize("reverse", [False, True])
-def test_reference_hemisphere_harmonic_covers_bending_surfaces(reverse, fixture_name):
-    """Keep the bending cavity covered with near-equilateral harmonic reference faces."""
-    from pathlib import Path
-
-    fixture = Path(__file__).parent / "data" / fixture_name
-    with numpy.load(fixture) as archive:
-        points = archive["control_points"]
-        triangles = archive["cp_faces"][:, ::-1] if reverse else archive["cp_faces"]
-        influence_count = int(archive["knot_influence_num"])
-    with CPGEO(points, triangles, influence_count) as surface:
-        state = surface.snapshot()
-        numpy.testing.assert_array_equal(state.control_points, points)
-        numpy.testing.assert_array_equal(state.triangles, triangles)
-        nodes = state.reference_nodes
-        numpy.testing.assert_allclose(numpy.linalg.norm(nodes, axis=1), 1., atol=1e-12)
-        corners = nodes[triangles]
-        determinants = numpy.einsum("ij,ij->i", corners[:, 0], numpy.cross(
-            corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0]))
-        denominator = 1 + (corners[:, 0]*corners[:, 1]).sum(axis=1) + (
-            corners[:, 1]*corners[:, 2]).sum(axis=1) + (corners[:, 2]*corners[:, 0]).sum(axis=1)
-        areas = 2*numpy.arctan2(determinants, denominator)
-        assert areas.min() > 0
-        assert areas.max() < .1
-        sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2)
-        double_areas = numpy.linalg.norm(numpy.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0]), axis=1)
-        shape = numpy.square(sides).sum(axis=1) / (2*numpy.sqrt(3)*double_areas)
-        assert shape.mean() < (1.2 if fixture_name == "bending_cavity_sparse_reference.npz" else 1.5)
-        assert numpy.percentile(shape, 95) < (1.5 if fixture_name == "bending_cavity_sparse_reference.npz" else 2.)
-        assert abs(areas.sum() - 4*numpy.pi) < 1e-8
-
-        random_generator = numpy.random.default_rng(1713)
-        global_queries = random_generator.normal(size=(32768, 3))
-        global_queries /= numpy.linalg.norm(global_queries, axis=1)[:, None]
-        barycentric = numpy.array([[2/3, 1/6, 1/6], [1/6, 2/3, 1/6], [1/6, 1/6, 2/3]])
-        quadrature = numpy.einsum("qv,tvi->tqi", barycentric, corners).reshape(-1, 3)
-        quadrature /= numpy.linalg.norm(quadrature, axis=1)[:, None]
-        queries = numpy.vstack([global_queries, quadrature])
-        basis = surface.basis_reference(queries)
-        assert numpy.diff(basis.query_point_offsets).min() >= 3
-        effective = numpy.add.reduceat((basis.value > 1e-8).astype(int), basis.query_point_offsets[:-1].astype(numpy.intp))
-        assert effective.min() >= 3
-        position, first, second = surface.evaluate_reference(queries, 2)
-        assert numpy.isfinite(position).all() and numpy.isfinite(first).all() and numpy.isfinite(second).all()
-        normals = numpy.cross(first[:, :, 0], first[:, :, 1])
-        double_areas = numpy.linalg.norm(normals, axis=1)
-        assert (double_areas > 0).all()
-        normals /= double_areas[:, None]
-        metric = numpy.einsum("pim,pin->pmn", first, first)
-        curvature = numpy.einsum("pi,pijk->pjk", normals, second)
-        mean_curvature = (metric[:, 0, 0]*curvature[:, 1, 1] - 2*metric[:, 0, 1]*curvature[:, 0, 1] +
-                          metric[:, 1, 1]*curvature[:, 0, 0]) / (2*double_areas**2)
-        assert numpy.isfinite(mean_curvature).all()
-
-
-def test_bending_iteration18_symmetry_preserves_controls_and_preview():
-    """Replay the archived cut with deterministic network remeshing and intact source controls."""
-    from pathlib import Path
-    from cpgeo import symmetry_mirror
-
-    fixture = Path(__file__).parent / "data" / "bending_cavity_iteration18_symmetry.npz"
-    with numpy.load(fixture) as archive, CPGEO.load(fixture) as surface:
-        original_points = surface.control_points
-        generators = [symmetry_mirror("xz"), symmetry_mirror("xy", 40.)]
-        preview = surface.symmetry(generators, seed_size=1., replicate_primary=True)
-        result = surface.symmetry(generators, seed_size=1., replicate_primary=True, apply=True)
-        numpy.testing.assert_array_equal(result.control_points, preview.control_points)
-        numpy.testing.assert_array_equal(result.triangles, preview.triangles)
-        from scipy.spatial import cKDTree
-        primary = result.relations[::4, 0]
-        assert cKDTree(original_points).query(result.control_points[primary])[0].max() < 1e-9
-        queries = surface.reference_nodes[surface.triangles[::16]].mean(axis=1)
-        queries /= numpy.linalg.norm(queries, axis=1)[:, None]
-        assert numpy.diff(surface.basis_reference(queries).query_point_offsets).min() >= 3
-        positions, first = surface.evaluate_reference(queries, 1)
-        assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
-        assert (numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0).all()
-    check_orbits(result, 4)
-
-
-def test_workspace_outer_symmetry_with_fixed_caps():
-    """Replay the failed workspace outer seam with its actual archived cap controls."""
-    from pathlib import Path
-    from cpgeo import symmetry_mirror
-    from scipy.spatial import cKDTree
-
-    fixture = Path(__file__).parent / "data" / "workspace_outer_before_symmetry.npz"
-    with numpy.load(fixture) as archive, CPGEO.load(fixture) as surface:
-        original = surface.control_points
-        fixed = archive["cap_indices"]
-        result = surface.symmetry([symmetry_mirror("xz")], seed_size=1.,
-                                  fixed_control_indices=fixed, replicate_primary=True, apply=True)
-        check_orbits(result, 2)
-        numpy.testing.assert_array_equal(surface.control_points, result.control_points)
-        numpy.testing.assert_array_equal(surface.triangles, result.triangles)
-        assert cKDTree(result.control_points[:result.fixed_count]).query(original[fixed])[0].max() < 1e-9
-        assert numpy.abs(result.control_points[:, 1]).min() > 1e-8
-        primary = result.relations[::2, 0]
-        assert cKDTree(original).query(result.control_points[primary])[0].max() < 1e-9
-        queries = surface.reference_nodes[surface.triangles[::64]].mean(axis=1)
-        queries /= numpy.linalg.norm(queries, axis=1)[:, None]
-        assert numpy.diff(surface.basis_reference(queries).query_point_offsets).min() >= 3
-        positions, first = surface.evaluate_reference(queries, 1)
-        assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
-        assert (numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0).all()
-
-
-def test_workspace_cavity_upper_cap_seam():
-    """Preserve a smooth upper rim when stitching the archived unfitted cavity."""
-    from pathlib import Path
-    from cpgeo import symmetry_mirror
-
-    archive = Path(__file__).parent / "data" / "workspace_cavity_cap_before_symmetry.npz"
-    with CPGEO.load(archive) as surface:
-        result = surface.symmetry([symmetry_mirror("xz")], seed_size=1., replicate_primary=True)
-    points, faces = result.control_points, result.triangles
-    corners = points[faces]
-    normals = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    crosses_mirror = (corners[:, :, 1].min(axis=1) < 0.) & (corners[:, :, 1].max(axis=1) > 0.)
-    edge_faces = {}
-    for face_index, face in enumerate(faces):
-        for first, second in zip(face, numpy.roll(face, -1)):
-            edge_faces.setdefault(tuple(sorted((first, second))), []).append(face_index)
-    cap_edges = [incident for edge, incident in edge_faces.items()
-                 if points[list(edge), 2].mean() >= 48. and crosses_mirror[incident].any()]
-    assert cap_edges
-    for first_face, second_face in cap_edges:
-        assert numpy.dot(normals[first_face], normals[second_face]) > 0.

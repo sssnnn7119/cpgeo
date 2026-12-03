@@ -145,20 +145,6 @@ namespace cpgeo::detail
 
     } // namespace
 
-    void SurfaceBuilder::validate_control_mesh(const HalfEdgeMesh &p_topology)
-    {
-        const auto vertex_count = p_topology.vertex_count();
-        if (vertex_count < 4 || p_topology.triangles().size() != 2 * (vertex_count - 2) ||
-            !p_topology.boundary_loops().empty())
-            throw std::invalid_argument("Expected a closed genus-zero mesh");
-        for (std::size_t vertex_index = 0; vertex_index < vertex_count; ++vertex_index)
-            if (p_topology.outgoing(vertex_index) == HalfEdgeMesh::m_invalid)
-                throw std::invalid_argument("Unused control vertex");
-        const auto distances = graph_distances(p_topology, 0);
-        if (std::find(distances.begin(), distances.end(), -1) != distances.end())
-            throw std::invalid_argument("Disconnected control mesh");
-    }
-
     std::optional<SurfaceBuilder::DiskCut> SurfaceBuilder::split_into_disks(const HalfEdgeMesh &p_topology, const Index p_seed)
     {
         const auto vertex_count = p_topology.vertex_count();
@@ -434,7 +420,7 @@ namespace cpgeo::detail
     }
 
     std::optional<std::vector<Point3>> SurfaceBuilder::orient_reference_mesh(std::vector<Point3> p_knots,
-                                                                      const HalfEdgeMesh &p_topology)
+                                                                      const HalfEdgeMesh &p_topology, bool p_allow_reflection)
     {
         if (p_knots.empty())
             return {};
@@ -470,6 +456,7 @@ namespace cpgeo::detail
         }
         if (!(std::abs(area - 4 * std::numbers::pi) < 1e-8))
             return {};
+        if (sign < 0 && !p_allow_reflection) return {};
         if (sign < 0)
             for (auto &reference_point : p_knots)
                 reference_point[0] = -reference_point[0];
@@ -553,19 +540,49 @@ namespace cpgeo::detail
         });
     }
 
-    SurfaceState SurfaceBuilder::build(TriangleMesh p_mesh, const SurfaceOptions &p_options,
-                                       SymmetryMap p_correspondence) const
+    void SurfaceBuilder::validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_influence_count)
     {
         if (p_mesh.m_vertices.size() != p_mesh.m_topology.vertex_count())
             throw std::invalid_argument("Control positions and topology vertex range differ");
-        if (p_options.m_influence_count == 0 || p_options.m_influence_count >= p_mesh.m_vertices.size())
+        if (p_influence_count == 0 || p_influence_count >= p_mesh.m_vertices.size())
             throw std::invalid_argument("Influence count must be between one and the number of other knots");
         for (const auto &control_point : p_mesh.m_vertices)
             for (const double coordinate : control_point)
                 if (!std::isfinite(coordinate))
                     throw std::invalid_argument("Nonfinite control point");
-        validate_control_mesh(p_mesh.m_topology);
-        auto reference = initialize_knots(p_mesh.m_topology);
+
+        const auto &topology = p_mesh.m_topology;
+        const auto vertex_count = topology.vertex_count();
+        if (vertex_count < 4 || topology.triangles().size() != 2 * (vertex_count - 2) ||
+            !topology.boundary_loops().empty())
+            throw std::invalid_argument("Expected a closed genus-zero mesh");
+        for (std::size_t vertex_index = 0; vertex_index < vertex_count; ++vertex_index)
+            if (topology.outgoing(vertex_index) == HalfEdgeMesh::m_invalid)
+                throw std::invalid_argument("Unused control vertex");
+        const auto distances = graph_distances(topology, 0);
+        if (std::find(distances.begin(), distances.end(), -1) != distances.end())
+            throw std::invalid_argument("Disconnected control mesh");
+    }
+
+    std::vector<Point3> SurfaceBuilder::restore_reference_nodes(std::vector<Point3> p_reference,
+                                                               const HalfEdgeMesh &p_topology)
+    {
+        if (p_reference.size() != p_topology.vertex_count())
+            throw std::invalid_argument("Wrong number of reference nodes");
+        for (const auto &point : p_reference)
+            if (!(std::abs(std::hypot(point[0], point[1], point[2]) - 1.) < 1e-10))
+                throw std::invalid_argument("Reference nodes must lie on the unit sphere");
+        auto checked = orient_reference_mesh(std::move(p_reference), p_topology, false);
+        if (!checked) throw std::invalid_argument("Invalid stored reference triangulation");
+        return std::move(*checked);
+    }
+
+    SurfaceState SurfaceBuilder::build(TriangleMesh p_mesh, const SurfaceOptions &p_options,
+                                       SymmetryMap p_correspondence, std::vector<Point3> p_reference) const
+    {
+        validate_control_mesh(p_mesh, p_options.m_influence_count);
+        auto reference = p_reference.empty() ? initialize_knots(p_mesh.m_topology)
+                                             : restore_reference_nodes(std::move(p_reference), p_mesh.m_topology);
         auto thresholds = compute_support_thresholds(reference, p_options.m_influence_count);
         SupportIndex index(reference, thresholds);
         return {{std::move(p_mesh), std::move(reference), std::move(thresholds),

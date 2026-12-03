@@ -31,6 +31,11 @@ namespace cpgeo::utils
     /// @return An owned outward-oriented half-edge mesh using every original site index.
     [[nodiscard]] HalfEdgeMesh triangulate_unit_sphere(std::span<const Point3> p_reference_points);
 
+    /// Scores an interior diagonal against its alternative, including adjacent faces and reference winding.
+    [[nodiscard]] bool improves_edge_flip(std::span<const Point3> p_positions, const HalfEdgeMesh &p_mesh,
+                                          Index p_edge, std::span<const Point3> p_reference_points,
+                                          const MeshQualityOptions &p_quality);
+
     /// Improves triangle quality by flipping interior edges.
     ///
     /// @param[in] p_vertices Vertex positions used to assess triangle quality.
@@ -39,10 +44,11 @@ namespace cpgeo::utils
     /// @param[in] p_reference_points Optional unit-sphere positions with the same vertex indices,
     ///     used to guard face winding.
     /// @param[in] p_fixed_count Protect edges joining vertices in this leading prefix.
+    /// @param[in] p_copy_vertex_count With copy-major symmetry numbering, keep flips within cross-copy faces.
     /// @param[in] p_quality Shared soft costs for angles, adjacent normals and target spacing.
     void optimize_edge_flips(std::span<const Point3> p_vertices,
                                                    HalfEdgeMesh &p_topology, std::size_t p_max_iterations,
                                                    std::span<const Point3> p_reference_points = {},
                                                    std::size_t p_fixed_count = 0,
-                                                   const MeshQualityOptions &p_quality = {});
+                                                   const MeshQualityOptions &p_quality = {}, std::size_t p_copy_vertex_count = 0);
 } // namespace cpgeo::utils

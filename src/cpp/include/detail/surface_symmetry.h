@@ -1,6 +1,10 @@
 #pragma once
 
+#include <exception>
+#include <limits>
 #include <map>
+#include <numbers>
+#include <optional>
 #include <set>
 #include <span>
 #include <utility>
@@ -24,6 +28,10 @@ namespace cpgeo::detail
         [[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source,
                                                 const SymmetryGroup &p_options) const;
 
+        static void validate_restored(const SurfaceSnapshot &p_snapshot);
+        [[nodiscard]] static bool optimize_reconstruction_edges(SurfaceSnapshot &p_geometry, double p_spacing);
+        static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_faces);
+
       private:
         /// Face-first primary selection and its directed source boundary provenance.
         struct CutRegion
@@ -39,36 +47,30 @@ namespace cpgeo::detail
         {
             TriangleMesh m_mesh;
             std::vector<Index> m_source_indices;
-            /// Preferred prescribed connections crossing the cut, indexed in deterministic copy numbering.
-            HalfEdgeMesh m_fixed_topology;
             /// Directed source edges bounding omitted triangles: start, end, neighboring group element.
             std::vector<std::array<Index, 3>> m_boundary_edges;
             /// Primary vertices whose source fan reaches a wall: vertex, neighboring group element.
             std::vector<std::array<Index, 2>> m_corner_neighbors;
         };
 
-        /// Supported source plane used by planar multi-port junction triangulation.
-        struct PlanarSeamFeature
-        {
-            Point3 m_normal{};
-            double m_offset = 0.;
-        };
-
-        /// Soft angle targets, supporting source planes and prescribed-connectivity preference.
-        struct StitchingLimits
-        {
-            MeshQualityOptions m_quality;
-            std::vector<PlanarSeamFeature> m_planar_features;
-            bool m_preserve_fixed_connectivity = true;
-        };
+        static bool close_rail_ears(SymmetryPatch &p_patch, std::span<const char> p_source_fixed,
+                                    std::span<const AffineTransform> p_group,
+                                    const MeshQualityOptions &p_limits);
 
         /// Region-local edge incidence and face bounds using stable source face indices.
         struct StitchingContext
         {
-            std::map<std::pair<Index, Index>, std::vector<Index>> m_incident_faces;
-            std::vector<Index> m_face_indices;
-            /// Matching face bounds: minimum X/Y/Z followed by maximum X/Y/Z.
-            std::vector<std::array<double, 6>> m_face_bounds;
+            /// Boundary face index, or -1 when the edge already has multiple incident faces.
+            std::map<std::pair<Index, Index>, Index> m_incident_faces;
+            struct FaceBounds
+            {
+                Index m_face;
+                std::array<double, 6> m_box;
+                double m_prefix_max;
+            };
+
+            std::size_t m_sweep_axis = 0;
+            std::vector<FaceBounds> m_faces;
         };
 
         /// Directed network port paired by a symmetry element and its inverse.
@@ -101,10 +103,53 @@ namespace cpgeo::detail
             [[nodiscard]] double signed_distance(const Point3 &p_point) const noexcept;
         };
 
-        /// Extracts supported source planes for constrained multi-port junction triangulation.
-        /// @param[in] p_mesh Original physical control mesh.
-        /// @return Unit normals and physical plane offsets supported by at least four source faces.
-        [[nodiscard]] static std::vector<PlanarSeamFeature> planar_features(const TriangleMesh &p_mesh);
+        struct CutDomain
+        {
+            std::vector<AffineTransform> m_group;
+            Point3 m_center{}, m_direction{};
+            std::vector<CuttingPlane> m_planes;
+            std::vector<char> m_fixed;
+            MeshQualityOptions m_limits;
+            int m_strip_path_budget = 1;
+        };
+
+        struct SeamQuality
+        {
+            double m_longest_edge = 0.;
+            double m_worst_face_cost = 0.;
+            double m_worst_normal_cost = 0.;
+            double m_minimum_angle = std::numbers::pi;
+            double m_total_face_cost = 0.;
+        };
+
+        struct CutCandidate
+        {
+            SymmetricMesh m_stitched;
+            SeamQuality m_quality;
+            std::vector<Index> m_source_indices;
+        };
+
+        /// Builds the group, bisectors, quality limits and source fixed mask for the cut search.
+        static CutDomain prepare_cut_domain(const TriangleMesh &p_source, const SymmetryGroup &p_options);
+        /// Compares complete stitched meshes across cut widths and boundary refinements.
+        std::optional<CutCandidate> select_stitched_cut(
+            const TriangleMesh &p_source, const SymmetryGroup &p_options, const CutDomain &p_domain,
+            std::exception_ptr &p_last_failure) const;
+        /// Compares zipper solutions on the original rails and on rails shortened by ear closure.
+        std::optional<CutCandidate> stitch_rail_variants(const SymmetryPatch &p_patch, std::size_t p_original_count,
+                                                        const CutDomain &p_domain, std::exception_ptr &p_last_failure) const;
+        /// Restores or inserts boundary controls and evaluates the adjusted cut.
+        std::optional<CutCandidate> stitch_refined_boundary(const TriangleMesh &p_source, const SymmetryPatch &p_patch,
+            const CutDomain &p_domain, const SymmetryGroup &p_options, double p_width, std::exception_ptr &p_last_failure) const;
+        /// Measures angles, edge lengths and costs on newly constructed faces.
+        static SeamQuality seam_quality(const TriangleMesh &p_mesh, std::size_t p_order, std::size_t p_original_primaries,
+                                        std::size_t p_source_faces, std::size_t p_faces_per_copy, const MeshQualityOptions &p_quality);
+        /// Compares a refined seam with its original cut.
+        static bool improves_seam(const SeamQuality &after, const SeamQuality &before);
+        /// Checks physical control clearance from all primary chamber walls.
+        static void validate_cut_clearance(const TriangleMesh &p_mesh, const CutDomain &p_domain, double p_tolerance);
+        /// Places fixed primary and image controls first in both the mesh and its correspondence table.
+        static void index_fixed_orbits(SymmetricMesh &p_stitched, std::span<const Index> p_source_indices, std::span<const char> p_fixed);
 
         /// Locates the first interior crossing among proposed faces, including shared-control cases.
         /// @param[in] p_mesh Physical positions used by all proposed faces.
@@ -116,10 +161,9 @@ namespace cpgeo::detail
         /// @param[in] p_mesh Existing physical triangles.
         /// @param[in] p_first First rim or complete junction loop containing its candidate controls.
         /// @param[in] p_second Optional other rim; both rims together cover every candidate control.
-        /// @param[in] p_excluded_faces Existing faces omitted from this local replacement solve.
         /// @return Edge incidence and existing faces overlapping the rim region.
         [[nodiscard]] static StitchingContext stitching_context(const TriangleMesh &p_mesh, std::span<const Index> p_first,
-                                           std::span<const Index> p_second = {}, std::span<const Index> p_excluded_faces = {});
+                                           std::span<const Index> p_second = {});
 
         /// Checks a candidate against existing edge incidence, winding, positive area and intersections.
         /// @param[in] p_mesh Existing physical triangles.
@@ -136,7 +180,7 @@ namespace cpgeo::detail
         /// @param[in] p_limits Preferred adjoining-normal cosine.
         /// @return Finite soft cost, including for a fully folded pair.
         [[nodiscard]] static double normal_transition_cost(const TriangleMesh &p_mesh, const Triangle &p_first,
-                                      const Triangle &p_second, const StitchingLimits &p_limits);
+                                      const Triangle &p_second, const MeshQualityOptions &p_limits);
 
         /// Adds the shared face cost and shared normal costs across existing source edges.
         /// @param[in] p_mesh Physical controls and existing network faces.
@@ -145,7 +189,7 @@ namespace cpgeo::detail
         /// @param[in] p_limits Preferred minimum angle and adjacent normal cosine.
         /// @return Additive finite cost for positive-area candidates, infinity for degenerate faces.
         [[nodiscard]] static double candidate_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
-                              const Triangle &p_triangle, const StitchingLimits &p_limits);
+                              const Triangle &p_triangle, const MeshQualityOptions &p_limits);
 
         /// Scores a complete patch with each internal adjacent-normal term counted once.
         /// @param[in] p_mesh Physical controls and existing faces outside the patch.
@@ -155,43 +199,43 @@ namespace cpgeo::detail
         /// @return Sum of face costs, external normal costs and unique internal normal costs.
         [[nodiscard]] static double patch_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
                                                 std::span<const Triangle> p_triangles,
-                                                const StitchingLimits &p_limits);
+                                                const MeshQualityOptions &p_limits);
+
+        struct StripGrid
+        {
+            static constexpr double unscored = -1.;
+            std::span<const Index> m_first, m_second;
+            bool m_reverse;
+            std::vector<std::array<double, 2>> m_face_costs;
+            std::vector<std::vector<std::size_t>> m_retry_columns;
+        };
+
+        struct StripPath
+        {
+            double m_cost = std::numeric_limits<double>::infinity();
+            std::vector<Triangle> m_faces;
+            std::set<Triangle> m_excluded;
+        };
+
+        /// Solves the two-rail recurrence with a specified set of forbidden triangles.
+        static StripPath minimum_cost_strip(StripGrid &p_grid, const TriangleMesh &p_mesh,
+            const StitchingContext &p_context, const MeshQualityOptions &p_limits, const std::set<Triangle> &p_excluded);
+        /// Restricts subsequent solves to scored cells with a route to the end of the strip.
+        static void collect_reachable_columns(StripGrid &p_grid);
 
         /// Triangulates a strip with a previous-face state and closed-loop normal compatibility.
         /// @param[in] p_first First rim in strip order.
         /// @param[in] p_second Other rim in reverse boundary order.
         /// @param[in] p_mesh Copied physical mesh including all previously committed faces.
+        /// @param[in] p_context Collision and edge-incidence data covering both rails.
         /// @param[in] p_reverse Reverses each proposed triangle for a reflected source tile.
         /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
-        /// @return A minimum-total-distortion path with compatible normals and manifold edge incidence.
+        /// @param[in] p_path_budget Maximum number of complete paths checked for this alignment.
+        /// @return A geometrically admissible strip.
         [[nodiscard]] static HalfEdgeMesh stitch_strip_path(std::span<const Index> p_first,
                                                 std::span<const Index> p_second, const TriangleMesh &p_mesh,
-                                                const bool p_reverse, const StitchingLimits &p_limits);
-
-        /// Optimizes a small disk with root-face states and soft adjoining-normal costs.
-        /// @param[in] p_loop Existing boundary in incident-face winding order.
-        /// @param[in] p_mesh Physical source mesh and already stitched strips.
-        /// @param[in] p_limits Soft physical quality targets.
-        /// @param[in] p_forbidden_triangles Canonical disk_triangles excluded by earlier local conflicts.
-        /// @param[in] p_context Prepared incidence and collision data covering every disk control.
-        /// @return Reverse-wound cap disk_triangles minimizing total distortion.
-        [[nodiscard]] static HalfEdgeMesh stitch_small_disk(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
-                                                const StitchingLimits &p_limits,
-                                                const std::set<Triangle> &p_forbidden_triangles,
-                                                const StitchingContext &p_context);
-
-        /// Triangulates an entire seam boundary with additive interval dynamic programming.
-        /// @param[in] p_loop Directed source boundary including its cap teeth.
-        /// @param[in] p_mesh Copied source mesh and previously completed holes.
-        /// @param[in] p_limits Relaxed quality preferences for a topology-valid fallback.
-        /// @return Minimum-total-distortion triangles over the complete boundary.
-        [[nodiscard]] static HalfEdgeMesh stitch_complete_loop(std::span<const Index> p_loop, const TriangleMesh &p_mesh,
-                                                   const StitchingLimits &p_limits);
-
-        /// Verifies closed topology, positive-area seam faces and geometric intersections.
-        /// @param[in] p_mesh Completed physical mesh.
-        /// @param[in] p_preserved_faces Number of leading source faces and fixed input constraints.
-        static void validate_seams(const TriangleMesh &p_mesh, const std::size_t p_preserved_faces);
+                                                const StitchingContext &p_context, bool p_reverse, const MeshQualityOptions &p_limits,
+                                                int p_path_budget);
 
         /// Lists inward bisectors indexed by the neighboring group element.
         /// @param[in] p_group Finite group with identity first.
@@ -228,13 +272,31 @@ namespace cpgeo::detail
         /// @param[in] p_direction Interior primary direction.
         /// @param[in] p_spacing Physical control spacing near the cut.
         /// @param[in] p_margin Preferred boundary collar width, reduced locally at protected necks.
-        /// @param[in] p_fixed_indices Input prescribed vertices retained inside the cut.
-        /// @return Primary mesh, original vertex indices and directed boundary edges.
-        [[nodiscard]] SymmetryPatch extract_patch(const SurfaceSnapshot &p_source,
+        /// @param[in] p_collar_anchors Optional fixed and reusable controls protected during collar erosion.
+        /// @return Primary mesh, source vertex indices and directed boundary edges.
+        [[nodiscard]] SymmetryPatch extract_patch(const TriangleMesh &p_source,
                                                   std::span<const AffineTransform> p_group,
                                                   const Point3 &p_center, const Point3 &p_direction,
                                                   double p_spacing, double p_margin,
-                                                  std::span<const Index> p_fixed_indices) const;
+                                                  std::span<const Index> p_collar_anchors) const;
+
+        struct BoundaryRefinement
+        {
+            /// Source edge endpoints and interpolation weight measured from the smaller index.
+            std::map<std::pair<Index, Index>, double> m_edge_fractions;
+            /// Original controls close to the target rail, protected from optional collar erosion.
+            std::set<Index> m_restore;
+        };
+
+        /// Plan local subdivisions and reuse available controls on the cut-facing side.
+        [[nodiscard]] static BoundaryRefinement plan_boundary_refinement(
+            const TriangleMesh &p_source, const SymmetryPatch &p_patch,
+            std::span<const CuttingPlane> p_planes, std::span<const AffineTransform> p_group,
+            double p_spacing, std::span<const char> p_fixed);
+
+        /// Subdivide both incident triangles at each edge site, preserving original vertex numbering.
+        [[nodiscard]] static TriangleMesh subdivide_boundary_edges(const TriangleMesh &p_source,
+                                                                    const BoundaryRefinement &p_plan);
 
         /// Finds a minimum-cost bijection between equally sized seam-port sets.
         /// @param[in] p_costs Row-major square costs; infinity forbids a row/column pairing.
@@ -244,101 +306,44 @@ namespace cpgeo::detail
         [[nodiscard]] static std::vector<Index> minimum_assignment(std::span<const double> p_costs,
                                                                    std::size_t p_count);
 
+        /// Signed incidence of each copied edge. Oppositely oriented faces cancel.
+        using EdgeWindings = std::map<std::pair<Index, Index>, int>;
+
         /// Pairs all network ports using group composition, inverse walls and a global bijection.
         /// @param[in] p_patch Retained primary topology and wall-labeled boundary chains.
         /// @param[in] p_group Enumerated group, identity first.
-        /// @param[in] p_mesh Copied source faces and prescribed cross-wall connections.
+        /// @param[in] p_mesh Copied primary faces.
+        /// @param[in] p_windings Oriented edge use after copying the primary faces.
         /// @return Disjoint interfaces with a bounded set of closed-loop alignments.
         [[nodiscard]] std::vector<SeamInterface> pair_interfaces(const SymmetryPatch &p_patch,
                                                                  std::span<const AffineTransform> p_group,
-                                                                 const TriangleMesh &p_mesh) const;
+                                                                 const TriangleMesh &p_mesh,
+                                                                 const EdgeWindings &p_windings) const;
 
-        /// Subdivides a reference disk into shared quadrilateral blocks and solves its harmonic chart.
-        /// @param[in] p_vertices Physical control positions, borrowed for this call.
-        /// @param[in] p_boundary Unique disk boundary controls in counterclockwise chart order.
-        /// @param[in] p_reference_topology Optional disk triangulation in local boundary numbering.
-        /// @return Boundary UVs in input order after validation of temporary harmonic blocks.
-        /// @throws NumericalError The reference is not a disk, the solve fails, or a block folds.
-        [[nodiscard]] static std::vector<Point2> parameterize_seam_disk(
-            std::span<const Point3> p_vertices, std::span<const Index> p_boundary,
-            const HalfEdgeMesh &p_reference_topology = {});
+        /// Reserve strip boundaries, triangulate multi-way junctions about a common rim pole,
+        /// and append any remaining mirrored ring interfaces to the zipper schedule.
+        static void connect_junctions(TriangleMesh &p_mesh, const SymmetryPatch &p_patch,
+                                      std::span<const AffineTransform> p_group,
+                                      std::vector<SeamInterface> &p_interfaces, EdgeWindings p_windings,
+                                      const MeshQualityOptions &p_limits);
 
-        /// Triangulates a harmonic junction disk with additive interval dynamic programming.
-        /// @param[in] p_loop Existing boundary in incident-face winding order.
-        /// @param[in] p_mesh Physical source mesh and the current network candidate.
-        /// @param[in] p_limits Soft angle and normal preferences.
-        /// @param[in] p_reference_topology Optional reference disk in local boundary numbering.
-        /// @param[in] p_excluded_faces Existing faces omitted from this local replacement solve.
-        /// @return Reverse-wound disk triangles using only the original boundary controls.
-        [[nodiscard]] static HalfEdgeMesh stitch_polygon(
-            std::span<const Index> p_loop, const TriangleMesh &p_mesh, const StitchingLimits &p_limits,
-            const HalfEdgeMesh &p_reference_topology = {}, std::span<const Index> p_excluded_faces = {});
-
-        /// Solves a long interface as adjoining harmonic rectangular disk blocks.
-        /// @param[in] p_first Source rail in strip traversal order.
-        /// @param[in] p_second Target rail in reverse boundary traversal.
-        /// @param[in] p_mesh Existing physical source and previously completed interfaces.
-        /// @param[in] p_reverse Reverses output winding for a reflected source copy.
-        /// @param[in] p_limits Soft physical quality targets.
-        /// @return A checked strip using every input rail edge and no temporary control sites.
-        [[nodiscard]] static HalfEdgeMesh stitch_rectangular_blocks(std::span<const Index> p_first,
-                                                                             std::span<const Index> p_second,
-                                                                             const TriangleMesh &p_mesh,
-                                                                             const bool p_reverse,
-                                                                             const StitchingLimits &p_limits);
-
-        /// Separates planar end-face runs before solving the curved connecting strip.
-        /// @param[in] p_first First directed rim.
-        /// @param[in] p_second Opposite rim in reverse boundary order.
-        /// @param[in] p_mesh Existing physical mesh.
-        /// @param[in] p_reverse Reverses the strip winding for a reflected tile.
-        /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
-        /// @return Planar interval-DP triangles followed by the normal-compatible strip path.
-        [[nodiscard]] static HalfEdgeMesh stitch_strip(std::span<const Index> p_first,
-                                                                std::span<const Index> p_second,
-                                                                const TriangleMesh &p_mesh,
-                                                                const bool p_reverse,
-                                                                const StitchingLimits &p_limits);
-
-        /// Closes junction loops between stitched boundary strips using their existing rim vertices.
-        /// @param[in,out] p_mesh Copied source faces and inter-patch strips.
-        /// @param[in] p_patch Original boundary vertex provenance.
-        /// @param[in] p_group Copy transformations.
-        /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
-        static void close_junctions(TriangleMesh &p_mesh, const SymmetryPatch &p_patch,
-                                                          std::span<const AffineTransform> p_group,
-                                                          const StitchingLimits &p_limits);
-
-        /// Optimizes junctions and adjoining strips together through overlapping harmonic disk pockets.
-        /// @param[in,out] p_mesh Borrowed complete network candidate edited in place.
-        /// @param[in] p_preserved_faces Leading copied source and prescribed faces protected from changes.
-        /// @param[in] p_limits Soft physical quality preferences.
-        static void optimize_network(TriangleMesh &p_mesh,
-                                                           const std::size_t p_preserved_faces,
-                                                           const StitchingLimits &p_limits);
-
-        /// Triangulates the planar convex hull while retaining prescribed noncrossing segments.
-        /// @param[in] p_points Distinct planar sites in output vertex numbering.
-        /// @param[in] p_segments Undirected constrained endpoint pairs, split at intermediate sites.
-        /// @return Counterclockwise triangles covering the convex hull with every constraint present.
-        /// @throws NumericalError Constraints cross or a segment cavity cannot be retriangulated.
-        [[nodiscard]] static HalfEdgeMesh triangulate_constrained(
-            std::span<const Point2> p_points, std::span<const std::array<Index, 2>> p_segments);
-
-        /// Establishes constrained disk connectivity for supported planar multi-port junctions.
-        /// @param[in,out] p_mesh Borrowed copied source topology extended in place.
-        /// @param[in] p_limits Supported source planes and soft triangle preferences.
-        static void complete_planar_junctions(TriangleMesh &p_mesh,
-                                                                    const StitchingLimits &p_limits);
+        /// Copies the primary vertices and faces under every group action.
+        static SymmetricMesh copy_primary_patch(const SymmetryPatch &p_patch, std::span<const AffineTransform> p_group);
+        /// Collects oriented edge incidence for interface pairing.
+        static EdgeWindings copied_edge_windings(const HalfEdgeMesh &p_topology);
+        /// Tries ranked alignments and returns a geometrically admissible strip.
+        static HalfEdgeMesh select_zipper_strip(const TriangleMesh &p_mesh, const SeamInterface &p_interface,
+                                               const CutDomain &p_domain);
+        /// Checks closure and optimizes seam diagonals with geometric rollback.
+        static void optimize_closed_seams(TriangleMesh &p_mesh, std::size_t p_preserved_faces,
+                                          std::size_t p_copy_size, const MeshQualityOptions &p_limits);
 
         /// Copies source faces and records each primary/image relation during vertex creation.
-        /// Optimizes the complete stitched mesh with the shared edge-flip algorithm.
+        /// Preserves copied faces and the validated junction and strip triangulations.
         /// @param[in] p_patch Retained source topology and boundary edges.
-        /// @param[in] p_group Group transformations for all copies.
-        /// @param[in] p_limits Soft angle targets and supported source planes.
+        /// @param[in] p_domain Group transformations, mesh quality targets and path search budget.
         /// @return Stitched mesh and correspondence in copy order.
         [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
-                                                    std::span<const AffineTransform> p_group,
-                                                    const StitchingLimits &p_limits) const;
+                                                    const CutDomain &p_domain) const;
     };
 } // namespace cpgeo::detail

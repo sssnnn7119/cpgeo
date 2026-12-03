@@ -46,7 +46,8 @@ namespace cpgeo
         /// Takes ownership of an existing half-edge control mesh and builds its reference knots.
         /// @param[in] p_control_mesh Owned physical mesh with established connectivity.
         /// @param[in] p_options Surface construction options.
-        explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {});
+        explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {}, SymmetryMap p_restored = {},
+                       std::vector<Point3> p_reference = {});
 
         /// Releases the surface after its last concurrent operation has finished. Previously
         /// returned snapshots remain valid.
@@ -70,18 +71,8 @@ namespace cpgeo
         ///
         /// @param[in] p_control_points New physical positions in the existing control-point order
         ///     and count.
-        void set_control_points(std::span<const Point3> p_control_points);
-
-        /// Rebuilds the reference domain for a replacement closed control mesh and clears the
-        /// previous symmetry groups.
-        ///
-        /// @param[in] p_control_mesh Closed genus-zero control mesh in physical space, with faces
-        ///     indexing its vertices.
-        void replace_control_mesh(MeshView p_control_mesh);
-
-        /// Publishes a replacement mesh by transferring its existing half-edge topology.
-        /// @param[in] p_control_mesh Owned replacement physical mesh.
-        void replace_control_mesh(TriangleMesh p_control_mesh);
+        void set_control_points(std::span<const Point3> p_control_points, bool p_force = false);
+        [[nodiscard]] std::vector<Index> fixed_control_indices() const;
 
         /// Evaluates physical positions and their fixed-chart UV derivatives through order.
         ///
@@ -155,15 +146,8 @@ namespace cpgeo
         /// @return Patches, chart information, and sampled position and seam errors.
         [[nodiscard]] SplineFit fit_spline_patches(const FitOptions &p_options = {}) const;
 
-        /// Rebuilds the control mesh and clears previous symmetry groups.
-        ///
-        /// @param[in] p_options Sampling settings, control-fitting switch, and regularization
-        ///     weight.
-        /// @param[in] p_fixed_control_indices Current indices of controls to retain at their
-        ///     exact physical positions.
-        /// @return New indices of the fixed controls in input order.
-        [[nodiscard]] std::vector<Index> reconstruct(const ReconstructionOptions &p_options = {},
-                                                     std::span<const Index> p_fixed_control_indices = {});
+        /// Rebuilds from the stored fixed controls and symmetry generators.
+        void reconstruct(const ReconstructionOptions &p_options = {});
 
         /// Computes the stitched control mesh for a finite group of physical symmetries.
         /// @param[in] p_options Group generators, primary region and fixed controls.
