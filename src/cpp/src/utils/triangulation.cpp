@@ -223,6 +223,55 @@ namespace cpgeo::utils
         return topology;
     }
 
+    bool improves_edge_flip(std::span<const Point3> p_positions, const HalfEdgeMesh &p_mesh, Index half_edge_index,
+                    std::span<const Point3> p_reference_points, const MeshQualityOptions &p_quality)
+    {
+        const Index opposite = p_mesh.twin(half_edge_index);
+        const Index edge_start = p_mesh.origin(half_edge_index), edge_end = p_mesh.origin(opposite);
+        const Index first_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(half_edge_index))),
+                    second_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(opposite)));
+        if (!p_reference_points.empty() && (determinant(p_reference_points[first_opposite_vertex],
+                                                        p_reference_points[second_opposite_vertex],
+                                                        p_reference_points[edge_end]) <= 1e-14 ||
+                                            determinant(p_reference_points[second_opposite_vertex],
+                                                        p_reference_points[first_opposite_vertex],
+                                                        p_reference_points[edge_start]) <= 1e-14))
+            return false;
+        const Triangle first_original{edge_start, edge_end, first_opposite_vertex};
+        const Triangle second_original{edge_end, edge_start, second_opposite_vertex};
+        const Triangle first_candidate{first_opposite_vertex, second_opposite_vertex, edge_end};
+        const Triangle second_candidate{second_opposite_vertex, first_opposite_vertex, edge_start};
+        double previous_cost = triangle_quality_cost(p_positions, first_original, p_quality) +
+                               triangle_quality_cost(p_positions, second_original, p_quality) +
+                               normal_difference_cost(p_positions, first_original, second_original, p_quality);
+        double candidate_cost = triangle_quality_cost(p_positions, first_candidate, p_quality) +
+                                triangle_quality_cost(p_positions, second_candidate, p_quality) +
+                                normal_difference_cost(p_positions, first_candidate, second_candidate, p_quality);
+        if (!std::isfinite(candidate_cost))
+            return false;
+        const std::array<Index, 4> perimeter_edges{
+            p_mesh.next(half_edge_index), p_mesh.next(p_mesh.next(half_edge_index)),
+            p_mesh.next(opposite), p_mesh.next(p_mesh.next(opposite))};
+        for (const Index perimeter_edge : perimeter_edges)
+        {
+            const Index neighbor_edge = p_mesh.twin(perimeter_edge);
+            if (neighbor_edge < 0)
+                continue;
+            const auto &neighbor = p_mesh.triangles()[neighbor_edge / 3];
+            const auto &original = p_mesh.triangles()[perimeter_edge / 3];
+            const Index first_vertex = p_mesh.origin(perimeter_edge);
+            const Index second_vertex = p_mesh.origin(p_mesh.next(perimeter_edge));
+            const bool belongs_to_first =
+                std::ranges::find(first_candidate, first_vertex) != first_candidate.end() &&
+                std::ranges::find(first_candidate, second_vertex) != first_candidate.end();
+            const auto &candidate = belongs_to_first ? first_candidate : second_candidate;
+            previous_cost += normal_difference_cost(p_positions, original, neighbor, p_quality);
+            candidate_cost += normal_difference_cost(p_positions, candidate, neighbor, p_quality);
+        }
+        return std::isfinite(previous_cost) && candidate_cost < previous_cost -
+               1e-10 * std::max(1., std::abs(previous_cost));
+    }
+
     void optimize_edge_flips(const std::span<const Point3> p_positions, HalfEdgeMesh &p_mesh,
                                      const std::size_t p_limit,
                                      const std::span<const Point3> p_reference_points,
@@ -252,13 +301,6 @@ namespace cpgeo::utils
                     continue;
                 const Index first_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(half_edge_index))),
                             second_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(opposite)));
-                if (!p_reference_points.empty() && (determinant(p_reference_points[first_opposite_vertex],
-                                                                p_reference_points[second_opposite_vertex],
-                                                                p_reference_points[edge_end]) <= 1e-14 ||
-                                                    determinant(p_reference_points[second_opposite_vertex],
-                                                                p_reference_points[first_opposite_vertex],
-                                                                p_reference_points[edge_start]) <= 1e-14))
-                    continue;
                 const Triangle first_original{edge_start, edge_end, first_opposite_vertex};
                 const Triangle second_original{edge_end, edge_start, second_opposite_vertex};
                 const Triangle first_candidate{first_opposite_vertex, second_opposite_vertex, edge_end};
@@ -274,35 +316,7 @@ namespace cpgeo::utils
                         within_copy(first_candidate) || within_copy(second_candidate))
                         continue;
                 }
-                double previous_cost = triangle_quality_cost(p_positions, first_original, p_quality) +
-                                       triangle_quality_cost(p_positions, second_original, p_quality) +
-                                       normal_difference_cost(p_positions, first_original, second_original, p_quality);
-                double candidate_cost = triangle_quality_cost(p_positions, first_candidate, p_quality) +
-                                        triangle_quality_cost(p_positions, second_candidate, p_quality) +
-                                        normal_difference_cost(p_positions, first_candidate, second_candidate, p_quality);
-                if (!std::isfinite(candidate_cost))
-                    continue;
-                const std::array<Index, 4> perimeter_edges{
-                    p_mesh.next(half_edge_index), p_mesh.next(p_mesh.next(half_edge_index)),
-                    p_mesh.next(opposite), p_mesh.next(p_mesh.next(opposite))};
-                for (const Index perimeter_edge : perimeter_edges)
-                {
-                    const Index neighbor_edge = p_mesh.twin(perimeter_edge);
-                    if (neighbor_edge < 0)
-                        continue;
-                    const auto &neighbor = p_mesh.triangles()[neighbor_edge / 3];
-                    const auto &original = p_mesh.triangles()[perimeter_edge / 3];
-                    const Index first_vertex = p_mesh.origin(perimeter_edge);
-                    const Index second_vertex = p_mesh.origin(p_mesh.next(perimeter_edge));
-                    const bool belongs_to_first =
-                        std::ranges::find(first_candidate, first_vertex) != first_candidate.end() &&
-                        std::ranges::find(first_candidate, second_vertex) != first_candidate.end();
-                    const auto &candidate = belongs_to_first ? first_candidate : second_candidate;
-                    previous_cost += normal_difference_cost(p_positions, original, neighbor, p_quality);
-                    candidate_cost += normal_difference_cost(p_positions, candidate, neighbor, p_quality);
-                }
-                if (std::isfinite(previous_cost) && candidate_cost < previous_cost -
-                        1e-10 * std::max(1., std::abs(previous_cost)))
+                if (improves_edge_flip(p_positions, p_mesh, half_edge_index, p_reference_points, p_quality))
                     changed |= p_mesh.flip_edge(half_edge_index);
             }
             if (!changed)

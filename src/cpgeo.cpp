@@ -37,11 +37,15 @@ namespace
 {
     // Each C result is the public base of an owning allocation. Its pointers are
     // published only after the backing vectors reach their final addresses.
+    cpgeo::SymmetryGroup symmetry_group_options(const cpgeo_symmetry_group &p_group);
+
     struct OwnedSnapshot : cpgeo_snapshot
     {
         std::unique_ptr<double[]> m_vertices, m_knots, m_transforms;
         std::unique_ptr<int32_t[]> m_faces, m_groups;
-        std::vector<double> m_radii;
+        std::vector<double> m_radii, m_generators;
+        std::vector<int32_t> m_fixed;
+        cpgeo_symmetry_group m_constraints = CPGEO_SYMMETRY_GROUP_INIT;
     };
 
     struct OwnedBasis : cpgeo_basis_value
@@ -228,14 +232,30 @@ namespace
 cpgeo_status cpgeo_surface_create(const cpgeo_mesh *p_control_mesh, const cpgeo_surface_options *p_options,
                                   cpgeo_surface **p_out_surface)
 {
+    return cpgeo_surface_create_with_reference(p_control_mesh, p_options, nullptr, p_out_surface);
+}
+
+cpgeo_status cpgeo_surface_create_with_reference(const cpgeo_mesh *p_control_mesh,
+    const cpgeo_surface_options *p_options, const double *p_reference_nodes, cpgeo_surface **p_out_surface)
+{
     return guarded([&]
                    {
         require(p_out_surface);
         *p_out_surface = nullptr;
         auto controls = read_mesh(p_control_mesh);
-        const cpgeo::SurfaceOptions settings =
+        cpgeo::SurfaceOptions settings =
             p_options ? cpgeo::SurfaceOptions{p_options->m_influence_count} : cpgeo::SurfaceOptions{};
-        *p_out_surface = new cpgeo_surface{cpgeo::CPGEO(std::move(controls), settings)}; });
+        if (p_options && p_options->m_constraints)
+            settings.m_constraints = symmetry_group_options(*p_options->m_constraints);
+        cpgeo::SymmetryMap restored;
+        if (p_options && p_options->m_restored_map)
+        {
+            const auto &map = *p_options->m_restored_map;
+            restored = {read_rows<3>(map.m_relations, map.m_relation_count),
+                        read_rows<16>(map.m_transforms, map.m_transform_count), map.m_fixed_count};
+        }
+        auto nodes = read_rows<3>(p_reference_nodes, p_reference_nodes ? controls.m_vertices.size() : 0);
+        *p_out_surface = new cpgeo_surface{cpgeo::CPGEO(std::move(controls), settings, std::move(restored), std::move(nodes))}; });
 }
 
 void cpgeo_surface_destroy(cpgeo_surface *p_surface)
@@ -243,21 +263,29 @@ void cpgeo_surface_destroy(cpgeo_surface *p_surface)
     delete p_surface;
 }
 
-cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface *p_surface, const cpgeo_mesh *p_control_mesh)
+cpgeo_status cpgeo_surface_fixed_control_indices(const cpgeo_surface *p_surface, int32_t *p_indices,
+                                                size_t p_capacity, size_t *p_count)
 {
-    return guarded([&]
-                   {
+    return guarded([&] {
         require(p_surface);
-        auto controls = read_mesh(p_control_mesh);
-        p_surface->m_model.replace_control_mesh(std::move(controls)); });
+        require(p_count);
+        const auto indices = p_surface->m_model.fixed_control_indices();
+        *p_count = indices.size();
+        if (p_indices)
+        {
+            if (p_capacity < indices.size())
+                throw std::invalid_argument("Insufficient fixed-index capacity");
+            std::ranges::copy(indices, p_indices);
+        }
+    });
 }
 
-cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface *p_surface, const double *p_control_points, size_t p_point_count)
+cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface *p_surface, const double *p_control_points, size_t p_point_count, bool p_force)
 {
     return guarded([&]
                    {
         require(p_surface);
-        p_surface->m_model.set_control_points(read_rows<3>(p_control_points, p_point_count)); });
+        p_surface->m_model.set_control_points(read_rows<3>(p_control_points, p_point_count), p_force); });
 }
 
 cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_snapshot **p_out_snapshot)
@@ -282,7 +310,24 @@ cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_s
                                 snapshot.m_control_mesh.m_topology.triangles().size(), result->m_faces.get()};
         result->m_reference_nodes = result->m_knots.get();
         result->m_thresholds = result->m_radii.data();
-        result->m_options = {snapshot.m_options.m_influence_count};
+        auto &source = snapshot.m_options.m_constraints;
+        auto &constraints = result->m_constraints;
+        for (const auto &matrix : source.m_generators)
+        {
+            result->m_generators.insert(result->m_generators.end(), matrix.begin(), matrix.end());
+            result->m_generators.insert(result->m_generators.end(), {0., 0., 0., 1.});
+        }
+        result->m_fixed = std::move(source.m_fixed_control_indices);
+        constraints.m_generators = result->m_generators.data();
+        constraints.m_generator_count = source.m_generators.size();
+        constraints.m_fixed_control_indices = result->m_fixed.data();
+        constraints.m_fixed_count = result->m_fixed.size();
+        constraints.m_spacing = source.m_spacing;
+        constraints.m_min_triangle_angle_degrees = source.m_min_triangle_angle_degrees;
+        constraints.m_max_normal_angle_degrees = source.m_max_normal_angle_degrees;
+        std::ranges::copy(source.m_primary_direction, constraints.m_primary_direction);
+        result->m_options = {snapshot.m_options.m_influence_count, &constraints,
+                             map.m_relations.empty() ? nullptr : &result->m_symmetry};
         *p_out_snapshot = result.release(); });
 }
 
@@ -483,27 +528,18 @@ cpgeo_status cpgeo_surface_sample_reference_mesh(const cpgeo_surface *p_surface,
 {
     return sample(p_surface, p_options, p_initial_nodes, p_node_count, p_fixed_count, p_out_mesh, false);
 }
-cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface *p_surface, const cpgeo_reconstruction_options *p_options,
-                                       const int32_t *p_fixed_control_indices, size_t p_fixed_count, int32_t *p_out_new_indices)
+cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface *p_surface, const cpgeo_reconstruction_options *p_options)
 {
-    return guarded([&]
-                   {
+    return guarded([&] {
         require(p_surface);
-        if (p_fixed_count)
-        {
-            require(p_out_new_indices);
-            require(p_fixed_control_indices);
-        }
         const cpgeo_reconstruction_options defaults = CPGEO_RECONSTRUCTION_OPTIONS_INIT;
         const auto &reconstruction_options = p_options ? *p_options : defaults;
         if (reconstruction_options.m_fit_controls != 0 && reconstruction_options.m_fit_controls != 1)
             throw std::invalid_argument("Invalid fitting switch");
-        const auto indices = p_surface->m_model.reconstruct(
+        p_surface->m_model.reconstruct(
             {{reconstruction_options.m_sampling.m_seed_size, reconstruction_options.m_sampling.m_smoothing_sweeps},
              reconstruction_options.m_fit_controls == 1,
-             reconstruction_options.m_matching_alpha},
-            {p_fixed_control_indices, p_fixed_count});
-        std::copy(indices.begin(), indices.end(), p_out_new_indices); });
+             reconstruction_options.m_matching_alpha}); });
 }
 cpgeo_status cpgeo_symmetry_mirror_axis(const cpgeo_axis p_axis, const double p_offset, double *const p_out_generator)
 {

@@ -36,6 +36,7 @@ SYMMETRY_CASES = {
     "workspace": SymmetryCase("workspace_outer_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace_first": SymmetryCase("workspace_outer_first_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace5": SymmetryCase("workspace_outer_iter5_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
+    "workspace11": SymmetryCase("workspace_outer_iter11_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace16": SymmetryCase("workspace_outer_iter16_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace_cavity": SymmetryCase("workspace_cavity_cap_before_symmetry.npz", 2, mirror_xz),
     "bending18": SymmetryCase("bending_cavity_iteration18_symmetry.npz", 4,

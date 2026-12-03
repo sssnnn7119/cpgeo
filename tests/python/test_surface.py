@@ -56,7 +56,7 @@ def test_save_load_npz(model, tmp_path):
     path = tmp_path / "control.mesh.npz"
     model.save(tmp_path / "control.mesh")
     with numpy.load(path, allow_pickle=False) as archive:
-        assert set(archive.files) == {"control_points", "cp_faces", "knot_influence_num"}
+        assert set(archive.files) == {"control_points", "cp_faces", "knot_influence_num", "reference_nodes"}
         numpy.testing.assert_array_equal(archive["control_points"], expected.control_points)
         numpy.testing.assert_array_equal(archive["cp_faces"], expected.triangles)
         assert archive["knot_influence_num"].item() == expected.influence_count
@@ -93,15 +93,135 @@ def test_sampling_reconstruction_and_preview(model):
     numpy.testing.assert_allclose(points, model.evaluate_reference(reference_points))
     old = model.control_points
     with pytest.raises(ValueError):
-        model.reconstruct(fixed_control_indices=[2, 2])
-    numpy.testing.assert_equal(model.control_points, old)
-    fixed = model.reconstruct(.35, 1, fixed_control_indices=[3, 0])
-    numpy.testing.assert_equal(model.control_points[fixed], old[[3, 0]])
+        CPGEO(old, model.triangles, 12, fixed_control_indices=[2, 2])
+    with CPGEO(old, model.triangles, 12, fixed_control_indices=[3, 0]) as constrained:
+        moved = old.copy()
+        moved[[0, 1]] += .001
+        with pytest.raises(ValueError):
+            constrained.set_control_points(moved)
+        numpy.testing.assert_array_equal(constrained.control_points, old)
+        constrained.set_control_points(moved, force=True)
+        constrained.reconstruct(.35, 1)
+        numpy.testing.assert_equal(constrained.control_points[constrained.fixed_control_indices], moved[[3, 0]])
+    model.reconstruct(.35, 1)
     preview = model.symmetry([mirror(1, .03)], seed_size=.35)
     applied = model.symmetry([mirror(1, .03)], seed_size=.35, apply=True)
     numpy.testing.assert_array_equal(model.correspondence, applied[2])
     for expected, actual in zip(preview, applied):
         numpy.testing.assert_equal(expected, actual)
+
+
+def test_prefit_flips_parameterize_the_selected_topology(model, tmp_path):
+    points = model.control_points * [3., 1., 1.]
+    with CPGEO(points, model.triangles, 12, fixed_control_indices=numpy.arange(len(points))) as surface:
+        before = surface.snapshot()
+        queries = [[.2, .5], [.7, -.3]]
+        surface.reconstruct(.35, 0, matching_alpha=None)
+        after = surface.snapshot()
+        assert not numpy.array_equal(numpy.sort(after.triangles, axis=1), numpy.sort(before.triangles, axis=1))
+        numpy.testing.assert_array_equal(after.control_points, points)
+        with CPGEO(points, after.triangles, 12) as rebuilt:
+            numpy.testing.assert_allclose(after.reference_nodes, rebuilt.reference_nodes, rtol=0, atol=1e-12)
+        expected = surface.evaluate_uv(queries, 2)
+        path = tmp_path / "flipped.npz"
+        surface.save(path)
+        with CPGEO.load(path) as restored:
+            numpy.testing.assert_array_equal(restored.triangles, after.triangles)
+            for actual, wanted in zip(restored.evaluate_uv(queries, 2), expected):
+                numpy.testing.assert_array_equal(actual, wanted)
+
+
+def test_ordinary_fit_uses_weights_from_the_selected_topology(model):
+    alpha = .1
+    with CPGEO(model.control_points, model.triangles, 12) as raw:
+        raw.reconstruct(.35, 1, matching_alpha=None)
+        model.reconstruct(.35, 1, matching_alpha=alpha)
+        numpy.testing.assert_array_equal(model.triangles, raw.triangles)
+        numpy.testing.assert_allclose(model.reference_nodes, raw.reference_nodes, rtol=0, atol=1e-12)
+        weights = raw.basis_reference(raw.reference_nodes)
+        n = len(raw.control_points)
+        basis = numpy.zeros((n, n))
+        rows = numpy.repeat(numpy.arange(n), numpy.diff(weights.query_point_offsets).astype(int))
+        basis[rows, weights.control_indices] = weights.value
+        target = raw.control_points
+        expected_delta = numpy.linalg.solve(basis.T @ basis + alpha*numpy.eye(n),
+                                            basis.T @ (target - basis @ target))
+        numpy.testing.assert_allclose(model.control_points, target + expected_delta, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("with_fixed", [False, True])
+def test_symmetric_reconstruction_stitches_the_ordinary_sample(model, with_fixed):
+    """The automatic symmetry stage uses the ordinary sample including its smoothing sweeps."""
+    fixed = [numpy.argmax(model.control_points[:, 1])] if with_fixed else []
+    generators = [mirror(1)]
+    with CPGEO(model.control_points, model.triangles, 12, generators=generators,
+               fixed_control_indices=fixed, seed_size=.35) as surface:
+        state = surface.snapshot()
+        pins = state.fixed_control_indices
+        seeds = None if len(pins) else state.reference_nodes
+        vertices, triangles = surface.sample_mesh(.35, 2, initial_nodes=seeds, fixed_count=len(pins))
+        vertices = vertices.copy()
+        vertices[pins] = state.control_points[pins]
+        with CPGEO(vertices, triangles, 12, fixed_control_indices=pins) as sampled:
+            expected = sampled.symmetry(generators, seed_size=.35)
+
+        surface.reconstruct(.35, 2, matching_alpha=None)
+        numpy.testing.assert_array_equal(surface.correspondence, expected.relations)
+        numpy.testing.assert_array_equal(surface.control_points, expected.control_points)
+        numpy.testing.assert_array_equal(surface.fixed_control_indices, numpy.arange(expected.fixed_count))
+
+
+def test_failed_symmetry_cut_preserves_surface(model):
+    """Coarse sampling produces a cut failure; the original surface can be sampled again."""
+    with CPGEO(model.control_points, model.triangles, 4, generators=[mirror(1)], seed_size=.35) as surface:
+        before = surface.snapshot()
+        with pytest.raises(ValueError, match="numerical failure"):
+            surface.reconstruct(3., 0, matching_alpha=None)
+        after = surface.snapshot()
+        for field in ("control_points", "triangles", "reference_nodes", "correspondence", "fixed_control_indices"):
+            numpy.testing.assert_array_equal(getattr(after, field), getattr(before, field))
+        surface.reconstruct(.35, 0, matching_alpha=None)
+
+
+def test_reconstruction_optimizes_only_free_primary_orbits(model, tmp_path):
+    mirror_y = mirror(1)
+    points = model.control_points
+    fixed = [numpy.argmax(points[:, 1])]
+    with CPGEO(points, model.triangles, 12, fixed_control_indices=fixed,
+               generators=[mirror_y], seed_size=.35) as surface:
+        anchors = surface.control_points[surface.fixed_control_indices]
+        path = tmp_path / "symmetric.npz"
+        surface.save(path)
+        with CPGEO.load(path) as raw:
+            numpy.testing.assert_array_equal(raw.correspondence, surface.correspondence)
+            raw.reconstruct(.35, 2, matching_alpha=None)
+            surface.reconstruct(.35, 2)
+            state = surface.snapshot()
+            numpy.testing.assert_array_equal(state.correspondence, raw.correspondence)
+            numpy.testing.assert_array_equal(state.triangles, raw.triangles)
+            numpy.testing.assert_array_equal(state.reference_nodes, raw.reference_nodes)
+            primary, image, action = state.correspondence.T
+            actions = numpy.empty(len(image), dtype=int)
+            actions[image] = action
+            seam = state.triangles[numpy.ptp(actions[state.triangles], axis=1) > 0]
+            numpy.testing.assert_array_equal(state.control_points[seam], raw.control_points[seam])
+            assert numpy.max(numpy.abs(state.control_points - raw.control_points)) > 1e-6
+        numpy.testing.assert_array_equal(state.control_points[state.fixed_control_indices], anchors)
+        changes = state.control_points.copy()
+        changes[state.fixed_control_indices[0], 2] += .01
+        with pytest.raises(ValueError):
+            surface.set_control_points(changes)
+        numpy.testing.assert_array_equal(surface.control_points, state.control_points)
+        surface.set_control_points(changes, force=True)
+        moved = surface.control_points
+        numpy.testing.assert_array_equal(moved[image[action == 1]], moved[primary[action == 1]] * [1, -1, 1])
+        surface.save(path)
+        with CPGEO.load(path) as restored:
+            numpy.testing.assert_array_equal(restored.control_points, moved)
+            numpy.testing.assert_array_equal(restored.fixed_control_indices, state.fixed_control_indices)
+            restored.reconstruct(.35, 1)
+            numpy.testing.assert_array_equal(restored.control_points[restored.fixed_control_indices],
+                                            moved[surface.fixed_control_indices])
 
 
 def test_patches(model):

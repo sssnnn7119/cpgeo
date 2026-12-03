@@ -31,6 +31,11 @@ namespace cpgeo::utils
     /// @return An owned outward-oriented half-edge mesh using every original site index.
     [[nodiscard]] HalfEdgeMesh triangulate_unit_sphere(std::span<const Point3> p_reference_points);
 
+    /// Scores an interior diagonal against its alternative, including adjacent faces and reference winding.
+    [[nodiscard]] bool improves_edge_flip(std::span<const Point3> p_positions, const HalfEdgeMesh &p_mesh,
+                                          Index p_edge, std::span<const Point3> p_reference_points,
+                                          const MeshQualityOptions &p_quality);
+
     /// Improves triangle quality by flipping interior edges.
     ///
     /// @param[in] p_vertices Vertex positions used to assess triangle quality.

@@ -84,11 +84,11 @@ def test_combined_fixed_orbits():
         assert result.fixed_count == len(archive[case.fixed_key])
 
 
-@pytest.mark.parametrize("case_name,stride", [("bending18", 16), ("workspace", 64), ("workspace5", 64)])
+@pytest.mark.parametrize("case_name,stride", [("bending18", 16), ("workspace", 64), ("workspace5", 64), ("workspace11", 64)])
 def test_mapping_after_symmetry(case_name, stride):
     case = SYMMETRY_CASES[case_name]
     with replay_symmetry(case, compare_preview=case_name in ("bending18", "workspace5")) as (surface, _, result, _):
-        if case_name in ("workspace", "workspace5"):
+        if case_name in ("workspace", "workspace5", "workspace11"):
             assert result.fixed_count == 444
             assert numpy.abs(result.control_points[:, 1]).min() > 1e-8
         queries = surface.reference_nodes[surface.triangles[::stride]].mean(axis=1)
@@ -113,11 +113,20 @@ def test_workspace16_copies_primary_cap_connectivity():
             negative = cap[(points[cap, 1] < 0.).all(axis=1)]
             assert len(positive) > 0
             assert set(map(tuple, numpy.sort(mirror[positive], axis=1))) == set(map(tuple, numpy.sort(negative, axis=1)))
-        # The original negative cap contains face 48-49-50 with no primary counterpart.
-        assert (numpy.sort(before.triangles, axis=1) == [48, 49, 50]).all(axis=1).any()
-        distances, copied = cKDTree(points).query(before.control_points[[48, 49, 50]])
-        assert distances.max() < 1e-10
-        assert not (numpy.sort(triangles, axis=1) == numpy.sort(copied)).all(axis=1).any()
+        # The new zipper can independently select the same diagonal on both caps.
+        # Subdivide the discarded negative source face and verify that its original
+        # connectivity has no influence on the stitched result.
+        row, = numpy.flatnonzero((numpy.sort(before.triangles, axis=1) == [48, 49, 50]).all(axis=1))
+        a, b, c = before.triangles[row]
+        center = len(before.control_points)
+        modified = numpy.vstack((before.control_points, before.control_points[[a, b, c]].mean(axis=0)))
+        faces = numpy.vstack((before.triangles[:row], [[a, b, center], [b, c, center], [c, a, center]],
+                              before.triangles[row+1:]))
+        case = SYMMETRY_CASES["workspace16"]
+        with CPGEO(modified, faces, before.influence_count) as changed, numpy.load(case.path) as archive:
+            check = changed.symmetry(**case.options(archive))
+        numpy.testing.assert_array_equal(check.control_points, points)
+        numpy.testing.assert_array_equal(check.triangles, triangles)
 
 
 def test_workspace_first_zipper_quality():
@@ -181,3 +190,37 @@ def test_wide_mirror_seam_uses_source_edges():
     endpoints = result.control_points[edges]
     crossing = endpoints[endpoints[:, :, 1].prod(axis=1) < 0]
     assert numpy.linalg.norm(crossing[:, 0] - crossing[:, 1], axis=1).max() < 1.5
+
+
+@pytest.mark.parametrize("recessed_nodes", [1, 2])
+def test_zipper_can_close_same_side_ears(recessed_nodes):
+    """Successive ears shorten a rail on both copies before the cross-strip bridge."""
+    from cpgeo import symmetry_mirror
+
+    count = 16
+    angles = 2 * numpy.pi * numpy.arange(count) / count
+    rail = numpy.full(count, .33)
+    rail[2:2+recessed_nodes] += 1.
+    rings = [numpy.column_stack((2*numpy.cos(angles), height, 2*numpy.sin(angles)))
+             for height in (numpy.full(count, -4.), -rail, rail, numpy.full(count, 4.))]
+    points = numpy.vstack([*rings, [0, -4., 0], [0, 4., 0]])
+    faces = []
+    for column in range(count):
+        following = (column + 1) % count
+        for start in range(0, 3*count, count):
+            i, j = start + column, start + following
+            faces.extend(((i, j, j+count), (i, j+count, i+count)))
+        faces.extend(((4*count, following, column), (4*count+1, 3*count+column, 3*count+following)))
+    with CPGEO(points, faces, 8) as surface:
+        result = surface.symmetry([symmetry_mirror("xz")], seed_size=.8)
+    tree = cKDTree(result.control_points)
+    for start in (count, 2*count):
+        distance, arc = tree.query(points[start+1:start+3+recessed_nodes])
+        numpy.testing.assert_array_equal(distance, 0.)
+        # The chord spanning the entire recess bounds an ear and a cross-rail face.
+        ear_faces = numpy.isin(result.triangles, arc).all(axis=1)
+        assert ear_faces.sum() == recessed_nodes
+        incident = numpy.isin(result.triangles, arc[[0, -1]]).sum(axis=1) == 2
+        assert incident.sum() == 2 and (incident & ear_faces).sum() == 1
+        bridge, = result.triangles[incident & ~ear_faces]
+        assert numpy.ptp(numpy.sign(result.control_points[bridge, 1])) == 2

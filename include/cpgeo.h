@@ -77,8 +77,10 @@ extern "C"
     typedef struct cpgeo_surface_options
     {
         size_t m_influence_count; /* 1 <= m_influence_count < number of control points */
+        const struct cpgeo_symmetry_group *m_constraints;
+        const struct cpgeo_symmetry_map *m_restored_map; ///< Optional archived orbits for this exact mesh.
     } cpgeo_surface_options;
-#define CPGEO_SURFACE_OPTIONS_INIT {20}
+#define CPGEO_SURFACE_OPTIONS_INIT {20, NULL, NULL}
 
     typedef struct cpgeo_sampling_options
     {
@@ -163,6 +165,11 @@ extern "C"
     CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh *p_control_mesh,
                                                 const cpgeo_surface_options *p_options, cpgeo_surface **p_out_surface);
 
+    /// Create using explicit oriented unit sphere knots [vertex_count,3] in control order.
+    CPGEO_API cpgeo_status cpgeo_surface_create_with_reference(const cpgeo_mesh *p_control_mesh,
+        const cpgeo_surface_options *p_options, const double *p_reference_nodes, cpgeo_surface **p_out_surface);
+
+
     /// Releases a surface after its last operation. Independent result objects remain valid.
     ///
     /// @param[in] p_surface Surface returned by cpgeo_surface_create or NULL.
@@ -182,26 +189,23 @@ extern "C"
     /// @param[in] p_snapshot Snapshot returned by cpgeo_snapshot_create or NULL.
     CPGEO_API void cpgeo_snapshot_destroy(const cpgeo_snapshot *p_snapshot);
 
+    /// Reads the current fixed indices. A NULL buffer queries the required count.
+    /// With insufficient capacity, reports the required count and returns INVALID_ARGUMENT.
+    CPGEO_API cpgeo_status cpgeo_surface_fixed_control_indices(const cpgeo_surface *p_surface,
+        int32_t *p_indices, size_t p_capacity, size_t *p_count);
+
     /// Updates the physical control positions while preserving the reference
     /// parameterization.
     ///
     /// @param[in,out] p_surface Required surface to update.
     /// @param[in] p_control_points Physical coordinates [p_point_count,3] in the current control-
     ///     point order.
+    /// @param[in] p_force Permit edits to fixed coordinates. Image coordinates follow their primary.
     /// @param[in] p_point_count Number of supplied control points. Must match the current
     ///     control mesh.
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
     CPGEO_API cpgeo_status cpgeo_surface_set_control_points(cpgeo_surface *p_surface,
-                                                            const double *p_control_points, size_t p_point_count);
-
-    /// Rebuilds the reference parameterization and clears previous symmetry groups.
-    ///
-    /// @param[in,out] p_surface Required surface to update.
-    /// @param[in] p_control_mesh Required physical control mesh. Its vertex and triangle arrays
-    ///     are borrowed for this call.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
-    CPGEO_API cpgeo_status cpgeo_surface_replace_control_mesh(cpgeo_surface *p_surface,
-                                                              const cpgeo_mesh *p_control_mesh);
+                                                            const double *p_control_points, size_t p_point_count, bool p_force);
 
     /* Caller supplies disjoint buffers of exactly these shapes. m_positions is
      * required for nonempty input. Supply buffers through the highest requested
@@ -371,22 +375,9 @@ extern "C"
     /// @param[in] p_mesh Top-level mesh returned by either sampling function or NULL.
     CPGEO_API void cpgeo_mesh_destroy(const cpgeo_mesh *p_mesh);
 
-    /// Rebuilds the control mesh, preserves the selected physical positions, and clears
-    /// previous symmetry groups.
-    ///
-    /// @param[in,out] p_surface Required surface to update.
-    /// @param[in] p_options Sampling settings, control matching flag, and regularization weight.
-    ///     NULL selects CPGEO_RECONSTRUCTION_OPTIONS_INIT.
-    /// @param[in] p_fixed_control_indices Old control indices [p_fixed_count] in the desired
-    ///     correspondence order. May be NULL when p_fixed_count is zero.
-    /// @param[in] p_fixed_count Length of both index arrays. Zero selects reconstruction with
-    ///     all controls free.
-    /// @param[out] p_out_new_indices Caller-owned buffer [p_fixed_count] for new indices in
-    ///     p_fixed_control_indices order. May be NULL when p_fixed_count is zero.
-    /// @return CPGEO_OK on success, or a cpgeo_status error code.
+    /// Reconstructs using the fixed labels and generators owned by the surface.
     CPGEO_API cpgeo_status cpgeo_surface_reconstruct(cpgeo_surface *p_surface,
-                                                     const cpgeo_reconstruction_options *p_options, const int32_t *p_fixed_control_indices,
-                                                     size_t p_fixed_count, int32_t *p_out_new_indices);
+                                                     const cpgeo_reconstruction_options *p_options);
 
     typedef struct cpgeo_symmetric_mesh
     {

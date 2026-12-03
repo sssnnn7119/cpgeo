@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -12,9 +13,21 @@ namespace cpgeo
         : CPGEO(TriangleMesh{{p_mesh.m_vertices.begin(), p_mesh.m_vertices.end()}, p_mesh.m_topology}, p_options)
     {
     }
-    CPGEO::CPGEO(TriangleMesh p_mesh, const SurfaceOptions &p_options)
-        : m_reconstructor(m_builder, m_mapper), m_state(m_builder.build(std::move(p_mesh), p_options))
+    CPGEO::CPGEO(TriangleMesh p_mesh, const SurfaceOptions &p_options, SymmetryMap p_restored, std::vector<Point3> p_reference)
+        : m_reconstructor(m_builder, m_mapper), m_state(m_builder.build(std::move(p_mesh), p_options, std::move(p_restored), std::move(p_reference)))
     {
+        const auto &geometry = m_state.m_geometry;
+        std::vector<bool> used(geometry.m_control_mesh.m_vertices.size());
+        for (Index i : p_options.m_constraints.m_fixed_control_indices)
+        {
+            if (i < 0 || static_cast<std::size_t>(i) >= used.size() || used[i])
+                throw std::invalid_argument("Invalid or duplicate fixed control");
+            used[i] = true;
+        }
+        if (!geometry.m_symmetry.m_relations.empty() || !geometry.m_symmetry.m_transforms.empty())
+            m_symmetry.validate_restored(geometry);
+        else if (!p_options.m_constraints.m_generators.empty())
+            symmetry_apply(p_options.m_constraints);
     }
 
     SurfaceSnapshot CPGEO::snapshot() const
@@ -23,7 +36,7 @@ namespace cpgeo
         return m_state.m_geometry;
     }
 
-    void CPGEO::set_control_points(const std::span<const Point3> p_controls)
+    void CPGEO::set_control_points(const std::span<const Point3> p_controls, const bool p_force)
     {
         const std::unique_lock lock(m_state_mutex);
         auto &vertices = m_state.m_geometry.m_control_mesh.m_vertices;
@@ -33,18 +46,22 @@ namespace cpgeo
             for (const double coordinate : control_point)
                 if (!std::isfinite(coordinate))
                     throw std::invalid_argument("Nonfinite control point");
-        std::copy(p_controls.begin(), p_controls.end(), vertices.begin());
+        if (!p_force)
+            for (Index i : m_state.m_geometry.m_options.m_constraints.m_fixed_control_indices)
+                if (vertices[i] != p_controls[i])
+                    throw std::invalid_argument("Fixed control moved");
+        auto updated = std::vector<Point3>(p_controls.begin(), p_controls.end());
+        m_state.m_geometry.m_symmetry.copy_images(updated);
+        if (!p_force)
+            for (Index i : m_state.m_geometry.m_options.m_constraints.m_fixed_control_indices)
+                updated[i] = vertices[i];
+        vertices.swap(updated);
     }
 
-    void CPGEO::replace_control_mesh(const MeshView p_mesh)
+    std::vector<Index> CPGEO::fixed_control_indices() const
     {
-        replace_control_mesh(TriangleMesh{{p_mesh.m_vertices.begin(), p_mesh.m_vertices.end()}, p_mesh.m_topology});
-    }
-
-    void CPGEO::replace_control_mesh(TriangleMesh p_mesh)
-    {
-        const std::unique_lock lock(m_state_mutex);
-        m_state = m_builder.build(std::move(p_mesh), m_state.m_geometry.m_options);
+        const std::shared_lock lock(m_state_mutex);
+        return m_state.m_geometry.m_options.m_constraints.m_fixed_control_indices;
     }
 
     EvaluationResult CPGEO::evaluate_reference(const std::span<const Point3> p_points,
@@ -83,24 +100,38 @@ namespace cpgeo
         const std::shared_lock lock(m_state_mutex);
         return m_reconstructor.sample_mesh(m_state, p_options, p_seeds, p_fixed);
     }
-    std::vector<Index> CPGEO::reconstruct(const ReconstructionOptions &p_options, std::span<const Index> p_fixed)
+    void CPGEO::reconstruct(const ReconstructionOptions &p_options)
     {
         const std::unique_lock lock(m_state_mutex);
-        auto result = m_reconstructor.reconstruct(m_state, p_options, p_fixed);
-        m_state = std::move(result.m_candidate);
-        return std::move(result.m_new_fixed_control_indices);
+        m_state = m_reconstructor.reconstruct(m_state, p_options);
     }
 
     SymmetricMesh CPGEO::symmetry_preview(const SymmetryGroup &p_options) const
     {
         const std::shared_lock lock(m_state_mutex);
-        return m_symmetry.build_group(m_state.m_geometry, p_options);
+        auto group = p_options;
+        if (group.m_fixed_control_indices.empty())
+            group.m_fixed_control_indices = m_state.m_geometry.m_options.m_constraints.m_fixed_control_indices;
+        return m_symmetry.build_group(m_state.m_geometry, group);
     }
     void CPGEO::symmetry_apply(const SymmetryGroup &p_options)
     {
         const std::unique_lock lock(m_state_mutex);
-        auto candidate = m_symmetry.build_group(m_state.m_geometry, p_options);
-        m_state = m_builder.build(std::move(candidate.m_mesh), m_state.m_geometry.m_options,
+        if (!m_state.m_geometry.m_symmetry.m_relations.empty())
+            throw std::invalid_argument("Construct a new surface to change its symmetry group");
+        auto options = m_state.m_geometry.m_options;
+        const auto &existing = options.m_constraints.m_fixed_control_indices;
+        auto group = p_options;
+        if (group.m_fixed_control_indices.empty())
+            group.m_fixed_control_indices = existing;
+        else if (!existing.empty() && existing != group.m_fixed_control_indices)
+            throw std::invalid_argument("Construct a new surface to change fixed labels");
+        auto candidate = m_symmetry.build_group(m_state.m_geometry, group);
+        options.m_constraints = std::move(group);
+        auto &fixed = options.m_constraints.m_fixed_control_indices;
+        fixed.resize(candidate.m_correspondence.m_fixed_count);
+        std::iota(fixed.begin(), fixed.end(), 0);
+        m_state = m_builder.build(std::move(candidate.m_mesh), options,
                                         std::move(candidate.m_correspondence));
     }
 
