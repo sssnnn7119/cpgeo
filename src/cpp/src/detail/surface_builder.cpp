@@ -10,7 +10,6 @@
 #include <functional>
 #include <numeric>
 #include <queue>
-#include <unordered_map>
 
 namespace cpgeo::detail
 {
@@ -54,36 +53,11 @@ namespace cpgeo::detail
             return distances;
         }
 
-        /// Selects the original circle origin and direction for a half-edge boundary.
-        /// @param[in] p_disk Oriented disk with faces in original control-mesh order.
-        /// @param[in] p_loop Ordered half-edge boundary.
-        /// @return The same loop phased to the legacy chart on this standard-library implementation.
-        std::vector<Index> chart_boundary(const HalfEdgeMesh &p_disk, std::vector<Index> p_loop)
+        /// Orders the boundary circle by vertex index, independently of face winding.
+        std::vector<Index> chart_boundary(std::vector<Index> p_loop)
         {
-            // The phase changes the subsequent overlapping-chart solves. Match the
-            // legacy edge-key visitation solely to select its two chart anchors.
-            std::unordered_map<std::uint64_t, Index> edges;
-            for (Index half_edge_index = 0; std::size_t(half_edge_index) < 3 * p_disk.triangles().size();
-                 ++half_edge_index)
-            {
-                const Index edge_start = p_disk.origin(half_edge_index),
-                            edge_end = p_disk.origin(p_disk.next(half_edge_index));
-                const auto key = (std::uint64_t(std::min(edge_start, edge_end)) << 32) |
-                                 std::uint32_t(std::max(edge_start, edge_end));
-                edges.emplace(key, half_edge_index);
-            }
-            std::unordered_map<Index, Index> first_neighbor;
-            for (const auto &[key, edge] : edges)
-            {
-                if (p_disk.twin(edge) != HalfEdgeMesh::m_invalid)
-                    continue;
-                const auto edge_start = Index(key >> 32), edge_end = Index(std::uint32_t(key));
-                first_neighbor.emplace(edge_start, edge_end);
-                first_neighbor.emplace(edge_end, edge_start);
-            }
-            const auto [start, next] = *first_neighbor.begin();
-            std::rotate(p_loop.begin(), std::find(p_loop.begin(), p_loop.end(), start), p_loop.end());
-            if (p_loop[1] != next)
+            std::rotate(p_loop.begin(), std::min_element(p_loop.begin(), p_loop.end()), p_loop.end());
+            if (p_loop[1] > p_loop.back())
                 std::reverse(p_loop.begin() + 1, p_loop.end());
             return p_loop;
         }
@@ -147,7 +121,7 @@ namespace cpgeo::detail
                 auto loops = disk.boundary_loops();
                 if (loops.size() != 1)
                     continue;
-                cut.m_boundary = chart_boundary(disk, std::move(loops.front()));
+                cut.m_boundary = chart_boundary(std::move(loops.front()));
             }
             catch (const std::invalid_argument &)
             {
@@ -319,7 +293,7 @@ namespace cpgeo::detail
             if (std::find(triangle_vertices.begin(), triangle_vertices.end(), pole) != triangle_vertices.end())
                 faces.push_back(triangle_vertices);
         const HalfEdgeMesh fan(p_topology.vertex_count(), std::move(faces));
-        const auto loop = chart_boundary(fan, fan.boundary_loops().front());
+        const auto loop = chart_boundary(fan.boundary_loops().front());
         std::vector<std::uint8_t> free(p_topology.vertex_count(), 1);
         std::vector<Point2> chart_coordinates(free.size());
         free[pole] = 0;
