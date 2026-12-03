@@ -677,9 +677,9 @@ namespace cpgeo::detail
         }
     }
 
-    HalfEdgeMesh SurfaceSymmetry::stitch_strip_path(std::span<const Index> p_first,
-                                            std::span<const Index> p_second, const TriangleMesh &p_mesh,
-                                            const StitchingContext &p_context, const bool p_reverse, const MeshQualityOptions &p_limits)
+    HalfEdgeMesh SurfaceSymmetry::stitch_strip_path(
+        std::span<const Index> p_first, std::span<const Index> p_second, const TriangleMesh &p_mesh,
+        const StitchingContext &p_context, bool p_reverse, const MeshQualityOptions &p_limits, int p_path_budget)
     {
         const auto first_count = p_first.size(), second_count = p_second.size();
         if (first_count < 2 || second_count < 2 ||
@@ -692,8 +692,7 @@ namespace cpgeo::detail
         std::vector<StripPath> pending;
         pending.push_back(minimum_cost_strip(grid, p_mesh, p_context, p_limits, {}));
         std::set<std::set<Triangle>> visited;
-        constexpr int max_conflict_paths = 256;
-        for (int attempt = 0; attempt < max_conflict_paths && !pending.empty(); ++attempt)
+        for (int attempt = 0; attempt < p_path_budget && !pending.empty(); ++attempt)
         {
             const auto least = std::ranges::min_element(pending, {}, &StripPath::m_cost);
             auto path = std::move(*least);
@@ -703,6 +702,8 @@ namespace cpgeo::detail
             const auto conflict = seam_conflict(p_mesh, path.m_faces);
             if (conflict.m_first_face < 0)
                 return HalfEdgeMesh(p_mesh.m_vertices.size(), std::move(path.m_faces));
+            if (attempt + 1 == p_path_budget)
+                throw NumericalError("3D zipper conflict search reached its candidate limit");
             if (grid.m_retry_columns.empty())
                 collect_reachable_columns(grid);
             for (Index index : {conflict.m_first_face, conflict.m_second_face})
@@ -716,8 +717,6 @@ namespace cpgeo::detail
                     pending.push_back(std::move(alternative));
             }
         }
-        if (!pending.empty())
-            throw NumericalError("3D zipper conflict search reached its candidate limit");
         throw NumericalError("No admissible 3D zipper path for paired rails");
     }
 
@@ -2068,7 +2067,7 @@ namespace cpgeo::detail
     }
 
     HalfEdgeMesh SurfaceSymmetry::select_zipper_strip(const TriangleMesh &p_mesh, const SeamInterface &p_interface,
-                                                      const MeshQualityOptions &p_limits)
+                                                      const CutDomain &p_domain)
     {
         double best_cost = std::numeric_limits<double>::infinity();
         HalfEdgeMesh selected_strip;
@@ -2079,8 +2078,10 @@ namespace cpgeo::detail
             try
             {
                 auto candidate = stitch_strip_path(p_interface.m_first_chain, second_chain, p_mesh, context,
-                                              p_interface.m_reverse_faces, p_limits);
-                const double total_cost = patch_cost(p_mesh, context, candidate.triangles(), p_limits);
+                    p_interface.m_reverse_faces, p_domain.m_limits, p_domain.m_strip_path_budget);
+                if (p_domain.m_strip_path_budget == 1)
+                    return candidate;
+                const double total_cost = patch_cost(p_mesh, context, candidate.triangles(), p_domain.m_limits);
                 if (total_cost < best_cost)
                 {
                     best_cost = total_cost;
@@ -2124,21 +2125,20 @@ namespace cpgeo::detail
     }
 
     SymmetricMesh SurfaceSymmetry::copy_and_stitch(const SymmetryPatch &p_patch,
-                                                   std::span<const AffineTransform> p_group,
-                                                   const MeshQualityOptions &p_limits) const
+                                                   const CutDomain &p_domain) const
     {
-        auto result = copy_primary_patch(p_patch, p_group);
+        auto result = copy_primary_patch(p_patch, p_domain.m_group);
         auto &mesh = result.m_mesh;
         const auto preserved_faces = mesh.m_topology.triangles().size();
         auto windings = copied_edge_windings(mesh.m_topology);
-        auto interfaces = pair_interfaces(p_patch, p_group, mesh, windings);
-        connect_junctions(mesh, p_patch, p_group, interfaces, std::move(windings), p_limits);
+        auto interfaces = pair_interfaces(p_patch, p_domain.m_group, mesh, windings);
+        connect_junctions(mesh, p_patch, p_domain.m_group, interfaces, std::move(windings), p_domain.m_limits);
         for (const auto &interface : interfaces)
         {
-            const auto strip = select_zipper_strip(mesh, interface, p_limits);
+            const auto strip = select_zipper_strip(mesh, interface, p_domain);
             mesh.m_topology.append_faces(strip.triangles(), mesh.m_vertices.size());
         }
-        optimize_closed_seams(mesh, preserved_faces, p_patch.m_mesh.m_vertices.size(), p_limits);
+        optimize_closed_seams(mesh, preserved_faces, p_patch.m_mesh.m_vertices.size(), p_domain.m_limits);
         return result;
     }
 
@@ -2238,7 +2238,7 @@ namespace cpgeo::detail
                         continue;
                 }
                 const auto &patch = shortened ? *shortened : p_patch;
-                auto mesh = copy_and_stitch(patch, p_domain.m_group, p_domain.m_limits);
+                auto mesh = copy_and_stitch(patch, p_domain);
                 const auto quality = seam_quality(mesh.m_mesh, p_domain.m_group.size(), p_original_count,
                     p_patch.m_mesh.m_topology.triangles().size(), patch.m_mesh.m_topology.triangles().size(), p_domain.m_limits);
                 if (!best || (quality.m_minimum_angle >= best->m_quality.m_minimum_angle - 1e-10 &&
@@ -2271,11 +2271,10 @@ namespace cpgeo::detail
         return stitch_rail_variants(adjusted, first_inserted - adjusted.m_source_indices.begin(), p_domain, p_last_failure);
     }
 
-    SurfaceSymmetry::CutCandidate SurfaceSymmetry::select_stitched_cut(
-        const TriangleMesh &p_source, const SymmetryGroup &p_options, const CutDomain &p_domain) const
+    std::optional<SurfaceSymmetry::CutCandidate> SurfaceSymmetry::select_stitched_cut(
+        const TriangleMesh &p_source, const SymmetryGroup &p_options, const CutDomain &p_domain, std::exception_ptr &p_last_failure) const
     {
         std::optional<CutCandidate> best;
-        std::exception_ptr last_failure;
         std::set<std::vector<Index>> attempted_regions;
         bool overlong_preferred_seam = false;
         for (const double fraction : {.18, .09, 0., .36, .54, .72, .90, 1.})
@@ -2289,15 +2288,15 @@ namespace cpgeo::detail
                 const auto patch = extract_patch(p_source, p_domain.m_group, p_domain.m_center, p_domain.m_direction,
                                                  p_options.m_spacing, width, p_options.m_fixed_control_indices);
                 if (!attempted_regions.insert(patch.m_source_indices).second) continue;
-                candidate = stitch_rail_variants(patch, patch.m_source_indices.size(), p_domain, last_failure);
-                auto refined = stitch_refined_boundary(p_source, patch, p_domain, p_options, width, last_failure);
+                candidate = stitch_rail_variants(patch, patch.m_source_indices.size(), p_domain, p_last_failure);
+                auto refined = stitch_refined_boundary(p_source, patch, p_domain, p_options, width, p_last_failure);
                 if (refined && (!candidate || improves_seam(refined->m_quality, candidate->m_quality)))
                     candidate = std::move(refined);
             }
-            catch (const NumericalError &) { last_failure = std::current_exception(); }
+            catch (const NumericalError &) { p_last_failure = std::current_exception(); }
             catch (const std::invalid_argument &error)
             {
-                last_failure = std::make_exception_ptr(NumericalError(std::string("Symmetry candidate topology: ") + error.what()));
+                p_last_failure = std::make_exception_ptr(NumericalError(std::string("Symmetry candidate topology: ") + error.what()));
             }
             if (!candidate) continue;
             if (!best) overlong_preferred_seam = candidate->m_quality.m_longest_edge > 2.5 * p_options.m_spacing;
@@ -2305,9 +2304,7 @@ namespace cpgeo::detail
                 best = std::move(candidate);
             if (best->m_quality.m_minimum_angle >= std::numbers::pi / 12.) break;
         }
-        if (best) return std::move(*best);
-        if (last_failure) std::rethrow_exception(last_failure);
-        throw NumericalError("No valid symmetry candidate");
+        return best;
     }
 
     void SurfaceSymmetry::validate_cut_clearance(const TriangleMesh &p_mesh, const CutDomain &p_domain,
@@ -2372,11 +2369,20 @@ namespace cpgeo::detail
 
     SymmetricMesh SurfaceSymmetry::build_group(const SurfaceSnapshot &p_source, const SymmetryGroup &p_options) const
     {
-        const auto domain = prepare_cut_domain(p_source.m_control_mesh, p_options);
-        auto selected = select_stitched_cut(p_source.m_control_mesh, p_options, domain);
-        validate_cut_clearance(selected.m_stitched.m_mesh, domain, p_options.m_spacing * 1e-8);
-        index_fixed_orbits(selected.m_stitched, selected.m_source_indices, domain.m_fixed);
-        return std::move(selected.m_stitched);
+        auto domain = prepare_cut_domain(p_source.m_control_mesh, p_options);
+        std::exception_ptr last_failure;
+        // Try alternative alignments and cuts before branching on intersecting faces.
+        for (const int path_budget : {1, 256})
+        {
+            domain.m_strip_path_budget = path_budget;
+            auto selected = select_stitched_cut(p_source.m_control_mesh, p_options, domain, last_failure);
+            if (!selected) continue;
+            validate_cut_clearance(selected->m_stitched.m_mesh, domain, p_options.m_spacing * 1e-8);
+            index_fixed_orbits(selected->m_stitched, selected->m_source_indices, domain.m_fixed);
+            return std::move(selected->m_stitched);
+        }
+        if (last_failure) std::rethrow_exception(last_failure);
+        throw NumericalError("No valid symmetry candidate");
     }
 
 } // namespace cpgeo::detail

@@ -110,6 +110,7 @@ namespace cpgeo::detail
             std::vector<CuttingPlane> m_planes;
             std::vector<char> m_fixed;
             MeshQualityOptions m_limits;
+            int m_strip_path_budget = 1;
         };
 
         struct SeamQuality
@@ -131,8 +132,9 @@ namespace cpgeo::detail
         /// Builds the group, bisectors, quality limits and source fixed mask for the cut search.
         static CutDomain prepare_cut_domain(const TriangleMesh &p_source, const SymmetryGroup &p_options);
         /// Compares complete stitched meshes across cut widths and boundary refinements.
-        CutCandidate select_stitched_cut(const TriangleMesh &p_source, const SymmetryGroup &p_options,
-                                         const CutDomain &p_domain) const;
+        std::optional<CutCandidate> select_stitched_cut(
+            const TriangleMesh &p_source, const SymmetryGroup &p_options, const CutDomain &p_domain,
+            std::exception_ptr &p_last_failure) const;
         /// Compares zipper solutions on the original rails and on rails shortened by ear closure.
         std::optional<CutCandidate> stitch_rail_variants(const SymmetryPatch &p_patch, std::size_t p_original_count,
                                                         const CutDomain &p_domain, std::exception_ptr &p_last_failure) const;
@@ -228,10 +230,12 @@ namespace cpgeo::detail
         /// @param[in] p_context Collision and edge-incidence data covering both rails.
         /// @param[in] p_reverse Reverses each proposed triangle for a reflected source tile.
         /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
-        /// @return A minimum-total-distortion path with compatible normals and manifold edge incidence.
+        /// @param[in] p_path_budget Maximum number of complete paths checked for this alignment.
+        /// @return A geometrically admissible strip.
         [[nodiscard]] static HalfEdgeMesh stitch_strip_path(std::span<const Index> p_first,
                                                 std::span<const Index> p_second, const TriangleMesh &p_mesh,
-                                                const StitchingContext &p_context, bool p_reverse, const MeshQualityOptions &p_limits);
+                                                const StitchingContext &p_context, bool p_reverse, const MeshQualityOptions &p_limits,
+                                                int p_path_budget);
 
         /// Lists inward bisectors indexed by the neighboring group element.
         /// @param[in] p_group Finite group with identity first.
@@ -327,9 +331,9 @@ namespace cpgeo::detail
         static SymmetricMesh copy_primary_patch(const SymmetryPatch &p_patch, std::span<const AffineTransform> p_group);
         /// Collects oriented edge incidence for interface pairing.
         static EdgeWindings copied_edge_windings(const HalfEdgeMesh &p_topology);
-        /// Selects the lowest-cost valid strip among the candidate alignments.
+        /// Tries ranked alignments and returns a geometrically admissible strip.
         static HalfEdgeMesh select_zipper_strip(const TriangleMesh &p_mesh, const SeamInterface &p_interface,
-                                                const MeshQualityOptions &p_limits);
+                                               const CutDomain &p_domain);
         /// Checks closure and optimizes seam diagonals with geometric rollback.
         static void optimize_closed_seams(TriangleMesh &p_mesh, std::size_t p_preserved_faces,
                                           std::size_t p_copy_size, const MeshQualityOptions &p_limits);
@@ -337,11 +341,9 @@ namespace cpgeo::detail
         /// Copies source faces and records each primary/image relation during vertex creation.
         /// Preserves copied faces and the validated junction and strip triangulations.
         /// @param[in] p_patch Retained source topology and boundary edges.
-        /// @param[in] p_group Group transformations for all copies.
-        /// @param[in] p_limits Mesh quality targets.
+        /// @param[in] p_domain Group transformations, mesh quality targets and path search budget.
         /// @return Stitched mesh and correspondence in copy order.
         [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
-                                                    std::span<const AffineTransform> p_group,
-                                                    const MeshQualityOptions &p_limits) const;
+                                                    const CutDomain &p_domain) const;
     };
 } // namespace cpgeo::detail

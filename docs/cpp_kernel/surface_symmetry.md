@@ -29,7 +29,7 @@
 1. `copy_primary_patch` 复制主区顶点与三角面，记录主点和副本的对应关系。
 2. `copied_edge_windings` 统计有向边关联，`pair_interfaces` 配对边界链。
 3. `connect_junctions` 连接多路交口，确定剩余拉链的边界。
-4. `select_zipper_strip` 比较同一接口的候选对齐方式。`stitch_strip_path` 调用 `minimum_cost_strip` 求解双链动态规划，遇相交面时分别排除冲突面并重新搜索。
+4. `select_zipper_strip` 按几何对齐代价遍历接口起点。`stitch_strip_path` 调用 `minimum_cost_strip` 求解双链动态规划。首轮选取第一条通过检查的条带。全部切宽和边界方案均求解失败时，第二轮展开冲突分支。
 5. `optimize_closed_seams` 校验闭合性，在接缝区域进行局部翻边并复核相交关系。
 
 ## 同侧补面与跨链连接
@@ -60,7 +60,7 @@ D(s,d)=C(T_{s,d})+
 \min_{b\in\{L,R\}}\left[D(p,b)+C_N(T_{p,b},T_{s,d})\right].
 $$
 
-$C$ 包含当前面的质量代价及其与已有邻面的法向代价。$C_N$ 描述前后两个条带面的法向变化。首面直接取 $C$。在终点 $(m-1,n-1)$ 选择累计代价较低的末步，沿前驱回溯。闭合链重复首点，分别以左右推进开局，并把末面与首面的法向代价计入路径。若回溯得到两个相交面，搜索分别屏蔽其中一面的两个分支，并优先展开总成本较低的路径。每个起点最多展开 256 条路径，取首条通过几何检查的路径。[面与法向的评分公式](mesh_quality.md)
+$C$ 包含当前面的质量代价及其与已有邻面的法向代价。$C_N$ 描述前后两个条带面的法向变化。首面直接取 $C$。在终点 $(m-1,n-1)$ 选择累计代价较低的末步，沿前驱回溯。闭合链重复首点，分别以左右推进开局，并把末面与首面的法向代价计入路径。首轮对每个起点仅检查一次回溯结果，遇到冲突即尝试下一个几何对齐。若首轮全部候选均求解失败，第二轮对冲突面分别建立排除其中一面的分支，并优先展开总代价较低的路径。每个起点最多检查 256 条完整路径，保留首条满足几何约束的条带，再按总代价比较各起点的有效解。[面与法向的评分公式](mesh_quality.md)
 
 <a id="symmetry-public"></a>
 
@@ -194,10 +194,11 @@ $C$ 包含当前面的质量代价及其与已有邻面的法向代价。$C_N$ �
 ```cpp
 [[nodiscard]] static HalfEdgeMesh stitch_strip_path(std::span<const Index> p_first,
                                                 std::span<const Index> p_second, const TriangleMesh &p_mesh,
-                                                const StitchingContext &p_context, bool p_reverse, const MeshQualityOptions &p_limits);
+                                                const StitchingContext &p_context, bool p_reverse, const MeshQualityOptions &p_limits,
+                                                int p_path_budget);
 ```
 
-**功能**　状态由左侧下标、右侧下标和上一步推进方向组成。每次沿一侧前进一个顶点，与另一侧当前顶点构成一个三角形。转移累计三维面质量和相邻面的法向代价，回溯得到完整连接。闭环分别求解两种起步方向并计入首尾法向。若整条路径有相交或占边冲突，按代价分别搜索排除其中一个面的分支，首次出现冲突时，从终点沿已评分的可行步反向标记格点。后续分支沿标记格点重算，左右推进距离仍由动态规划决定。若左右边界分别有 `m`、`n` 个点，累计代价按行滚动，使用两行各 `n` 对值。每个格点保留两个单字节前驱方向和两个候选面代价，用于回溯及冲突重求。整体存储仍为 `O(mn)`。
+**功能**　状态由左侧下标、右侧下标和上一步推进方向组成。每次沿一侧前进一个顶点，与另一侧当前顶点构成一个三角形。转移累计三维面质量和相邻面的法向代价，回溯得到完整连接。闭环分别求解两种起步方向并计入首尾法向。扩展搜索遇到相交或占边冲突时，分别搜索排除其中一个面的分支。首次展开冲突分支时，从终点沿已评分的可行步反向标记格点。后续分支沿标记格点重算，左右推进距离仍由动态规划决定。若左右边界分别有 `m`、`n` 个点，累计代价按行滚动，使用两行各 `n` 对值。每个格点保留两个单字节前驱方向和两个候选面代价，用于回溯及冲突重求。整体存储仍为 `O(mn)`。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -207,6 +208,7 @@ $C$ 包含当前面的质量代价及其与已有邻面的法向代价。$C_N$ �
 | `p_context` | 输入 | `const StitchingContext &` | 覆盖两条边界的碰撞和边关联数据。 |
 | `p_reverse` | 输入 | `const bool` | 反射副本的面绕序调整标记。 |
 | `p_limits` | 输入 | `const MeshQualityOptions &` | 最小角、相邻法向及目标边长。 |
+| `p_path_budget` | 输入 | `int` | 每个起点可检查的完整路径数，首轮为 1，扩展搜索为 256。 |
 
 **返回值**　`HalfEdgeMesh`，条带的三角形连接。
 
@@ -341,18 +343,17 @@ static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_f
 
 ```cpp
 [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
-    std::span<const AffineTransform> p_group, const MeshQualityOptions &p_limits) const;
+    const CutDomain &p_domain) const;
 ```
 
-**功能**　复制主区域及其完整面，镜像副本反转绕序，并在创建顶点时记录对应表。先配对边界、连接多路交口，再按两条有序边界逐条缝合。闭环按三维位置选取至多三个起点，从有效解中选总代价最低的连接。
+**功能**　复制主区域及其完整面，镜像副本反转绕序，并在创建顶点时记录对应表。先配对边界、连接多路交口，再按两条有序边界逐条缝合。闭环按三维位置选取至多三个起点。首轮采用首个可行起点的条带，扩展搜索按总代价选取有效条带。
 
 翻边器只处理替换前后均跨副本的三角面，复制面的连接保持原状。若翻边引入内部相交，内核恢复翻边前保存的缝合拓扑。
 
 | 参数 | C++ 类型 | 说明 |
 | --- | --- | --- |
 | `p_patch` | `const SymmetryPatch &` | 持有原网格连接的主区域。 |
-| `p_group` | `std::span<const AffineTransform>` | 各副本的变换，镜像副本调整面绕序。 |
-| `p_limits` | `const MeshQualityOptions &` | 本次缝合的质量目标。 |
+| `p_domain` | `const CutDomain &` | 群变换、三角面质量目标与每个起点的路径预算。 |
 
 **返回值**　`SymmetricMesh`，含闭合的候选网格与复制时生成的对应表。
 
