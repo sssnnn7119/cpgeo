@@ -172,15 +172,23 @@ def test_symmetric_reconstruction_stitches_the_ordinary_sample(model, with_fixed
 
 
 def test_failed_symmetry_cut_preserves_surface(model):
-    """Coarse sampling produces a cut failure; the original surface can be sampled again."""
-    with CPGEO(model.control_points, model.triangles, 4, generators=[mirror(1)], seed_size=.35) as surface:
+    """A cut that excludes a fixed orbit must fail atomically."""
+    points = model.control_points
+    spacing = .35
+    with CPGEO(points, model.triangles, 4, generators=[mirror(1)], seed_size=spacing,
+               fixed_control_indices=[numpy.argmax(points[:, 1])]) as surface:
+        original = surface.control_points
+        assert len(surface.fixed_control_indices) == 2
+        # Compress along the mirror normal so the fixed orbit lies inside the cut tolerance.
+        surface.set_control_points(original * [1., 1e-12, 1.], force=True)
         before = surface.snapshot()
         with pytest.raises(ValueError, match="numerical failure"):
-            surface.reconstruct(3., 0, matching_alpha=None)
+            surface.reconstruct(spacing, 0, matching_alpha=None)
         after = surface.snapshot()
         for field in ("control_points", "triangles", "reference_nodes", "correspondence", "fixed_control_indices"):
             numpy.testing.assert_array_equal(getattr(after, field), getattr(before, field))
-        surface.reconstruct(.35, 0, matching_alpha=None)
+        surface.set_control_points(original, force=True)
+        surface.reconstruct(spacing, 0, matching_alpha=None)
 
 
 def test_reconstruction_optimizes_only_free_primary_orbits(model, tmp_path):
