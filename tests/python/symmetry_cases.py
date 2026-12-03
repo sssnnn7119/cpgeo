@@ -34,6 +34,7 @@ mirror_xz = (symmetry_mirror("xz"),)
 rotation_z3 = (symmetry_rotation("z", 3),)
 SYMMETRY_CASES = {
     "workspace": SymmetryCase("workspace_outer_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
+    "workspace_initial": SymmetryCase("workspace3t_step0_initial_outer.npz", 2, mirror_xz, "cap_indices"),
     "workspace_first": SymmetryCase("workspace_outer_first_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace5": SymmetryCase("workspace_outer_iter5_before_symmetry.npz", 2, mirror_xz, "cap_indices"),
     "workspace11": SymmetryCase("workspace_outer_iter11_before_symmetry.npz", 2, mirror_xz, "cap_indices"),

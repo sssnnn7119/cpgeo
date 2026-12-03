@@ -511,7 +511,7 @@ CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* p_control_mesh,
     const cpgeo_surface_options* p_options, cpgeo_surface** p_out_surface);
 ```
 
-**功能**　从闭合、可球面参数化的控制网格建立曲面及其参考球参数化。内核通过赤道公共边界和南北重叠调和图构建参考节点，随后计算近邻支撑半径与搜索索引。
+**功能**　从闭合、可球面参数化的控制网格建立曲面及其参考球参数化。内核以共享边界的两个盘形图初始化 Z 轴两侧的节点，依次完成 X、Y 轴的正反向投影。后续各轮按 Z、X、Y 三轴的正反方向连续求解平面边弹簧平衡。随后计算近邻支撑半径与搜索索引。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |

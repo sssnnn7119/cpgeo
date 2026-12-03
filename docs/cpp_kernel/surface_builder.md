@@ -12,13 +12,13 @@
 
 ## 盘形参数化的线性系统
 
-沿半边遍历建立邻接集合 $N(i)$，按图距离切出共享边界的两个盘。边界顶点按环序在半径为 2 的圆上等角分布。对每个自由顶点 $i$，图拉普拉斯方程为
+沿半边遍历建立邻接集合 $N(i)$，按图距离切出共享边界的两个盘。设较大盘的内部顶点占全部顶点的比例为 $f$，边界顶点按环序在半径 $r=2\sqrt{f/(1-f)}$ 的圆上等角分布。对每个自由顶点 $i$，图拉普拉斯方程为
 
 $$
 |N(i)|u_i-\sum_{j\in N(i)\cap F}u_j=\sum_{j\in N(i)\cap B}u_j .
 $$
 
-$F$ 和 $B$ 分别是自由点和固定点集合。矩阵对角元取度数，自由邻点的系数取 $-1$。边界邻点的坐标进入右端项。两个参数分量共用同一稀疏矩阵，分别求解。随后将两张平面图提升到参考球，以重叠球冠为固定边界交替松弛。
+$F$ 和 $B$ 分别是自由点和固定点集合。矩阵对角元取度数，自由邻点的系数取 $-1$。边界邻点的坐标进入右端项。两个参数分量共用同一稀疏矩阵，分别求解。首张图的内部锚点经单位球转入对侧平面图。形成完整球面后，沿三个坐标轴的正反方向顺序求解平面边弹簧。
 
 构建器根据物理控制网格的顶点和三角面连接关系计算参考球节点、校正绕序并建立支撑邻域，生成 [`detail::SurfaceState`](types.md#type-detail-surfacestate)。
 
@@ -46,12 +46,12 @@ class SurfaceBuilder
     [[nodiscard]] static std::vector<Point3> embed_overlapping_charts(const DiskCut &p_cut,
                                                                       const HalfEdgeMesh &p_topology);
     [[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &p_topology);
-    [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(
+    [[nodiscard]] static std::vector<Point2> solve_chart_springs(
         const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
         std::vector<Point2> p_initial_uv);
     [[nodiscard]] static std::optional<std::vector<Point3>> orient_reference_mesh(
         std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology, bool p_allow_reflection = true);
-    [[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
+    [[nodiscard]] static std::vector<Point3> relax_axial_charts(std::vector<Point2> p_uv,
                                                                      const HalfEdgeMesh &p_topology);
     [[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> p_knots,
                                                                         std::size_t p_influence_count);
@@ -105,9 +105,9 @@ class SurfaceBuilder
 | [`split_into_disks`](#fn-cpgeo-detail-surfacebuilder-split-into-disks) | 私有（`private`），静态（`static`） | 在控制拓扑上寻找两个盘形参数区的公共边界。 |
 | [`embed_overlapping_charts`](#fn-cpgeo-detail-surfacebuilder-embed-overlapping-charts) | 私有（`private`），静态（`static`） | 将共享边界的两个盘形参数图嵌入单位球。 |
 | [`embed_polar_disk`](#fn-cpgeo-detail-surfacebuilder-embed-polar-disk) | 私有（`private`），静态（`static`） | 利用极区盘形参数图构造备用球面嵌入。 |
-| [`solve_harmonic_chart`](#fn-cpgeo-detail-surfacebuilder-solve-harmonic-chart) | 私有（`private`），静态（`static`） | 固定边界条件，求解自由顶点的调和 UV 坐标。 |
+| [`solve_chart_springs`](#fn-cpgeo-detail-surfacebuilder-solve-chart-springs) | 私有（`private`），静态（`static`） | 固定边界，求解自由顶点的平面弹簧平衡坐标。 |
 | [`orient_reference_mesh`](#fn-cpgeo-detail-surfacebuilder-orient-reference-mesh) | 私有（`private`），静态（`static`） | 检查单次球面覆盖，协调参考域定向与物理绕序。 |
-| [`relax_hemisphere_charts`](#fn-cpgeo-detail-surfacebuilder-relax-hemisphere-charts) | 私有（`private`），静态（`static`） | 以球面 Z 坐标阈值交替求解南北重叠 调和参数图。 |
+| [`relax_axial_charts`](#fn-cpgeo-detail-surfacebuilder-relax-axial-charts) | 私有（`private`），静态（`static`） | 沿三个坐标轴顺序求解六张重叠调和参数图。 |
 | [`compute_support_thresholds`](#fn-cpgeo-detail-surfacebuilder-compute-support-thresholds) | 私有（`private`），静态（`static`） | 以第 k 个最近邻确定每个控制节点的支撑半径。 |
 
 ### 网格校验与参考节点初始化
@@ -143,18 +143,16 @@ static void validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_infl
 [[nodiscard]] static std::vector<Point3> initialize_knots(const HalfEdgeMesh &p_topology);
 ```
 
-**功能**　通过赤道公共边界与南北重叠 调和参数图建立参考节点。
+**功能**　通过盘形初始嵌入与六方向调和参数图建立参考节点。
 
 **流程**
 
-1. 闭合半边拓扑校验与 BFS 图距离分区。距离层按区域点数接近一半排序，必要时更换 BFS 起点。
-2. 单一闭环切口校验与实际盘形顶点集合重建。赤道上的三顶点面对应退化球面三角形，此类切口进入后续候选重试。
-3. 公共边界等角排列在赤道上。球极投影中的圆半径为 2，球面 Z 坐标为 0。
-4. 固定公共边界，分别求解南、北两张 调和参数图。UV 方程采用单位边权的图拉普拉斯算子，对应边长平方弹簧能量。两半球独立求解并提升到对应半球。
-5. 按 `z < 0.7` 和 `z > -0.7` 交替选择自由点，固定另一端球冠，重新求解 调和方程。重叠区参与两次求解。
-6. 逐轮评估参考三角形的平均形状畸变。形状相对变化阈值为 `1e-4`，坐标变化阈值为 `1e-8`，最多 16 轮，采用质量最好的有效 调和结果。
-7. 逐面定向及总立体角 `4π` 验证。小规模特殊拓扑采用 调和极区盘形备用嵌入。
-8. 按最终参考节点计算第 k 近邻弦长支撑半径，构建支撑域搜索索引。
+1. 以顶点 50 为图距离起点，小网格以顶点 0 为起点。取顶点图距离的中位层，提取层内网格的公共边界。边界含多个环时按 $\lfloor 2d/3\rfloor$ 缩小距离层 $d$。
+2. 选取顶点较多的一侧。以边界上编号最小的顶点为圆周起点，沿两个相邻边界顶点中编号较小者的方向，在半径 $r$ 的圆上等角排列节点。求解首张 Z 图的盘内自由坐标。
+3. 将半径至多为 $0.7r$ 的盘内点作为锚点。球极逆投影后反射 Z 坐标，在对侧 Z 图固定这些锚点，求解其余节点。
+4. 沿 X、Y 轴分别完成正反向投影与平面边弹簧求解，完成首轮六图。随后各轮沿 $Z^+,Z^-,X^+,X^-,Y^+,Y^-$ 顺序更新节点，每张图继承前一张图的解。
+5. 每轮检查三角面的统一定向和总立体角 $4\pi$，输出最后一轮通过检查的节点。备用起点和极区盘形嵌入覆盖特殊拓扑。
+6. 计算各顶点的第 $k$ 近邻弦长，建立支撑域搜索索引。
 
 **所属类**　`cpgeo::detail::SurfaceBuilder`。
 
@@ -233,16 +231,16 @@ static void validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_infl
 
 **返回值**　`std::vector<Point3>`。按控制点顺序排列的单位球节点。
 
-<a id="fn-cpgeo-detail-surfacebuilder-solve-harmonic-chart"></a>
+<a id="fn-cpgeo-detail-surfacebuilder-solve-chart-springs"></a>
 
-#### `solve_harmonic_chart`
+#### `solve_chart_springs`
 
 ```cpp
-[[nodiscard]] static std::vector<Point2> solve_harmonic_chart(const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
+[[nodiscard]] static std::vector<Point2> solve_chart_springs(const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
                                                               std::vector<Point2> p_initial_uv);
 ```
 
-**功能**　固定边界条件，求解自由顶点的调和 UV 坐标。
+**功能**　固定边界，求解自由顶点的平面弹簧平衡坐标。
 
 **所属类**　`cpgeo::detail::SurfaceBuilder`。
 
@@ -281,16 +279,16 @@ static void validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_infl
 
 **返回值**　`std::optional<std::vector<Point3>>`。定向后的参考节点，覆盖检查失败返回空值。
 
-<a id="fn-cpgeo-detail-surfacebuilder-relax-hemisphere-charts"></a>
+<a id="fn-cpgeo-detail-surfacebuilder-relax-axial-charts"></a>
 
-#### `relax_hemisphere_charts`
+#### `relax_axial_charts`
 
 ```cpp
-[[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
+[[nodiscard]] static std::vector<Point3> relax_axial_charts(std::vector<Point2> p_uv,
                                                                const HalfEdgeMesh &p_topology);
 ```
 
-**功能**　南北交替进行重叠 调和松弛。南侧自由集为 `z < 0.7`，北侧自由集为 `z > -0.7`，另一侧球冠提供固定边界。参数图使用相反球极，投影奇点位于求解边界上时采用轻微倾斜的球极。
+**功能**　首轮接收第二张 Z 图的解，依次求解 X、Y 两轴的四张图。后续各轮求解六张图。每次换轴采用循环置换 $(x,y,z)\mapsto(y,z,x)$，对侧投影通过局部 Z 坐标反射实现。
 
 **所属类**　`cpgeo::detail::SurfaceBuilder`。
 
@@ -298,10 +296,18 @@ static void validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_infl
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_nodes` | 输入 | `std::vector<Point3>` | 已通过定向及单覆盖校验的初始参考节点。 |
-| `p_topology` | 输入 | `const HalfEdgeMesh &` | 原控制点索引及有向三角面连接。 |
+| `p_uv` | 输入 | `std::vector<Point2>` | 首轮第二张 Z 图的平面节点坐标。 |
+| `p_topology` | 输入 | `const HalfEdgeMesh &` | 原控制网格的有向半边连接。 |
 
-**迭代**　每次 调和方程由 CG 求解到残差收敛。UV 步长回退用于保持参考面的方向及球面单覆盖。每轮按 `mean(1/q²)` 评估三角形形状，其中 `q = 4√3 A / Σl²`，`A` 为参考三角形弦平面面积、`l` 为弦边长。轮次终止使用形状变化或坐标变化，质量最好的 调和结果作为输出。全部节点更新均来自 调和方程。
+**单图求解**　设当前投影点为 $u_i$，半径 $r_i=\|u_i\|$，节点数为 $N$。将半径从小到大排序，下标从零起算，取 $r_*=r_{(\lfloor 0.9N\rfloor)}$。自由集为 $F=\{i:r_i<r_*\}$，其余点固定。以网格无向边集 $\mathcal E$ 定义平面能量
+
+$$
+E(u)=\tfrac12\sum_{(i,j)\in\mathcal E}\|u_i-u_j\|^2 .
+$$
+
+两个平面坐标分量共用图拉普拉斯矩阵。解出自由顶点后，按首个三角面的平面绕序统一图的方向，经球极逆投影转入下一张图。投影极点的平面坐标按原初始化器的约定取零。
+
+**多轮迭代**　最多执行四个完整轮次。相邻两轮的球面节点最大坐标变化量小于 $10^{-8}$ 时结束。某轮失去统一定向或单覆盖时，返回上一轮通过检查的节点。
 
 **返回值**　`std::vector<Point3>`。按原控制点索引排列的参考球节点。
 

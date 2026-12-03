@@ -44,13 +44,13 @@ namespace cpgeo::detail
         /// Restores stored unit-sphere knots after checking coverage and orientation.
         static std::vector<Point3> restore_reference_nodes(std::vector<Point3> p_reference, const HalfEdgeMesh &p_topology);
 
-        /// Parameterizes the topology using equatorial disk boundaries and overlapping harmonic charts.
+        /// Parameterizes the topology using overlapping disks and six axial planar spring solves.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @return One oriented unit-sphere knot per control point; the borrowed topology remains unchanged.
         [[nodiscard]] static std::vector<Point3> initialize_knots(const HalfEdgeMesh &p_topology);
 
-        /// Finds a near-half disk cut with a valid common equatorial boundary.
+        /// Finds a near-half disk cut with one common boundary loop.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @param[in] p_seed Source vertex for the graph-distance partition.
@@ -58,7 +58,7 @@ namespace cpgeo::detail
         ///     cut exists.
         [[nodiscard]] static std::optional<DiskCut> split_into_disks(const HalfEdgeMesh &p_topology, Index p_seed);
 
-        /// Places the shared boundary on the equator and solves the two hemisphere charts.
+        /// Embeds the larger disk on a circle and transfers its inner anchors to the opposite chart.
         ///
         /// @param[in] p_cut Disk membership and ordered boundary shared by the two charts.
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
@@ -72,7 +72,7 @@ namespace cpgeo::detail
         /// @return Unit-sphere knots in control-point order.
         [[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &p_topology);
 
-        /// Solves for the free UV coordinates with a fixed chart boundary.
+        /// Solves the planar edge springs for the free UV coordinates.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @param[in] p_free_vertices Mask in vertex order. A nonzero entry selects a free chart
@@ -80,7 +80,7 @@ namespace cpgeo::detail
         /// @param[in] p_initial_uv Starting chart coordinates for all vertices, including the
         ///     fixed boundary.
         /// @return UV coordinates in vertex order, preserving the fixed entries of initial_uv.
-        [[nodiscard]] static std::vector<Point2> solve_harmonic_chart(
+        [[nodiscard]] static std::vector<Point2> solve_chart_springs(
             const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
             std::vector<Point2> p_initial_uv);
 
@@ -93,16 +93,12 @@ namespace cpgeo::detail
         [[nodiscard]] static std::optional<std::vector<Point3>> orient_reference_mesh(
             std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology, bool p_allow_reflection = true);
 
-        /// Alternates overlapping south and north harmonic solves using the sphere Z threshold.
-        /// The free sets are z < 0.7 and z > -0.7. Each CG solve converges independently.
-        /// Sweeps stop at relative shape-energy change 1e-4 or coordinate change 1e-8,
-        /// with a limit of 16 sweeps and the best harmonic shape retained.
-        ///
-        /// @param[in] p_nodes Valid initial unit-sphere embedding.
-        /// @param[in] p_topology Original oriented control connectivity.
-        /// @return Reference nodes after overlapping harmonic sweeps, with the original indexing.
-        [[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
-                                                                         const HalfEdgeMesh &p_topology);
+        /// Completes the first axial sweep and iterates the six signed projection charts.
+        /// @param[in] p_uv Coordinates of the second Z chart after the disk solves.
+        /// @param[in] p_topology Original control connectivity.
+        /// @return Oriented reference nodes in control-point order.
+        [[nodiscard]] static std::vector<Point3> relax_axial_charts(std::vector<Point2> p_uv,
+                                                                    const HalfEdgeMesh &p_topology);
 
         /// Computes support radii from neighboring knots.
         ///

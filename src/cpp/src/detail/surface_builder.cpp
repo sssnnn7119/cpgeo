@@ -7,9 +7,9 @@
 #include <cmath>
 #include <numbers>
 #include <future>
+#include <functional>
 #include <numeric>
 #include <queue>
-#include <unordered_map>
 
 namespace cpgeo::detail
 {
@@ -53,36 +53,11 @@ namespace cpgeo::detail
             return distances;
         }
 
-        /// Selects the original circle origin and direction for a half-edge boundary.
-        /// @param[in] p_disk Oriented disk with faces in original control-mesh order.
-        /// @param[in] p_loop Ordered half-edge boundary.
-        /// @return The same loop phased to the legacy chart on this standard-library implementation.
-        std::vector<Index> chart_boundary(const HalfEdgeMesh &p_disk, std::vector<Index> p_loop)
+        /// Orders the boundary circle by vertex index, independently of face winding.
+        std::vector<Index> chart_boundary(std::vector<Index> p_loop)
         {
-            // The phase changes the subsequent overlapping-chart solves. Match the
-            // legacy edge-key visitation solely to select its two chart anchors.
-            std::unordered_map<std::uint64_t, Index> edges;
-            for (Index half_edge_index = 0; std::size_t(half_edge_index) < 3 * p_disk.triangles().size();
-                 ++half_edge_index)
-            {
-                const Index edge_start = p_disk.origin(half_edge_index),
-                            edge_end = p_disk.origin(p_disk.next(half_edge_index));
-                const auto key = (std::uint64_t(std::min(edge_start, edge_end)) << 32) |
-                                 std::uint32_t(std::max(edge_start, edge_end));
-                edges.emplace(key, half_edge_index);
-            }
-            std::unordered_map<Index, Index> first_neighbor;
-            for (const auto &[key, edge] : edges)
-            {
-                if (p_disk.twin(edge) != HalfEdgeMesh::m_invalid)
-                    continue;
-                const auto edge_start = Index(key >> 32), edge_end = Index(std::uint32_t(key));
-                first_neighbor.emplace(edge_start, edge_end);
-                first_neighbor.emplace(edge_end, edge_start);
-            }
-            const auto [start, next] = *first_neighbor.begin();
-            std::rotate(p_loop.begin(), std::find(p_loop.begin(), p_loop.end(), start), p_loop.end());
-            if (p_loop[1] != next)
+            std::rotate(p_loop.begin(), std::min_element(p_loop.begin(), p_loop.end()), p_loop.end());
+            if (p_loop[1] > p_loop.back())
                 std::reverse(p_loop.begin() + 1, p_loop.end());
             return p_loop;
         }
@@ -115,34 +90,6 @@ namespace cpgeo::detail
             return p_chart_coordinates;
         }
 
-        /// Measures mean inverse-squared triangle quality on the reference sphere.
-        /// @param[in] p_nodes Unit-sphere reference nodes.
-        /// @param[in] p_triangles Original control connectivity.
-        /// @return Mean normalized shape distortion, equal to one for equilateral faces.
-        double reference_shape_energy(std::span<const Point3> p_nodes, std::span<const Triangle> p_triangles)
-        {
-            double energy = 0.;
-            for (const auto &triangle : p_triangles)
-            {
-                Point3 first{}, second{}, third{};
-                for (std::size_t axis = 0; axis < 3; ++axis)
-                {
-                    first[axis] = p_nodes[triangle[1]][axis] - p_nodes[triangle[0]][axis];
-                    second[axis] = p_nodes[triangle[2]][axis] - p_nodes[triangle[0]][axis];
-                    third[axis] = p_nodes[triangle[2]][axis] - p_nodes[triangle[1]][axis];
-                }
-                const Point3 normal{first[1] * second[2] - first[2] * second[1],
-                                    first[2] * second[0] - first[0] * second[2],
-                                    first[0] * second[1] - first[1] * second[0]};
-                const double squared_edges = std::inner_product(first.begin(), first.end(), first.begin(), 0.) +
-                                             std::inner_product(second.begin(), second.end(), second.begin(), 0.) +
-                                             std::inner_product(third.begin(), third.end(), third.begin(), 0.);
-                const double squared_area = std::inner_product(normal.begin(), normal.end(), normal.begin(), 0.);
-                energy += squared_edges * squared_edges / (12. * squared_area);
-            }
-            return energy / static_cast<double>(p_triangles.size());
-        }
-
     } // namespace
 
     std::optional<SurfaceBuilder::DiskCut> SurfaceBuilder::split_into_disks(const HalfEdgeMesh &p_topology, const Index p_seed)
@@ -154,18 +101,12 @@ namespace cpgeo::detail
         for (const auto distance : distances)
             ++levels[static_cast<std::size_t>(distance) + 1];
         std::partial_sum(levels.begin(), levels.end(), levels.begin());
-        std::vector<Index> thresholds;
-        for (Index threshold = 2; threshold <= maximum; ++threshold)
-            if (levels[threshold] >= 4 && vertex_count - levels[threshold] >= 4)
-                thresholds.push_back(threshold);
-        std::stable_sort(thresholds.begin(), thresholds.end(), [&](const Index p_first, const Index p_second) {
-            const auto imbalance = [&](const Index p_threshold) {
-                return std::abs(static_cast<std::ptrdiff_t>(2 * levels[p_threshold]) -
-                                static_cast<std::ptrdiff_t>(vertex_count));
-            };
-            return imbalance(p_first) < imbalance(p_second);
-        });
-        for (const Index distance_threshold : thresholds)
+        // Python selects the median graph-distance shell, then shrinks a pinched disk.
+        const auto middle = vertex_count / 2 + (vertex_count % 4 == 3);
+        const Index median_distance = static_cast<Index>(
+            std::upper_bound(levels.begin(), levels.end(), middle) - levels.begin() - 1);
+        for (Index distance_threshold = median_distance; distance_threshold >= 2;
+             distance_threshold = 2 * distance_threshold / 3)
         {
             DiskCut cut;
             for (const auto graph_distance : distances)
@@ -180,36 +121,23 @@ namespace cpgeo::detail
                 auto loops = disk.boundary_loops();
                 if (loops.size() != 1)
                     continue;
-                cut.m_boundary = chart_boundary(disk, std::move(loops.front()));
-                for (std::size_t vertex = 0; vertex < vertex_count; ++vertex)
-                    cut.m_inside[vertex] = disk.outgoing(static_cast<Index>(vertex)) != HalfEdgeMesh::m_invalid;
+                cut.m_boundary = chart_boundary(std::move(loops.front()));
             }
             catch (const std::invalid_argument &)
             {
                 continue; // This distance level can pinch a disk at a vertex.
             }
-            std::vector<std::uint8_t> boundary(vertex_count);
-            for (const auto vertex : cut.m_boundary)
-                boundary[vertex] = true;
-            // An equatorial face with three boundary corners has zero spherical area.
-            if (std::ranges::any_of(p_topology.triangles(), [&](const Triangle &p_triangle) {
-                    return boundary[p_triangle[0]] && boundary[p_triangle[1]] && boundary[p_triangle[2]];
-                }))
-                continue;
-            if (2 * std::count(cut.m_inside.begin(), cut.m_inside.end(), 1) <
-                static_cast<std::ptrdiff_t>(vertex_count))
+            if (2 * levels[distance_threshold] < vertex_count)
                 for (auto &inside : cut.m_inside)
                     inside = !inside;
-            for (const auto vertex : cut.m_boundary)
-                cut.m_inside[vertex] = true;
             return cut;
         }
         return {};
     }
 
-    std::vector<Point2> SurfaceBuilder::solve_harmonic_chart(const HalfEdgeMesh &p_topology,
-                                                             const std::span<const std::uint8_t> p_free_vertices,
-                                                             std::vector<Point2> p_chart_coordinates)
+    std::vector<Point2> SurfaceBuilder::solve_chart_springs(
+        const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
+        std::vector<Point2> p_chart_coordinates)
     {
         std::vector<Index> row_index(p_chart_coordinates.size(), -1), vertices, columns;
         for (std::size_t vertex_index = 0; vertex_index < p_chart_coordinates.size(); ++vertex_index)
@@ -221,14 +149,18 @@ namespace cpgeo::detail
         std::vector<std::size_t> offsets{0};
         std::vector<double> values;
         std::array<std::vector<double>, 2> right_hand_sides;
+        std::vector<Index> neighbors;
         for (const Index vertex_index : vertices)
         {
-            const auto diagonal = values.size();
+            // Flipped and rebuilt half-edge meshes may start the same fan at different edges.
+            neighbors.clear();
+            for_neighbors(p_topology, vertex_index, [&](Index neighbor) { neighbors.push_back(neighbor); });
+            std::ranges::sort(neighbors);
             columns.push_back(row_index[vertex_index]);
-            values.push_back(0);
+            values.push_back(static_cast<double>(neighbors.size()));
             Point2 boundary{};
-            for_neighbors(p_topology, vertex_index, [&](const Index p_neighbor_index) {
-                ++values[diagonal];
+            for (const auto p_neighbor_index : neighbors)
+            {
                 if (p_free_vertices[p_neighbor_index])
                 {
                     columns.push_back(row_index[p_neighbor_index]);
@@ -239,31 +171,27 @@ namespace cpgeo::detail
                     for (int coordinate_axis = 0; coordinate_axis < 2; ++coordinate_axis)
                         boundary[coordinate_axis] += p_chart_coordinates[p_neighbor_index][coordinate_axis];
                 }
-            });
+            }
             offsets.push_back(values.size());
             for (int coordinate_axis = 0; coordinate_axis < 2; ++coordinate_axis)
                 right_hand_sides[coordinate_axis].push_back(boundary[coordinate_axis]);
         }
-        const auto solve = [&](const int p_axis) {
-            const auto &axis_right_hand_side = right_hand_sides[p_axis];
-            const double norm = std::sqrt(std::inner_product(
-                axis_right_hand_side.begin(), axis_right_hand_side.end(), axis_right_hand_side.begin(), 0.));
-            const CgOptions options{std::max<std::size_t>(100, 2 * axis_right_hand_side.size()),
-                                    1e-14 * std::max(norm, 1.), 0};
-            auto result = utils::conjugate_gradient({offsets, columns, values}, axis_right_hand_side, options);
+        const auto solve = [&](const std::vector<double> &rhs) {
+            const double norm = std::sqrt(std::inner_product(rhs.begin(), rhs.end(), rhs.begin(), 0.));
+            const CgOptions options{std::max<std::size_t>(100, 2 * rhs.size()), 1e-14 * std::max(norm, 1.), 0};
+            auto result = utils::conjugate_gradient({offsets, columns, values}, rhs, options);
             if (result.m_stop != CgStop::converged)
-                throw NumericalError("Harmonic chart solve failed");
+                throw NumericalError("Projected spring solve failed");
             return std::move(result.m_solution);
         };
-        // Both right-hand sides use the same immutable Laplacian and boundary data.
         const auto launch =
             vertices.size() >= 512 && thread_budget() > 1 ? std::launch::async : std::launch::deferred;
-        auto v_solution_future = std::async(launch, solve, 1);
-        const auto u_solution = solve(0);
+        auto v_solution_future = std::async(launch, solve, std::cref(right_hand_sides[1]));
+        const auto u_solution = solve(right_hand_sides[0]);
         const auto v_solution = v_solution_future.get();
-        for (std::size_t solution_index = 0; solution_index < vertices.size(); ++solution_index)
-            p_chart_coordinates[vertices[solution_index]] = {u_solution[solution_index],
-                                                             v_solution[solution_index]};
+        for (std::size_t row = 0; row < vertices.size(); ++row)
+            p_chart_coordinates[vertices[row]] = {u_solution[row], v_solution[row]};
+
         return p_chart_coordinates;
     }
 
@@ -271,121 +199,90 @@ namespace cpgeo::detail
                                                                  const HalfEdgeMesh &p_topology)
     {
         const auto count = p_topology.vertex_count();
-        std::vector<std::uint8_t> boundary(count), south_free = p_cut.m_inside, north_free(count);
-        std::vector<Point2> equator(count);
-        for (std::size_t index = 0; index < p_cut.m_boundary.size(); ++index)
-        {
-            const auto vertex = p_cut.m_boundary[index];
-            boundary[vertex] = true;
-            equator[vertex] = circle_point(index, p_cut.m_boundary.size(), 2.);
-        }
-        for (std::size_t vertex = 0; vertex < count; ++vertex)
-        {
-            south_free[vertex] = p_cut.m_inside[vertex] && !boundary[vertex];
-            north_free[vertex] = !p_cut.m_inside[vertex] && !boundary[vertex];
-        }
-        if (std::ranges::none_of(south_free, [](const auto p_free) { return p_free != 0; }) ||
-            std::ranges::none_of(north_free, [](const auto p_free) { return p_free != 0; }))
+        // Z+: place the rim on a circle and solve for the disk interior.
+        auto free = p_cut.m_inside;
+        for (const auto vertex : p_cut.m_boundary)
+            free[vertex] = false;
+        const auto interior = static_cast<std::size_t>(std::count(free.begin(), free.end(), 1));
+        if (interior == 0 || interior + p_cut.m_boundary.size() == count)
             return {};
-        const auto south = solve_harmonic_chart(p_topology, south_free, equator);
-        const auto north = solve_harmonic_chart(p_topology, north_free, equator);
-        std::vector<Point3> nodes(count);
-        for (std::size_t vertex = 0; vertex < count; ++vertex)
+        const double radius = 2. * std::sqrt(static_cast<double>(interior) / (count - interior));
+        std::vector<Point2> uv(count);
+        for (std::size_t i = 0; i < count; ++i)
+            uv[i].fill(-1. + 2. * i / (count - 1));
+        for (std::size_t i = 0; i < p_cut.m_boundary.size(); ++i)
+            uv[p_cut.m_boundary[i]] = circle_point(i, p_cut.m_boundary.size(), radius);
+        const auto &first_face = p_topology.triangles().front();
+        uv = orient_chart(solve_chart_springs(p_topology, free, std::move(uv)), first_face);
+
+        // Z-: transfer the inner disk as boundary data for the opposite projection.
+        for (std::size_t i = 0; i < count; ++i)
         {
-            if (boundary[vertex])
-                nodes[vertex] = {equator[vertex][0] / 2., equator[vertex][1] / 2., 0.};
-            else if (south_free[vertex])
-                nodes[vertex] = utils::lift_from_chart(south[vertex], {});
-            else
-            {
-                nodes[vertex] = utils::lift_from_chart(north[vertex], {});
-                nodes[vertex][2] = -nodes[vertex][2];
-            }
+            free[i] = !free[i] || std::hypot(uv[i][0], uv[i][1]) > .7 * radius;
+            auto point = utils::lift_from_chart(uv[i], {});
+            point[2] = -point[2];
+            uv[i] = point[2] == 1. ? Point2{} : utils::project_to_chart(point, {});
         }
-        if (auto oriented = orient_reference_mesh(std::move(nodes), p_topology))
-            return relax_hemisphere_charts(std::move(*oriented), p_topology);
-        return {};
+        if (std::count(free.begin(), free.end(), 0) < 3)
+            return {};
+        uv = orient_chart(solve_chart_springs(p_topology, free, std::move(uv)), first_face);
+        return relax_axial_charts(std::move(uv), p_topology);
     }
 
-    std::vector<Point3> SurfaceBuilder::relax_hemisphere_charts(std::vector<Point3> p_nodes,
-                                                                const HalfEdgeMesh &p_topology)
+    std::vector<Point3> SurfaceBuilder::relax_axial_charts(std::vector<Point2> p_uv,
+                                                            const HalfEdgeMesh &p_topology)
     {
-        const auto count = p_nodes.size();
-        auto best_nodes = p_nodes;
-        double previous_energy = reference_shape_energy(p_nodes, p_topology.triangles());
-        double best_energy = previous_energy;
-        for (std::size_t sweep = 0; sweep < 16; ++sweep)
+        const auto count = p_uv.size();
+        std::vector<double> radii(count);
+        std::vector<std::uint8_t> free(count);
+        std::vector<Point3> previous;
+        for (std::size_t round = 0; round < 4; ++round)
         {
-            const auto previous = p_nodes;
-            for (const double pole_sign : {1., -1.})
+            // Sweep Z+, Z-, X+, X-, Y+, Y-. The initial disk solves supply the first pair.
+            for (int pass = round == 0 ? 2 : 0; pass < 6; ++pass)
             {
-                std::vector<std::uint8_t> free(count), required(count);
-                for (std::size_t vertex = 0; vertex < count; ++vertex)
+                // The initial Z- chart is already expressed in the first X chart's axis convention.
+                const bool reflect_z = round != 0 || pass != 2;
+                const bool cycle_axes = pass % 2 == 0;
+                for (std::size_t i = 0; i < count; ++i)
                 {
-                    free[vertex] = pole_sign * p_nodes[vertex][2] < .7;
-                    if (free[vertex])
-                    {
-                        required[vertex] = true;
-                        for_neighbors(p_topology, static_cast<Index>(vertex),
-                                      [&](const Index p_neighbor) { required[p_neighbor] = true; });
-                    }
+                    auto point = utils::lift_from_chart(p_uv[i], {});
+                    if (reflect_z)
+                        point[2] = -point[2];
+                    if (cycle_axes)
+                        point = {point[1], point[2], point[0]};
+                    p_uv[i] = point[2] == 1. ? Point2{} : utils::project_to_chart(point, {});
+                    radii[i] = std::hypot(p_uv[i][0], p_uv[i][1]);
                 }
+                const auto cutoff = radii.begin() + static_cast<std::size_t>(.9 * count);
+                std::nth_element(radii.begin(), cutoff, radii.end());
+                for (std::size_t i = 0; i < count; ++i)
+                    free[i] = std::hypot(p_uv[i][0], p_uv[i][1]) < *cutoff;
                 if (std::count(free.begin(), free.end(), 0) < 3)
-                    continue;
-                Point3 pole{0., 0., pole_sign};
-                bool pole_required = false;
-                for (std::size_t vertex = 0; vertex < count; ++vertex)
-                    pole_required = pole_required || (required[vertex] && p_nodes[vertex] == pole);
-                if (pole_required)
-                {
-                    const double norm = std::sqrt(1. + .1 * .1 + .07 * .07);
-                    pole = {.1 * pole_sign / norm, .07 * pole_sign / norm, pole_sign / norm};
-                }
-                const double tangent_length = std::hypot(pole[2], pole[0]);
-                const Point3 tangent{pole[2] / tangent_length, 0., -pole[0] / tangent_length};
-                const Point3 bitangent{pole[1] * tangent[2], pole[2] * tangent[0] - pole[0] * tangent[2],
-                                       -pole[1] * tangent[0]};
-                const SphereFrame frame{tangent, bitangent, pole};
-                std::vector<Point2> coordinates(count);
-                for (std::size_t vertex = 0; vertex < count; ++vertex)
-                    if (required[vertex])
-                        coordinates[vertex] = utils::project_to_chart(p_nodes[vertex], frame);
-                const auto solved = solve_harmonic_chart(p_topology, free, coordinates);
-                for (double step = 1.; step >= 1. / 1024.; step *= .5)
-                {
-                    auto candidate = p_nodes;
-                    for (std::size_t vertex = 0; vertex < count; ++vertex)
-                        if (free[vertex])
-                        {
-                            Point2 point{};
-                            for (std::size_t axis = 0; axis < 2; ++axis)
-                                point[axis] = coordinates[vertex][axis] +
-                                              step * (solved[vertex][axis] - coordinates[vertex][axis]);
-                            candidate[vertex] = utils::lift_from_chart(point, frame);
-                        }
-                    if (auto oriented = orient_reference_mesh(std::move(candidate), p_topology))
-                    {
-                        p_nodes = std::move(*oriented);
-                        break;
-                    }
-                }
+                    return previous;
+                p_uv = orient_chart(solve_chart_springs(p_topology, free, std::move(p_uv)),
+                                    p_topology.triangles().front());
             }
-            double movement = 0.;
-            for (std::size_t vertex = 0; vertex < count; ++vertex)
-                for (std::size_t axis = 0; axis < 3; ++axis)
-                    movement = std::max(movement, std::abs(previous[vertex][axis] - p_nodes[vertex][axis]));
-            const double energy = reference_shape_energy(p_nodes, p_topology.triangles());
-            if (energy < best_energy)
+
+            std::vector<Point3> nodes(count);
+            for (std::size_t i = 0; i < count; ++i)
             {
-                best_energy = energy;
-                best_nodes = p_nodes;
+                const auto point = utils::lift_from_chart(p_uv[i], {});
+                nodes[i] = {point[1], point[2], point[0]};
             }
-            // Shape convergence avoids drifting a settled harmonic map around the sphere.
-            if (movement < 1e-8 || std::abs(energy - previous_energy) <= 1e-4 * std::max(1., previous_energy))
+            auto oriented = orient_reference_mesh(std::move(nodes), p_topology);
+            if (!oriented)
                 break;
-            previous_energy = energy;
+            double change = 0.;
+            if (!previous.empty())
+                for (std::size_t i = 0; i < count; ++i)
+                    for (int axis = 0; axis < 3; ++axis)
+                        change = std::max(change, std::abs((*oriented)[i][axis] - previous[i][axis]));
+            previous = std::move(*oriented);
+            if (round > 0 && change < 1e-8)
+                break;
         }
-        return best_nodes;
+        return previous;
     }
 
     std::vector<Point3> SurfaceBuilder::embed_polar_disk(const HalfEdgeMesh &p_topology)
@@ -396,7 +293,7 @@ namespace cpgeo::detail
             if (std::find(triangle_vertices.begin(), triangle_vertices.end(), pole) != triangle_vertices.end())
                 faces.push_back(triangle_vertices);
         const HalfEdgeMesh fan(p_topology.vertex_count(), std::move(faces));
-        const auto loop = chart_boundary(fan, fan.boundary_loops().front());
+        const auto loop = chart_boundary(fan.boundary_loops().front());
         std::vector<std::uint8_t> free(p_topology.vertex_count(), 1);
         std::vector<Point2> chart_coordinates(free.size());
         free[pole] = 0;
@@ -405,7 +302,7 @@ namespace cpgeo::detail
             free[loop[vertex_index]] = 0;
             chart_coordinates[loop[vertex_index]] = circle_point(vertex_index, loop.size(), 1.);
         }
-        chart_coordinates = orient_chart(solve_harmonic_chart(p_topology, free, std::move(chart_coordinates)),
+        chart_coordinates = orient_chart(solve_chart_springs(p_topology, free, std::move(chart_coordinates)),
                                          p_topology.triangles().front());
         std::vector<Point3> knots;
         knots.reserve(chart_coordinates.size());
@@ -484,9 +381,9 @@ namespace cpgeo::detail
             {
                 try
                 {
-                    if (auto mesh = orient_reference_mesh(embed_overlapping_charts(*cut, p_topology),
-                                                          p_topology))
-                        return std::move(*mesh);
+                    auto nodes = embed_overlapping_charts(*cut, p_topology);
+                    if (!nodes.empty())
+                        return nodes;
                 }
                 catch (const NumericalError &)
                 {
