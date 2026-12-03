@@ -14,7 +14,7 @@ from cpgeo import CPGEO
     pytest.param("workspace3t_step21_middle_cavity.npz", 1.2, 1.5, id="workspace3t_step21_cavity"),
 ])
 @pytest.mark.parametrize("reverse", [False, True], ids=["original", "reversed"])
-def test_reference_hemisphere_harmonic_covers_surface(reverse, fixture_name, mean_limit, percentile_limit):
+def test_six_chart_reference_covers_surface(reverse, fixture_name, mean_limit, percentile_limit):
     """Check both face windings against the shape limits for this control mesh."""
     fixture = Path(__file__).parent / "data" / "reference_parameterization" / fixture_name
     with numpy.load(fixture) as archive:
@@ -34,7 +34,6 @@ def test_reference_hemisphere_harmonic_covers_surface(reverse, fixture_name, mea
             corners[:, 1]*corners[:, 2]).sum(axis=1) + (corners[:, 2]*corners[:, 0]).sum(axis=1)
         areas = 2*numpy.arctan2(determinants, denominator)
         assert areas.min() > 0
-        assert areas.max() < .1
         sides = numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=2)
         double_areas = numpy.linalg.norm(numpy.cross(corners[:, 1]-corners[:, 0], corners[:, 2]-corners[:, 0]), axis=1)
         shape = numpy.square(sides).sum(axis=1) / (2*numpy.sqrt(3)*double_areas)

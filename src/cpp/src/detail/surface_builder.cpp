@@ -127,18 +127,12 @@ namespace cpgeo::detail
         for (const auto distance : distances)
             ++levels[static_cast<std::size_t>(distance) + 1];
         std::partial_sum(levels.begin(), levels.end(), levels.begin());
-        std::vector<Index> thresholds;
-        for (Index threshold = 2; threshold <= maximum; ++threshold)
-            if (levels[threshold] >= 4 && vertex_count - levels[threshold] >= 4)
-                thresholds.push_back(threshold);
-        std::stable_sort(thresholds.begin(), thresholds.end(), [&](const Index p_first, const Index p_second) {
-            const auto imbalance = [&](const Index p_threshold) {
-                return std::abs(static_cast<std::ptrdiff_t>(2 * levels[p_threshold]) -
-                                static_cast<std::ptrdiff_t>(vertex_count));
-            };
-            return imbalance(p_first) < imbalance(p_second);
-        });
-        for (const Index distance_threshold : thresholds)
+        // Python selects the median graph-distance shell, then shrinks a pinched disk.
+        const auto middle = vertex_count / 2 + (vertex_count % 4 == 3);
+        const Index median_distance = static_cast<Index>(
+            std::upper_bound(levels.begin(), levels.end(), middle) - levels.begin() - 1);
+        for (Index distance_threshold = median_distance; distance_threshold >= 2;
+             distance_threshold = 2 * distance_threshold / 3)
         {
             DiskCut cut;
             for (const auto graph_distance : distances)
@@ -154,27 +148,14 @@ namespace cpgeo::detail
                 if (loops.size() != 1)
                     continue;
                 cut.m_boundary = chart_boundary(disk, std::move(loops.front()));
-                for (std::size_t vertex = 0; vertex < vertex_count; ++vertex)
-                    cut.m_inside[vertex] = disk.outgoing(static_cast<Index>(vertex)) != HalfEdgeMesh::m_invalid;
             }
             catch (const std::invalid_argument &)
             {
                 continue; // This distance level can pinch a disk at a vertex.
             }
-            std::vector<std::uint8_t> boundary(vertex_count);
-            for (const auto vertex : cut.m_boundary)
-                boundary[vertex] = true;
-            // An equatorial face with three boundary corners has zero spherical area.
-            if (std::ranges::any_of(p_topology.triangles(), [&](const Triangle &p_triangle) {
-                    return boundary[p_triangle[0]] && boundary[p_triangle[1]] && boundary[p_triangle[2]];
-                }))
-                continue;
-            if (2 * std::count(cut.m_inside.begin(), cut.m_inside.end(), 1) <
-                static_cast<std::ptrdiff_t>(vertex_count))
+            if (2 * levels[distance_threshold] < vertex_count)
                 for (auto &inside : cut.m_inside)
                     inside = !inside;
-            for (const auto vertex : cut.m_boundary)
-                cut.m_inside[vertex] = true;
             return cut;
         }
         return {};
@@ -182,7 +163,7 @@ namespace cpgeo::detail
 
     std::vector<Point2> SurfaceBuilder::solve_chart_springs(
         const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
-        std::vector<Point2> p_chart_coordinates, double p_centroid_stiffness)
+        std::vector<Point2> p_chart_coordinates)
     {
         std::vector<Index> row_index(p_chart_coordinates.size(), -1), vertices, columns;
         for (std::size_t vertex_index = 0; vertex_index < p_chart_coordinates.size(); ++vertex_index)
@@ -237,21 +218,6 @@ namespace cpgeo::detail
         for (std::size_t row = 0; row < vertices.size(); ++row)
             p_chart_coordinates[vertices[row]] = {u_solution[row], v_solution[row]};
 
-        // The centroid spring adds the same force to every free vertex in the chart.
-        if (p_centroid_stiffness > 0. && !vertices.empty())
-        {
-            const auto response = solve(std::vector<double>(vertices.size(), 1.));
-            Point2 sum{};
-            for (const auto &uv : p_chart_coordinates)
-                for (int axis = 0; axis < 2; ++axis)
-                    sum[axis] += uv[axis];
-            const double n = static_cast<double>(p_chart_coordinates.size());
-            const double factor = 1. / (n * n / p_centroid_stiffness +
-                std::accumulate(response.begin(), response.end(), 0.));
-            for (std::size_t row = 0; row < vertices.size(); ++row)
-                for (int axis = 0; axis < 2; ++axis)
-                    p_chart_coordinates[vertices[row]][axis] -= response[row] * factor * sum[axis];
-        }
         return p_chart_coordinates;
     }
 
@@ -259,103 +225,90 @@ namespace cpgeo::detail
                                                                  const HalfEdgeMesh &p_topology)
     {
         const auto count = p_topology.vertex_count();
-        // The larger disk fixes the first rim. Its interior knot fraction sets the latitude.
-        std::vector<std::uint8_t> first_free = p_cut.m_inside;
+        // Z+: place the rim on a circle and solve for the disk interior.
+        auto free = p_cut.m_inside;
         for (const auto vertex : p_cut.m_boundary)
-            first_free[vertex] = false;
-        const std::size_t inside = std::count(first_free.begin(), first_free.end(), 1);
-        const std::size_t outside = count - inside - p_cut.m_boundary.size();
-        if (inside == 0 || outside == 0)
+            free[vertex] = false;
+        const auto interior = static_cast<std::size_t>(std::count(free.begin(), free.end(), 1));
+        if (interior == 0 || interior + p_cut.m_boundary.size() == count)
             return {};
-        if (inside < outside)
-            for (std::size_t i = 0; i < count; ++i)
-                first_free[i] = !p_cut.m_inside[i];
-        const double fraction = static_cast<double>(std::max(inside, outside)) / count;
-        const double radius = 2. * std::sqrt(fraction / (1. - fraction));
-        std::vector<Point2> rim(count);
+        const double radius = 2. * std::sqrt(static_cast<double>(interior) / (count - interior));
+        std::vector<Point2> uv(count);
+        for (std::size_t i = 0; i < count; ++i)
+            uv[i].fill(-1. + 2. * i / (count - 1));
         for (std::size_t i = 0; i < p_cut.m_boundary.size(); ++i)
-            rim[p_cut.m_boundary[i]] = circle_point(i, p_cut.m_boundary.size(), radius);
-        const auto first = solve_chart_springs(p_topology, first_free, std::move(rim));
+            uv[p_cut.m_boundary[i]] = circle_point(i, p_cut.m_boundary.size(), radius);
+        const auto &first_face = p_topology.triangles().front();
+        uv = orient_chart(solve_chart_springs(p_topology, free, std::move(uv)), first_face);
 
-        // Transfer the inner disk through the sphere. Its outer ring moves with the second disk.
-        const SphereFrame south_pole{{-1., 0., 0.}, {0., 1., 0.}, {0., 0., -1.}};
-        std::vector<Point3> nodes(count);
-        std::vector<Point2> anchors(count);
-        std::vector<std::uint8_t> second_free(count, true);
+        // Z-: transfer the inner disk as boundary data for the opposite projection.
         for (std::size_t i = 0; i < count; ++i)
-            if (first_free[i] && std::hypot(first[i][0], first[i][1]) <= .7 * radius)
-            {
-                second_free[i] = false;
-                nodes[i] = utils::lift_from_chart(first[i], south_pole);
-                if (nodes[i][2] < 1.)
-                    anchors[i] = utils::project_to_chart(nodes[i], {});
-            }
-        if (std::count(second_free.begin(), second_free.end(), false) < 3)
+        {
+            free[i] = !free[i] || std::hypot(uv[i][0], uv[i][1]) > .7 * radius;
+            auto point = utils::lift_from_chart(uv[i], {});
+            point[2] = -point[2];
+            uv[i] = point[2] == 1. ? Point2{} : utils::project_to_chart(point, {});
+        }
+        if (std::count(free.begin(), free.end(), 0) < 3)
             return {};
-        const auto second = solve_chart_springs(p_topology, second_free, std::move(anchors));
-        for (std::size_t i = 0; i < count; ++i)
-            if (second_free[i])
-                nodes[i] = utils::lift_from_chart(second[i], {});
-        if (auto oriented = orient_reference_mesh(std::move(nodes), p_topology))
-            return relax_hemisphere_charts(std::move(*oriented), p_topology);
-        return {};
+        uv = orient_chart(solve_chart_springs(p_topology, free, std::move(uv)), first_face);
+        return relax_axial_charts(std::move(uv), p_topology);
     }
 
-    std::vector<Point3> SurfaceBuilder::relax_hemisphere_charts(std::vector<Point3> p_nodes,
-                                                                const HalfEdgeMesh &p_topology)
+    std::vector<Point3> SurfaceBuilder::relax_axial_charts(std::vector<Point2> p_uv,
+                                                            const HalfEdgeMesh &p_topology)
     {
-        const auto count = p_nodes.size();
-        // Use the step-21 cavity as the calibration point for both complete projected charts.
-        constexpr double reference_vertex_count = 3280.;
-        constexpr double reference_stiffness = 10.25;
-        const double centroid_stiffness = reference_stiffness * std::log1p(static_cast<double>(count)) /
-                                          std::log1p(reference_vertex_count);
-        for (std::size_t sweep = 0; sweep < 16; ++sweep)
+        const auto count = p_uv.size();
+        std::vector<double> radii(count);
+        std::vector<std::uint8_t> free(count);
+        std::vector<Point3> previous;
+        for (std::size_t round = 0; round < 4; ++round)
         {
-            double max_movement = 0.;
-            // North chart from the south pole, then south chart from the north pole.
-            for (const double pole_sign : {-1., 1.})
+            // Sweep Z+, Z-, X+, X-, Y+, Y-. The initial disk solves supply the first pair.
+            for (int pass = round == 0 ? 2 : 0; pass < 6; ++pass)
             {
-                const SphereFrame frame{{pole_sign, 0., 0.}, {0., 1., 0.}, {0., 0., pole_sign}};
-                std::vector<Point2> coordinates(count);
-                std::vector<std::uint8_t> free(count);
-                for (std::size_t vertex = 0; vertex < count; ++vertex)
+                // The initial Z- chart is already expressed in the first X chart's axis convention.
+                const bool reflect_z = round != 0 || pass != 2;
+                const bool cycle_axes = pass % 2 == 0;
+                for (std::size_t i = 0; i < count; ++i)
                 {
-                    free[vertex] = pole_sign * p_nodes[vertex][2] < .7;
-                    // At the fixed projection pole the Python knot initializer stores UV zero.
-                    if (p_nodes[vertex] != frame.m_pole)
-                        coordinates[vertex] = utils::project_to_chart(p_nodes[vertex], frame);
+                    auto point = utils::lift_from_chart(p_uv[i], {});
+                    if (reflect_z)
+                        point[2] = -point[2];
+                    if (cycle_axes)
+                        point = {point[1], point[2], point[0]};
+                    p_uv[i] = point[2] == 1. ? Point2{} : utils::project_to_chart(point, {});
+                    radii[i] = std::hypot(p_uv[i][0], p_uv[i][1]);
                 }
-                if (std::count(free.begin(), free.end(), false) < 3)
-                    continue;
-                const auto solved = solve_chart_springs(p_topology, free, coordinates, centroid_stiffness);
-                for (double step = 1.; step >= 1. / 1024.; step *= .5)
-                {
-                    auto candidate = p_nodes;
-                    for (std::size_t vertex = 0; vertex < count; ++vertex)
-                        if (free[vertex])
-                        {
-                            Point2 point{};
-                            for (std::size_t axis = 0; axis < 2; ++axis)
-                                point[axis] = coordinates[vertex][axis] +
-                                              step * (solved[vertex][axis] - coordinates[vertex][axis]);
-                            candidate[vertex] = utils::lift_from_chart(point, frame);
-                        }
-                    if (auto oriented = orient_reference_mesh(std::move(candidate), p_topology, false))
-                    {
-                        for (std::size_t vertex = 0; vertex < count; ++vertex)
-                            for (int axis = 0; axis < 3; ++axis)
-                                max_movement = std::max(max_movement,
-                                    std::abs((*oriented)[vertex][axis] - p_nodes[vertex][axis]));
-                        p_nodes = std::move(*oriented);
-                        break;
-                    }
-                }
+                const auto cutoff = radii.begin() + static_cast<std::size_t>(.9 * count);
+                std::nth_element(radii.begin(), cutoff, radii.end());
+                for (std::size_t i = 0; i < count; ++i)
+                    free[i] = std::hypot(p_uv[i][0], p_uv[i][1]) < *cutoff;
+                if (std::count(free.begin(), free.end(), 0) < 3)
+                    return previous;
+                p_uv = orient_chart(solve_chart_springs(p_topology, free, std::move(p_uv)),
+                                    p_topology.triangles().front());
             }
-            if (max_movement < 1e-8)
+
+            std::vector<Point3> nodes(count);
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                const auto point = utils::lift_from_chart(p_uv[i], {});
+                nodes[i] = {point[1], point[2], point[0]};
+            }
+            auto oriented = orient_reference_mesh(std::move(nodes), p_topology);
+            if (!oriented)
+                break;
+            double change = 0.;
+            if (!previous.empty())
+                for (std::size_t i = 0; i < count; ++i)
+                    for (int axis = 0; axis < 3; ++axis)
+                        change = std::max(change, std::abs((*oriented)[i][axis] - previous[i][axis]));
+            previous = std::move(*oriented);
+            if (round > 0 && change < 1e-8)
                 break;
         }
-        return p_nodes;
+        return previous;
     }
 
     std::vector<Point3> SurfaceBuilder::embed_polar_disk(const HalfEdgeMesh &p_topology)
@@ -454,9 +407,9 @@ namespace cpgeo::detail
             {
                 try
                 {
-                    if (auto mesh = orient_reference_mesh(embed_overlapping_charts(*cut, p_topology),
-                                                          p_topology))
-                        return std::move(*mesh);
+                    auto nodes = embed_overlapping_charts(*cut, p_topology);
+                    if (!nodes.empty())
+                        return nodes;
                 }
                 catch (const NumericalError &)
                 {

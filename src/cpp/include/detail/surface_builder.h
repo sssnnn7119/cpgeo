@@ -44,7 +44,7 @@ namespace cpgeo::detail
         /// Restores stored unit-sphere knots after checking coverage and orientation.
         static std::vector<Point3> restore_reference_nodes(std::vector<Point3> p_reference, const HalfEdgeMesh &p_topology);
 
-        /// Parameterizes the topology using overlapping disks and north-south planar spring solves.
+        /// Parameterizes the topology using overlapping disks and six axial planar spring solves.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @return One oriented unit-sphere knot per control point; the borrowed topology remains unchanged.
@@ -72,18 +72,17 @@ namespace cpgeo::detail
         /// @return Unit-sphere knots in control-point order.
         [[nodiscard]] static std::vector<Point3> embed_polar_disk(const HalfEdgeMesh &p_topology);
 
-        /// Solves the planar edge springs and shared centroid spring for the free UV coordinates.
+        /// Solves the planar edge springs for the free UV coordinates.
         ///
         /// @param[in] p_topology Oriented triangle connectivity in the original vertex and face order.
         /// @param[in] p_free_vertices Mask in vertex order. A nonzero entry selects a free chart
         ///     coordinate pair.
         /// @param[in] p_initial_uv Starting chart coordinates for all vertices, including the
         ///     fixed boundary.
-        /// @param[in] p_centroid_stiffness Stiffness of the spring from the full projected centroid to the origin.
         /// @return UV coordinates in vertex order, preserving the fixed entries of initial_uv.
         [[nodiscard]] static std::vector<Point2> solve_chart_springs(
             const HalfEdgeMesh &p_topology, std::span<const std::uint8_t> p_free_vertices,
-            std::vector<Point2> p_initial_uv, double p_centroid_stiffness = 0.);
+            std::vector<Point2> p_initial_uv);
 
         /// Checks single coverage and reconciles reference orientation with physical winding.
         ///
@@ -94,15 +93,12 @@ namespace cpgeo::detail
         [[nodiscard]] static std::optional<std::vector<Point3>> orient_reference_mesh(
             std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology, bool p_allow_reflection = true);
 
-        /// Alternates north and south planar spring equilibria projected from the opposite poles.
-        /// Each pass holds the opposite cap fixed and backtracks to an oriented single cover.
-        /// Sweeps stop at coordinate movement below 1e-8 or after 16 north-south pairs.
-        ///
-        /// @param[in] p_nodes Valid initial unit-sphere embedding.
-        /// @param[in] p_topology Original oriented control connectivity.
-        /// @return Reference nodes after alternating planar spring solves, with the original indexing.
-        [[nodiscard]] static std::vector<Point3> relax_hemisphere_charts(std::vector<Point3> p_nodes,
-                                                                         const HalfEdgeMesh &p_topology);
+        /// Completes the first axial sweep and iterates the six signed projection charts.
+        /// @param[in] p_uv Coordinates of the second Z chart after the disk solves.
+        /// @param[in] p_topology Original control connectivity.
+        /// @return Oriented reference nodes in control-point order.
+        [[nodiscard]] static std::vector<Point3> relax_axial_charts(std::vector<Point2> p_uv,
+                                                                    const HalfEdgeMesh &p_topology);
 
         /// Computes support radii from neighboring knots.
         ///

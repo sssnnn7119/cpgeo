@@ -129,6 +129,22 @@ def test_workspace16_copies_primary_cap_connectivity():
         numpy.testing.assert_array_equal(check.triangles, triangles)
 
 
+def test_workspace_initial_outer_reconstruction():
+    """Rebuild the perturbed cylinder from its original controls at optimization step zero."""
+    case = SYMMETRY_CASES["workspace_initial"]
+    with numpy.load(case.path) as archive, CPGEO(
+        archive["control_points"], archive["cp_faces"], int(archive["knot_influence_num"]), **case.options(archive)
+    ) as surface:
+        fixed = surface.control_points[surface.fixed_control_indices]
+        surface.reconstruct(seed_size=1., smoothing_sweeps=4, matching_alpha=.1)
+        state = surface.snapshot()
+        check_orbits((state.control_points, state.triangles, state.correspondence,
+                      state.transforms, state.fixed_count), case.order)
+        assert len(fixed) == state.fixed_count == 444
+        distance, nearest = cKDTree(fixed).query(state.control_points[state.fixed_control_indices])
+        assert distance.max() < 1e-10 and len(numpy.unique(nearest)) == len(fixed)
+
+
 def test_workspace_first_zipper_quality():
     """First 3T outer wall after ordinary reconstruction, before mirror stitching."""
     with replay_symmetry(SYMMETRY_CASES["workspace_first"]) as (_, _, result, _):
