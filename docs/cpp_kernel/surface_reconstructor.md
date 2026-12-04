@@ -109,6 +109,20 @@ private:
         Point3 m_tangent_u;
         Point3 m_tangent_v;
     };
+
+    struct SeamProbe
+    {
+        Point2 m_parameters;
+        Point3 m_normal;
+    };
+    struct SplineTileCheck
+    {
+        std::size_t m_sample_count{};
+        double m_squared_error_sum{};
+        double m_max_error{};
+        std::array<std::vector<bool>, 2> m_split_intervals;
+        std::vector<SeamProbe> m_seam_probes;
+    };
     void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
                                TriangleMesh &p_mesh, std::size_t p_fixed,
                                std::span<const Index> p_fixed_control_indices) const;
@@ -134,6 +148,11 @@ private:
                                                                  const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
     [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &p_source, std::vector<SplineTile> p_tiles,
                                              const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
+    static void share_spline_boundaries(std::span<const SplineTile> p_tiles, std::span<SplinePatch> p_patches);
+    [[nodiscard]] static SplineTileCheck check_spline_tile(const SurfaceState &p_state, const SplineTile &p_tile,
+                                                           const SplinePatch &p_patch, const std::optional<AxialChart> &p_chart,
+                                                           double p_tolerance);
+    [[nodiscard]] static Point3 tile_cube_site(const SplineTile &p_tile, const Point2 &p_parameters);
     [[nodiscard]] static SphereFrame choose_patch_frame(std::span<const Point3> p_movable_vertices);
     [[nodiscard]] static Point3 normalize_chart_axis(Point3 p_direction);
     [[nodiscard]] static std::vector<SplineTile> split_strip(std::vector<SplineTile> p_tiles,
@@ -144,8 +163,8 @@ private:
     [[nodiscard]] static std::array<int, 2> face_axes(Index p_face);
     [[nodiscard]] static Point3 cube_site(Index p_face, double p_u_parameter, double p_v_parameter);
     [[nodiscard]] static std::vector<double> spline_sites(std::span<const double> p_breaks);
-    [[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, double p_u_parameter,
-                                                 double p_v_parameter);
+    [[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, const CubicBasis &p_u_basis,
+                                                    const CubicBasis &p_v_basis, bool p_tangents);
     [[nodiscard]] static double spline_dot_product(const Point3 &p_first_vector,
                                                     const Point3 &p_second_vector);
     [[nodiscard]] static Point3 normalize_spline_direction(Point3 p_direction);
@@ -550,7 +569,7 @@ void fit_control_points(SurfaceState &p_candidate, std::span<const Point3> p_fix
                                          const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
 ```
 
-**功能**　拟合带公共边界曲线的相邻面片，并在规定分段上限内细化。
+**功能**　拟合带公共边界曲线的相邻面片，并在规定分段上限内细化。每轮按库级线程上限并行求解各片的样条控制点。公共边界控制点按分片顺序统一后，各片并行检查位置误差、记录接缝法向和待细化的节点区间。误差平方和先在片内累计，再按分片顺序汇总。位置误差达标后比较接缝法向并应用角度细化判据。
 
 **所属类**　`cpgeo::detail::SurfaceReconstructor`。
 
@@ -564,6 +583,62 @@ void fit_control_points(SurfaceState &p_candidate, std::span<const Point3> p_fix
 | `p_options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
 
 **返回值**　`SplineFit`。双三次面片及独立验证采样点上的误差。
+
+#### `share_spline_boundaries`
+
+```cpp
+static void share_spline_boundaries(std::span<const SplineTile> p_tiles, std::span<SplinePatch> p_patches);
+```
+
+**功能**　按分片顺序遍历公共边和角点，同一立方体参数位置采用首次出现的样条控制点坐标。
+
+**访问级别**　私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_tiles` | 输入 | `std::span<const SplineTile>` | 本轮有序参数子区。 |
+| `p_patches` | 输入输出 | `std::span<SplinePatch>` | 与子区一一对应的拟合面片，原地统一边界控制点。 |
+
+**返回值**　`void`。
+
+#### `check_spline_tile`
+
+```cpp
+[[nodiscard]] static SplineTileCheck check_spline_tile(const SurfaceState &p_state, const SplineTile &p_tile,
+                                                       const SplinePatch &p_patch, const std::optional<AxialChart> &p_chart,
+                                                       double p_tolerance);
+```
+
+**功能**　逐点检查单片规则网格和该片的原参考节点，按行、列复用规则网格上的基函数。接缝采样点同时计算单位法向。
+
+**访问级别**　私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_state` | 输入 | `const SurfaceState &` | 原曲面的物理坐标映射。 |
+| `p_tile` | 输入 | `const SplineTile &` | 子区边界及所属参考节点。 |
+| `p_patch` | 输入 | `const SplinePatch &` | 已统一边界控制点的面片。 |
+| `p_chart` | 输入 | `const std::optional<AxialChart> &` | 参考球参数图，空值选择标准立方体球面图。 |
+| `p_tolerance` | 输入 | `double` | 模型单位下的采样位置误差上限。 |
+
+**返回值**　`SplineTileCheck`。采样点数、误差平方和、最大位置误差、两个方向的待细化区间标记及按采样顺序排列的接缝法向。
+
+#### `tile_cube_site`
+
+```cpp
+[[nodiscard]] static Point3 tile_cube_site(const SplineTile &p_tile, const Point2 &p_parameters);
+```
+
+**功能**　将子区局部 UV 坐标转换为公共边界匹配所用的立方体坐标。
+
+**访问级别**　私有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_tile` | 输入 | `const SplineTile &` | 子区所在根面及其参数范围。 |
+| `p_parameters` | 输入 | `const Point2 &` | 单位正方形内的局部 UV 坐标。 |
+
+**返回值**　`Point3`。立方体表面上的三维坐标。
 
 ### 样条参数域与配点辅助函数
 
@@ -670,21 +745,22 @@ void fit_control_points(SurfaceState &p_candidate, std::span<const Point3> p_fix
 #### `evaluate_patch`
 
 ```cpp
-[[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, double p_u_parameter,
-                                             double p_v_parameter);
+[[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, const CubicBasis &p_u_basis,
+                                                    const CubicBasis &p_v_basis, bool p_tangents);
 ```
 
-**功能**　在面片局部参数中计算位置与两个一阶切向量。
+**功能**　使用预先计算的单轴基函数求面片位置，并按需计算接缝切向量。
 
 **访问级别**　`SurfaceReconstructor` 的私有静态函数。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_patch` | 输入 | `const SplinePatch &` | 拟合面片及其两轴节点。 |
-| `p_u_parameter` | 输入 | `double` | 局部 U 参数。 |
-| `p_v_parameter` | 输入 | `double` | 局部 V 参数。 |
+| `p_u_basis` | 输入 | `const CubicBasis &` | U 方向活跃基函数的起始索引、基值和一阶导数。 |
+| `p_v_basis` | 输入 | `const CubicBasis &` | V 方向活跃基函数的起始索引、基值和一阶导数。 |
+| `p_tangents` | 输入 | `bool` | 接缝采样取 `true`，同时计算 U、V 切向量。 |
 
-**返回值**　`PatchEvaluation`，位置、U 切向量和 V 切向量。
+**返回值**　`PatchEvaluation`，位置及请求的切向量。
 
 #### `spline_dot_product`
 

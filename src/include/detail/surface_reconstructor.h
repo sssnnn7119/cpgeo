@@ -125,6 +125,23 @@ namespace cpgeo::detail
             Point3 m_tangent_v;
         };
 
+        /// Unit normal and local UV of a validation sample on a patch boundary.
+        struct SeamProbe
+        {
+            Point2 m_parameters;
+            Point3 m_normal;
+        };
+
+        /// Position statistics, marked knot intervals and ordered boundary samples for one patch.
+        struct SplineTileCheck
+        {
+            std::size_t m_sample_count{};
+            double m_squared_error_sum{};
+            double m_max_error{};
+            std::array<std::vector<bool>, 2> m_split_intervals;
+            std::vector<SeamProbe> m_seam_probes;
+        };
+
         /// Adapts a borrowed reference mesh in place, preserving edges between fixed controls.
         /// @param[in] p_state Source surface used to evaluate physical geometry.
         /// @param[in] p_options Target spacing and smoothing sweep count.
@@ -237,6 +254,28 @@ namespace cpgeo::detail
         [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &p_source, std::vector<SplineTile> p_tiles,
                                                  const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
 
+        /// Assigns identical poles to common patch edges and corners in partition order.
+        /// @param[in] p_tiles Parameter domains in partition order.
+        /// @param[in,out] p_patches Interpolated patches in the same order; replaces their boundary poles.
+        static void share_spline_boundaries(std::span<const SplineTile> p_tiles, std::span<SplinePatch> p_patches);
+
+        /// Checks a fitted patch after its shared boundary poles have been assigned.
+        /// @param[in] p_state Original surface supplying physical target positions.
+        /// @param[in] p_tile Parameter domain and source nodes assigned to this patch.
+        /// @param[in] p_patch Bicubic patch with the round's common seam poles.
+        /// @param[in] p_chart Reference sphere chart used for mapping cube coordinates.
+        /// @param[in] p_tolerance Sampled position tolerance in model units.
+        /// @return Local error statistics, refinement intervals, and ordered seam normals.
+        [[nodiscard]] static SplineTileCheck check_spline_tile(const SurfaceState &p_state, const SplineTile &p_tile,
+                                                               const SplinePatch &p_patch, const std::optional<AxialChart> &p_chart,
+                                                               double p_tolerance);
+
+        /// Embeds local patch parameters on the boundary of the chart cube.
+        /// @param[in] p_tile Root face and its parameter bounds.
+        /// @param[in] p_parameters Local UV coordinates in the unit square.
+        /// @return Cube coordinates shared by touching patches.
+        [[nodiscard]] static Point3 tile_cube_site(const SplineTile &p_tile, const Point2 &p_parameters);
+
         /// Chooses a local stereographic frame for a patch solve.
         ///
         /// @param[in] p_movable_vertices Unit-sphere vertices that the patch optimizer may move.
@@ -284,13 +323,14 @@ namespace cpgeo::detail
         /// @param[in] p_breaks Strictly increasing normalized knot breaks.
         /// @return One parameter per control point.
         [[nodiscard]] static std::vector<double> spline_sites(std::span<const double> p_breaks);
-        /// Evaluates position and both tangent vectors in patch coordinates.
-        /// @param[in] p_patch Fitted surface and its normalized knot breaks.
-        /// @param[in] p_u_parameter Local parameter on the first axis.
-        /// @param[in] p_v_parameter Local parameter on the second axis.
-        /// @return Position, u tangent and v tangent.
-        [[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, double p_u_parameter,
-                                                     double p_v_parameter);
+        /// Evaluates a bicubic patch using the four active basis functions on each axis.
+        /// @param[in] p_patch Fitted patch with v poles stored contiguously.
+        /// @param[in] p_u_basis Active u basis indices, values and derivatives.
+        /// @param[in] p_v_basis Active v basis indices, values and derivatives.
+        /// @param[in] p_tangents Include the two tangent vectors for a seam probe.
+        /// @return Position and the requested tangents.
+        [[nodiscard]] static PatchEvaluation evaluate_patch(const SplinePatch &p_patch, const CubicBasis &p_u_basis,
+                                                            const CubicBasis &p_v_basis, bool p_tangents);
 
         /// Computes the scalar product used by axial spline charts.
         /// @param[in] p_first_vector First reference-space vector.

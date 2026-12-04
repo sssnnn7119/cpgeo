@@ -13,13 +13,14 @@ namespace cpgeo::utils
     /// Evaluates independent rows into input order, propagating worker exceptions to the caller.
     /// @param[in] p_count Number of rows.
     /// @param[in] p_compute Callable returning one owned row from its index.
+    /// @tparam RowsPerWorker Minimum row count per worker; use one for whole-patch tasks.
     /// @return All computed rows in index order.
-    template <class Function> auto map_rows(const std::size_t p_count, const Function &p_compute)
+    template <std::size_t RowsPerWorker = 64, class Function> auto map_rows(const std::size_t p_count, const Function &p_compute)
     {
         using Row = std::invoke_result_t<Function, std::size_t>;
         std::vector<Row> result(p_count);
-        constexpr std::size_t grain = 64;
-        const auto workers = std::min(thread_budget(), p_count / grain);
+        static_assert(RowsPerWorker > 0);
+        const auto workers = std::min(thread_budget(), p_count / RowsPerWorker);
         const auto fill = [&](const std::size_t p_begin, const std::size_t p_end) {
             for (auto row_index = p_begin; row_index < p_end; ++row_index)
                 result[row_index] = p_compute(row_index);
@@ -30,7 +31,9 @@ namespace cpgeo::utils
         else {
             const auto block = p_count / workers;
             const auto fill_block = [&](const std::size_t p_worker_index) {
-                fill(p_worker_index * block, p_worker_index + 1 == workers ? p_count : (p_worker_index + 1) * block);
+                const auto remainder = p_count % workers;
+                const auto begin = p_worker_index * block + std::min(p_worker_index, remainder);
+                fill(begin, begin + block + (p_worker_index < remainder));
             };
 #ifdef _OPENMP
             std::vector<std::exception_ptr> errors(workers);

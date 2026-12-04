@@ -16,6 +16,12 @@ namespace cpgeo::detail
     class SurfaceMapper
     {
     public:
+        /// Evaluates one physical position for a query on the unit sphere.
+        /// @param[in] p_state Geometry and its matching support index.
+        /// @param[in] p_point Unit reference coordinate.
+        /// @return Physical position in model coordinates.
+        [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+
         /// Evaluates physical positions and their fixed-chart UV derivatives through order.
         ///
         /// @param[in] p_state Geometry and support index from one surface state.

@@ -466,6 +466,11 @@ def test_patches(model):
 def test_step_export(model, tmp_path, monkeypatch):
     """Check the STEP solid, units, and preservation of existing files on failure."""
     pytest.importorskip("OCP")
+    from OCP.IFSelect import IFSelect_RetError
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+
     from cpgeo import _step
 
     fit = model.fit_spline_patches(0.015, target_nodes=12)
@@ -475,13 +480,27 @@ def test_step_export(model, tmp_path, monkeypatch):
     assert b"MANIFOLD_SOLID_BREP" in content
     assert b"SI_UNIT(.MILLI.,.METRE.)" in content
 
-    def reject_file(file, face_count):
-        """Simulate a failed validation after the temporary file has been written."""
-        assert file.is_file() and face_count == len(fit.poles)
-        raise ValueError("Round trip failed")
+    reader = STEPControl_Reader()
+    assert reader.ReadFile(str(path)) == _step.IFSelect_RetDone
+    assert reader.TransferRoots() == 1
+    solids = TopExp_Explorer(reader.OneShape(), TopAbs_SOLID)
+    assert solids.More()
+    faces = TopExp_Explorer(solids.Current(), TopAbs_FACE)
+    face_count = 0
+    while faces.More():
+        face_count += 1
+        faces.Next()
+    assert face_count == len(fit.poles)
+    solids.Next()
+    assert not solids.More()
 
-    monkeypatch.setattr(_step, "_validate_step", reject_file)
-    with pytest.raises(ValueError, match="Round trip failed"):
+    def fail_write(writer, filename):
+        with open(filename, "wb") as temporary:
+            temporary.write(b"partial STEP file")
+        return IFSelect_RetError
+
+    monkeypatch.setattr(_step.STEPControl_Writer, "Write", fail_write)
+    with pytest.raises(OSError, match="STEP write failed"):
         fit.write_step(path)
     assert list(tmp_path.iterdir()) == [path]
     assert path.read_bytes() == content
@@ -489,6 +508,29 @@ def test_step_export(model, tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         fit.write_step(path)
     assert path.read_bytes() == content
+
+
+def test_step_exports_self_intersecting_shell(tmp_path):
+    """Extruding a bow-tie outline gives a closed shell whose opposite sides cross."""
+    pytest.importorskip("OCP")
+    from cpgeo import _step
+
+    base = numpy.array([[-1, -1, 0], [2, 1, 0], [-1, 1, 0], [1, -1, 0]])
+    vertices = numpy.vstack((base, base + [0, 0, 1]))
+    faces = [(3, 2, 1, 0), (4, 5, 6, 7)]
+    for start in range(4):
+        end = (start + 1) % 4
+        faces.append((start, end, end + 4, start + 4))
+
+    poles = []
+    for first, second, third, fourth in faces:
+        left = numpy.linspace(vertices[first], vertices[fourth], 4)
+        right = numpy.linspace(vertices[second], vertices[third], 4)
+        poles.append(numpy.linspace(left, right, 4))
+    breaks = [(numpy.array([0.0, 1.0]), numpy.array([0.0, 1.0]))] * len(faces)
+    path = tmp_path / "crossing.stp"
+    _step.write_step(poles, breaks, path)
+    assert b"MANIFOLD_SOLID_BREP" in path.read_bytes()
 
 
 def test_cluster_connectivity_and_winding():

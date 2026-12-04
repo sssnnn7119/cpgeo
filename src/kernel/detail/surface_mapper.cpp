@@ -141,6 +141,18 @@ namespace cpgeo::detail
         return basis;
     }
 
+    Point3 SurfaceMapper::evaluate_position(const SurfaceState &p_state, const Point3 &p_point)
+    {
+        const auto row = compute_basis_row(p_state, p_point, {}, EvaluationOrder::position);
+        Point3 position{};
+        for (std::size_t entry = 0; entry < row.m_value.size(); ++entry) {
+            const auto &control = p_state.m_geometry.m_control_mesh.m_vertices[row.m_control_indices[entry]];
+            for (std::size_t axis = 0; axis < position.size(); ++axis)
+                position[axis] += control[axis] * row.m_value[entry];
+        }
+        return position;
+    }
+
     EvaluationResult SurfaceMapper::evaluate_in_chart(const SurfaceState &p_state,
                                                       const std::span<const Point3> p_points,
                                                       const SphereFrame &p_frame, const EvaluationOrder p_order) const
@@ -148,8 +160,13 @@ namespace cpgeo::detail
         if (p_order < EvaluationOrder::position || p_order > EvaluationOrder::second)
             throw std::invalid_argument("Invalid derivative order");
         EvaluationResult result;
-        if (p_order >= EvaluationOrder::first)
-            result.m_first.resize(p_points.size());
+        if (p_order == EvaluationOrder::position) {
+            result.m_positions = utils::map_rows(p_points.size(), [&](const std::size_t p_index) {
+                return evaluate_position(p_state, p_points[p_index]);
+            });
+            return result;
+        }
+        result.m_first.resize(p_points.size());
         if (p_order == EvaluationOrder::second)
             result.m_second.resize(p_points.size());
         result.m_positions = utils::map_rows(p_points.size(), [&](const auto p_query_index) {
@@ -159,10 +176,9 @@ namespace cpgeo::detail
                 const auto &control = p_state.m_geometry.m_control_mesh.m_vertices[row.m_control_indices[support_index]];
                 for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis) {
                     position[coordinate_axis] += control[coordinate_axis] * row.m_value[support_index];
-                    if (p_order >= EvaluationOrder::first)
-                        for (int first_parameter_axis = 0; first_parameter_axis < 2; ++first_parameter_axis)
-                            result.m_first[p_query_index][coordinate_axis][first_parameter_axis] +=
-                                control[coordinate_axis] * row.m_first[2 * support_index + first_parameter_axis];
+                    for (int first_parameter_axis = 0; first_parameter_axis < 2; ++first_parameter_axis)
+                        result.m_first[p_query_index][coordinate_axis][first_parameter_axis] +=
+                            control[coordinate_axis] * row.m_first[2 * support_index + first_parameter_axis];
                     if (p_order == EvaluationOrder::second)
                         for (int first_parameter_axis = 0; first_parameter_axis < 2; ++first_parameter_axis)
                             for (int second_parameter_axis = 0; second_parameter_axis < 2;

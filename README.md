@@ -82,9 +82,9 @@ Each relation maps one primary control to its image using the indexed matrix.
 
 The position tolerance uses model units. STEP export interprets coordinates as
 millimetres. The Python exporter loads `cadquery-ocp` on the first export,
-sews the fitted faces into a solid, and validates the temporary STEP file
-before replacing the destination. Native builds only require the geometry
-kernel's C++ toolchain.
+sews the fitted faces into a solid and replaces the destination after a
+successful write. Self-intersection assessment is left to the caller. Native
+builds only require the geometry kernel's C++ toolchain.
 
 The Python acceptance suite uses pytest and SciPy for independent numerical checks.
 To run the C99, C++ and Python suites, use

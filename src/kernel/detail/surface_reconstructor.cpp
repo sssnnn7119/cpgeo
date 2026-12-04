@@ -4,6 +4,7 @@
 #include "utils/triangulation.h"
 #include "utils/sphere_frame.h"
 #include "utils/conjugate_gradient.h"
+#include "utils/parallel_rows.h"
 #include "types/numerical_error.h"
 #include "runtime.h"
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <numeric>
 #include <set>
 #include <thread>
+#include <utility>
 
 namespace cpgeo::detail
 {
@@ -346,10 +348,11 @@ namespace cpgeo::detail
         return p_values;
     }
 
-    SurfaceReconstructor::PatchEvaluation SurfaceReconstructor::evaluate_patch(const SplinePatch &p_patch, double p_u_parameter, double p_v_parameter)
+    SurfaceReconstructor::PatchEvaluation SurfaceReconstructor::evaluate_patch(
+        const SplinePatch &p_patch, const CubicBasis &p_u_basis, const CubicBasis &p_v_basis, const bool p_tangents)
     {
-        const auto [u_start_index, u_basis_values, u_basis_derivatives] = evaluate_cubic_basis(p_patch.m_u_breaks, p_u_parameter);
-        const auto [v_start_index, v_basis_values, v_basis_derivatives] = evaluate_cubic_basis(p_patch.m_v_breaks, p_v_parameter);
+        const auto &[u_start_index, u_basis_values, u_basis_derivatives] = p_u_basis;
+        const auto &[v_start_index, v_basis_values, v_basis_derivatives] = p_v_basis;
         const auto v_pole_count = p_patch.m_v_breaks.size() + 2;
         PatchEvaluation result{};
         for (int u_basis_index = 0; u_basis_index < 4; ++u_basis_index)
@@ -361,6 +364,8 @@ namespace cpgeo::detail
                 {
                     result.m_position[coordinate_axis] +=
                         u_basis_values[u_basis_index] * v_basis_values[v_basis_index] * pole[coordinate_axis];
+                    if (!p_tangents)
+                        continue;
                     result.m_tangent_u[coordinate_axis] += u_basis_derivatives[u_basis_index] *
                                                            v_basis_values[v_basis_index] * pole[coordinate_axis];
                     result.m_tangent_v[coordinate_axis] += u_basis_values[u_basis_index] *
@@ -1325,6 +1330,107 @@ namespace cpgeo::detail
         return tiles;
     }
 
+    Point3 SurfaceReconstructor::tile_cube_site(const SplineTile &p_tile, const Point2 &p_parameters)
+    {
+        return cube_site(p_tile.m_face, std::lerp(p_tile.m_bounds[0], p_tile.m_bounds[1], p_parameters[0]),
+                         std::lerp(p_tile.m_bounds[2], p_tile.m_bounds[3], p_parameters[1]));
+    }
+
+    void SurfaceReconstructor::share_spline_boundaries(const std::span<const SplineTile> p_tiles,
+                                                        const std::span<SplinePatch> p_patches)
+    {
+        // The earliest tile in partition order owns each boundary pole, including cube corners.
+        std::map<Point3, Point3> seam_poles;
+        for (std::size_t tile_index = 0; tile_index < p_tiles.size(); ++tile_index)
+        {
+            auto &patch = p_patches[tile_index];
+            const auto u_sites = spline_sites(patch.m_u_breaks), v_sites = spline_sites(patch.m_v_breaks);
+            for (std::size_t u_index = 0; u_index < u_sites.size(); ++u_index)
+            {
+                const auto stride = (u_index == 0 || u_index + 1 == u_sites.size()) ? 1 : v_sites.size() - 1;
+                for (std::size_t v_index = 0; v_index < v_sites.size(); v_index += stride)
+                {
+                    const auto site = tile_cube_site(p_tiles[tile_index], {u_sites[u_index], v_sites[v_index]});
+                    auto &pole = patch.m_poles[u_index * v_sites.size() + v_index];
+                    pole = seam_poles.try_emplace(site, pole).first->second;
+                }
+            }
+        }
+    }
+
+    SurfaceReconstructor::SplineTileCheck SurfaceReconstructor::check_spline_tile(
+        const SurfaceState &p_state, const SplineTile &p_tile, const SplinePatch &p_patch,
+        const std::optional<AxialChart> &p_chart, const double p_tolerance)
+    {
+        const auto probes = [](const std::vector<double> &p_breaks) {
+            std::vector<double> sites;
+            sites.reserve(4 * (p_breaks.size() - 1) + 1);
+            for (std::size_t interval = 1; interval < p_breaks.size(); ++interval)
+                for (int sample = 0; sample < 4; ++sample)
+                    sites.push_back(std::lerp(p_breaks[interval - 1], p_breaks[interval], sample * .25));
+            sites.push_back(1);
+            return sites;
+        };
+        const auto probe_bases = [](std::span<const double> p_breaks, std::span<const double> p_sites) {
+            std::vector<CubicBasis> result;
+            result.reserve(p_sites.size());
+            for (const double site : p_sites)
+                result.push_back(evaluate_cubic_basis(p_breaks, site));
+            return result;
+        };
+        const auto u_probes = probes(p_patch.m_u_breaks), v_probes = probes(p_patch.m_v_breaks);
+        const auto u_bases = probe_bases(p_patch.m_u_breaks, u_probes);
+        const auto v_bases = probe_bases(p_patch.m_v_breaks, v_probes);
+        SplineTileCheck check;
+        check.m_sample_count = u_probes.size() * v_probes.size() + p_tile.m_nodes.size();
+        check.m_split_intervals[0].resize(p_patch.m_u_breaks.size() - 1);
+        check.m_split_intervals[1].resize(p_patch.m_v_breaks.size() - 1);
+        const auto measure = [&](const Point2 &p_parameters, const CubicBasis &p_u_basis, const CubicBasis &p_v_basis) {
+            const bool boundary = p_parameters[0] == 0 || p_parameters[1] == 0 ||
+                                  p_parameters[0] == 1 || p_parameters[1] == 1;
+            const auto [position, tangent_u, tangent_v] = evaluate_patch(p_patch, p_u_basis, p_v_basis, boundary);
+            const auto reference = from_cube(tile_cube_site(p_tile, p_parameters), p_chart);
+            const auto target = SurfaceMapper::evaluate_position(p_state, reference);
+            const double error = std::hypot(position[0] - target[0], position[1] - target[1], position[2] - target[2]);
+            if (!std::isfinite(error))
+                throw NumericalError("Nonfinite patch fit");
+            check.m_squared_error_sum += error * error;
+            check.m_max_error = std::max(check.m_max_error, error);
+            if (error > p_tolerance)
+            {
+                // The first active cubic basis has the same index as the containing break interval.
+                check.m_split_intervals[0][p_u_basis.m_first] = true;
+                check.m_split_intervals[1][p_v_basis.m_first] = true;
+            }
+            if (boundary)
+            {
+                Point3 normal{};
+                for (int axis = 0; axis < 3; ++axis)
+                    normal[axis] = tangent_u[(axis + 1) % 3] * tangent_v[(axis + 2) % 3] -
+                                   tangent_u[(axis + 2) % 3] * tangent_v[(axis + 1) % 3];
+                const double length = std::hypot(normal[0], normal[1], normal[2]);
+                if (length > 0)
+                {
+                    for (auto &component : normal)
+                        component /= length;
+                    check.m_seam_probes.push_back({p_parameters, normal});
+                }
+            }
+        };
+        for (std::size_t u_index = 0; u_index < u_probes.size(); ++u_index)
+            for (std::size_t v_index = 0; v_index < v_probes.size(); ++v_index)
+                measure({u_probes[u_index], v_probes[v_index]}, u_bases[u_index], v_bases[v_index]);
+        for (const auto &node : p_tile.m_nodes)
+        {
+            const Point2 parameters{
+                std::clamp((node[0] - p_tile.m_bounds[0]) / (p_tile.m_bounds[1] - p_tile.m_bounds[0]), 0., 1.),
+                std::clamp((node[1] - p_tile.m_bounds[2]) / (p_tile.m_bounds[3] - p_tile.m_bounds[2]), 0., 1.)};
+            measure(parameters, evaluate_cubic_basis(p_patch.m_u_breaks, parameters[0]),
+                    evaluate_cubic_basis(p_patch.m_v_breaks, parameters[1]));
+        }
+        return check;
+    }
+
     SplineFit SurfaceReconstructor::fit_spline_tiles(const SurfaceState &p_state, std::vector<SplineTile> p_tiles,
                                                      const std::optional<AxialChart> &p_chart,
                                                      const FitOptions &p_options) const
@@ -1348,136 +1454,88 @@ namespace cpgeo::detail
             std::size_t samples = 0;
             double squared_sum = 0;
             std::optional<Strip> unresolved;
-            std::map<Strip, std::set<double>> proposed, normal_refinements;
-            std::map<Point3, Point3> seam_normals, seam_poles;
-            for (const auto &tile : p_tiles)
-            {
+            std::map<Strip, std::set<double>> proposed;
+            const auto &round_breaks = std::as_const(breaks);
+            fit.m_patches = utils::map_rows<1>(p_tiles.size(), [&](const std::size_t p_tile_index) {
+                const auto &tile = p_tiles[p_tile_index];
                 SplinePatch patch;
                 patch.m_root_face = tile.m_face;
                 patch.m_bounds = tile.m_bounds;
                 patch.m_source_node_count = tile.m_nodes.size();
-                patch.m_u_breaks = breaks.at(strip(tile, 0));
-                patch.m_v_breaks = breaks.at(strip(tile, 1));
-                const auto cube = [&](double p_u_parameter, double p_v_parameter)
-                {
-                    return cube_site(tile.m_face, std::lerp(tile.m_bounds[0], tile.m_bounds[1], p_u_parameter),
-                                     std::lerp(tile.m_bounds[2], tile.m_bounds[3], p_v_parameter));
-                };
+                patch.m_u_breaks = round_breaks.at(strip(tile, 0));
+                patch.m_v_breaks = round_breaks.at(strip(tile, 1));
                 const auto u_sites = spline_sites(patch.m_u_breaks), v_sites = spline_sites(patch.m_v_breaks);
-                std::vector<Point3> input;
-                for (double u_parameter : u_sites)
-                    for (double v_parameter : v_sites)
-                        input.push_back(from_cube(cube(u_parameter, v_parameter), p_chart));
-                // The grid stores v sites contiguously. Solve along u first, then along v.
+                std::vector<Point3> positions;
+                positions.reserve(u_sites.size() * v_sites.size());
+                for (const double u_parameter : u_sites)
+                    for (const double v_parameter : v_sites)
+                    {
+                        const auto reference = from_cube(tile_cube_site(tile, {u_parameter, v_parameter}), p_chart);
+                        positions.push_back(SurfaceMapper::evaluate_position(p_state, reference));
+                    }
                 const int v_count = static_cast<int>(v_sites.size());
-                auto positions = m_mapper.evaluate_reference(p_state, input).m_positions;
                 auto u_poles = solve_spline_axis(patch.m_u_breaks, std::move(positions), v_count, v_count);
                 patch.m_poles = solve_spline_axis(patch.m_v_breaks, std::move(u_poles), 1, static_cast<int>(u_sites.size()));
-                // Both sides of a strip use the same knot vector. Identify
-                // boundary control variables by their Greville sites on the cube.
-                for (std::size_t u_site_index = 0; u_site_index < u_sites.size(); ++u_site_index)
-                    for (std::size_t v_site_index = 0; v_site_index < v_sites.size(); ++v_site_index)
-                    {
-                        if (u_site_index && v_site_index && u_site_index + 1 < u_sites.size() &&
-                            v_site_index + 1 < v_sites.size())
-                            continue;
-                        auto &pole = patch.m_poles[u_site_index * v_sites.size() + v_site_index];
-                        pole = seam_poles.try_emplace(cube(u_sites[u_site_index], v_sites[v_site_index]), pole)
-                                   .first->second;
-                    }
-                const auto probes = [](const auto &p_axis)
+                return patch;
+            });
+            share_spline_boundaries(p_tiles, fit.m_patches);
+            const auto checks = utils::map_rows<1>(p_tiles.size(), [&](const std::size_t p_tile_index) {
+                return check_spline_tile(p_state, p_tiles[p_tile_index], fit.m_patches[p_tile_index], p_chart,
+                                         p_options.m_tolerance);
+            });
+            for (std::size_t tile_index = 0; tile_index < checks.size(); ++tile_index)
+            {
+                const auto &tile = p_tiles[tile_index];
+                const auto &check = checks[tile_index];
+                const auto &patch = fit.m_patches[tile_index];
+                samples += check.m_sample_count;
+                squared_sum += check.m_squared_error_sum;
+                if (check.m_max_error > fit.m_max_error && check.m_max_error > p_options.m_tolerance)
                 {
-                    std::vector<double> result;
-                    for (std::size_t interval_index = 1; interval_index < p_axis.size(); ++interval_index)
-                        for (int sample_index = 0; sample_index < 4; ++sample_index)
-                            result.push_back(
-                                std::lerp(p_axis[interval_index - 1], p_axis[interval_index], sample_index * .25));
-                    result.push_back(1);
-                    return result;
-                };
-                std::vector<Point2> check;
-                const auto u_probes = probes(patch.m_u_breaks), v_probes = probes(patch.m_v_breaks);
-                for (double u_parameter : u_probes)
-                    for (double v_parameter : v_probes)
-                        check.push_back({u_parameter, v_parameter});
-                for (const auto &tile_node : tile.m_nodes)
-                    check.push_back(
-                        {std::clamp((tile_node[0] - tile.m_bounds[0]) / (tile.m_bounds[1] - tile.m_bounds[0]), 0.,
-                                    1.),
-                         std::clamp((tile_node[1] - tile.m_bounds[2]) / (tile.m_bounds[3] - tile.m_bounds[2]), 0.,
-                                    1.)});
-                input.clear();
-                for (const auto &[u_parameter, v_parameter] : check)
-                    input.push_back(from_cube(cube(u_parameter, v_parameter), p_chart));
-                const auto targets = m_mapper.evaluate_reference(p_state, input).m_positions;
-                for (std::size_t probe_index = 0; probe_index < check.size(); ++probe_index)
-                {
-                    const auto [u_parameter, v_parameter] = check[probe_index];
-                    const auto [patch_position, u_derivative, v_derivative] =
-                        evaluate_patch(patch, u_parameter, v_parameter);
-                    const auto &target_position = targets[probe_index];
-                    const double error = std::hypot(patch_position[0] - target_position[0],
-                                                    patch_position[1] - target_position[1],
-                                                    patch_position[2] - target_position[2]);
-                    if (!std::isfinite(error))
-                        throw NumericalError("Nonfinite patch fit");
-                    squared_sum += error * error;
-                    if (error > fit.m_max_error && error > p_options.m_tolerance)
-                    {
-                        const auto u_strip = strip(tile, 0), v_strip = strip(tile, 1);
-                        const double u_span_width =
-                            (tile.m_bounds[1] - tile.m_bounds[0]) / (patch.m_u_breaks.size() - 1);
-                        const double v_span_width =
-                            (tile.m_bounds[3] - tile.m_bounds[2]) / (patch.m_v_breaks.size() - 1);
-                        unresolved = u_span_width >= v_span_width ? u_strip : v_strip;
-                        if (refinement_depth[*unresolved] >= 6)
-                            unresolved = (*unresolved == u_strip ? v_strip : u_strip);
-                    }
-                    fit.m_max_error = std::max(fit.m_max_error, error);
-                    ++samples;
-                    double angle = 0;
-                    if (u_parameter == 0 || v_parameter == 0 || u_parameter == 1 || v_parameter == 1)
-                    {
-                        Point3 normal{};
-                        for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
-                            normal[coordinate_axis] = u_derivative[(coordinate_axis + 1) % 3] *
-                                                          v_derivative[(coordinate_axis + 2) % 3] -
-                                                      u_derivative[(coordinate_axis + 2) % 3] *
-                                                          v_derivative[(coordinate_axis + 1) % 3];
-                        const double length = std::hypot(normal[0], normal[1], normal[2]);
-                        if (length > 0)
-                        {
-                            for (auto &normal_component : normal)
-                                normal_component /= length;
-                            const auto [seam_entry, new_site] =
-                                seam_normals.try_emplace(cube(u_parameter, v_parameter), normal);
-                            if (!new_site)
-                                angle = std::acos(std::clamp(std::inner_product(normal.begin(), normal.end(),
-                                                                                seam_entry->second.begin(), 0.),
-                                                             -1., 1.)) *
-                                        180 / std::numbers::pi;
-                            fit.m_max_seam_angle_deg = std::max(fit.m_max_seam_angle_deg, angle);
-                        }
-                    }
-                    if (error > p_options.m_tolerance || (normal_passes < 2 && angle > .24))
-                        for (int parameter_axis = 0; parameter_axis < 2; ++parameter_axis)
-                        {
-                            const auto key = strip(tile, parameter_axis);
-                            const auto &strip_breaks = breaks.at(key);
-                            const auto upper_break =
-                                std::clamp(std::upper_bound(strip_breaks.begin(), strip_breaks.end(),
-                                                            check[probe_index][parameter_axis]),
-                                           strip_breaks.begin() + 1, strip_breaks.end() - 1);
-                            auto &hints = error > p_options.m_tolerance ? proposed : normal_refinements;
-                            hints[key].insert(std::midpoint(*(upper_break - 1), *upper_break));
-                        }
+                    const auto u_strip = strip(tile, 0), v_strip = strip(tile, 1);
+                    const double u_width = (tile.m_bounds[1] - tile.m_bounds[0]) / (patch.m_u_breaks.size() - 1);
+                    const double v_width = (tile.m_bounds[3] - tile.m_bounds[2]) / (patch.m_v_breaks.size() - 1);
+                    unresolved = u_width >= v_width ? u_strip : v_strip;
+                    if (refinement_depth[*unresolved] >= 6)
+                        unresolved = *unresolved == u_strip ? v_strip : u_strip;
                 }
-                fit.m_patches.push_back(std::move(patch));
+                fit.m_max_error = std::max(fit.m_max_error, check.m_max_error);
+                for (int axis = 0; axis < 2; ++axis)
+                {
+                    const auto key = strip(tile, axis);
+                    const auto &axis_breaks = round_breaks.at(key);
+                    for (std::size_t interval = 0; interval < check.m_split_intervals[axis].size(); ++interval)
+                        if (check.m_split_intervals[axis][interval])
+                            proposed[key].insert(std::midpoint(axis_breaks[interval], axis_breaks[interval + 1]));
+                }
             }
             fit.m_rms_error = std::sqrt(squared_sum / samples);
             if (fit.m_max_error <= p_options.m_tolerance)
             {
-                proposed = std::move(normal_refinements);
+                // Only a position-converged round can return seam statistics or refine by angle.
+                std::map<Point3, Point3> seam_normals;
+                for (std::size_t tile_index = 0; tile_index < checks.size(); ++tile_index)
+                {
+                    const auto &tile = p_tiles[tile_index];
+                    for (const auto &[parameters, normal] : checks[tile_index].m_seam_probes)
+                    {
+                        const auto [owner, first] = seam_normals.try_emplace(tile_cube_site(tile, parameters), normal);
+                        if (first)
+                            continue;
+                        const double cosine = std::inner_product(normal.begin(), normal.end(), owner->second.begin(), 0.);
+                        const double angle = std::acos(std::clamp(cosine, -1., 1.)) * 180 / std::numbers::pi;
+                        fit.m_max_seam_angle_deg = std::max(fit.m_max_seam_angle_deg, angle);
+                        if (normal_passes < 2 && angle > .24)
+                            for (int axis = 0; axis < 2; ++axis)
+                            {
+                                const auto key = strip(tile, axis);
+                                const auto &axis_breaks = round_breaks.at(key);
+                                const auto upper = std::clamp(std::upper_bound(axis_breaks.begin(), axis_breaks.end(), parameters[axis]),
+                                                              axis_breaks.begin() + 1, axis_breaks.end() - 1);
+                                proposed[key].insert(std::midpoint(*(upper - 1), *upper));
+                            }
+                    }
+                }
                 if (proposed.empty() || normal_passes++ >= 2)
                     return fit;
             }

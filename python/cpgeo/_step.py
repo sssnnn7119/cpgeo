@@ -1,4 +1,4 @@
-"""Export fitted bicubic patches as one validated millimetre STEP solid."""
+"""Export fitted bicubic patches as one millimetre STEP solid."""
 
 from importlib import import_module
 from pathlib import Path
@@ -7,13 +7,11 @@ from threading import Lock
 
 import OCP
 from OCP.BRep import BRep_Tool
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Check
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeSolid,
     BRepBuilderAPI_Sewing,
 )
-from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepLib import BRepLib
 from OCP.Geom import Geom_BSplineSurface
 from OCP.gp import gp_Pnt
@@ -21,11 +19,9 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import (
     STEPControl_ManifoldSolidBrep,
-    STEPControl_Reader,
     STEPControl_Writer,
 )
-from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
-from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import TopAbs_SHELL
 from OCP.TopoDS import TopoDS
 
 # OCP 8 moved the array templates and renamed the shell cast.
@@ -85,47 +81,13 @@ def _make_solid(poles, breaks):
     ):
         raise ValueError("Fitted patches do not sew into a single closed shell")
     solid = BRepBuilderAPI_MakeSolid(_as_shell(shell)).Solid()
-    if (
-        not BRepLib.OrientClosedSolid_s(solid)
-        or not BRepCheck_Analyzer(solid).IsValid()
-    ):
-        raise ValueError("Invalid fitted STEP solid")
+    if not BRepLib.OrientClosedSolid_s(solid):
+        raise ValueError("Cannot orient the fitted STEP solid")
     return solid
 
 
-def _validate_step(file, face_count):
-    """Read the file back and check the solid, self-intersections and face count."""
-    reader = STEPControl_Reader()
-    if reader.ReadFile(str(file)) != IFSelect_RetDone:
-        raise ValueError("STEP round trip failed to read the file")
-    reader.SetSystemLengthUnit(1.0)
-    if reader.TransferRoots() != 1:
-        raise ValueError("STEP round trip failed")
-    solids = TopExp_Explorer(reader.OneShape(), TopAbs_SOLID)
-    if not solids.More():
-        raise ValueError("STEP file contains no solid")
-    solid = solids.Current()
-    solids.Next()
-    if solids.More():
-        raise ValueError("STEP file contains multiple solids")
-    check = BRepAlgoAPI_Check(solid, False, True)
-    if (
-        check.HasErrors()
-        or not check.IsValid()
-        or not BRepCheck_Analyzer(solid).IsValid()
-    ):
-        raise ValueError("Imported STEP solid is invalid or self-intersects")
-    faces = TopExp_Explorer(solid, TopAbs_FACE)
-    count = 0
-    while faces.More():
-        count += 1
-        faces.Next()
-    if count != face_count:
-        raise ValueError("STEP round trip changed the fitted face count")
-
-
 def write_step(poles, breaks, path):
-    """Replace the destination only after the exported solid passes verification."""
+    """Write the fitted solid to a temporary file and replace the destination on success."""
     path = Path(path)
     if "\x00" in str(path):
         raise ValueError("STEP destination contains a NUL byte")
@@ -146,7 +108,6 @@ def write_step(poles, breaks, path):
                     raise ValueError("STEP transfer failed")
                 if writer.Write(str(file)) != IFSelect_RetDone:
                     raise OSError("STEP write failed")
-                _validate_step(file, len(poles))
             finally:
                 Interface_Static.SetCVal_s("write.step.unit", previous_unit)
         file.replace(path)

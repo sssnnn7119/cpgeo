@@ -20,6 +20,8 @@
 class SurfaceMapper
 {
 public:
+    [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+
     [[nodiscard]] EvaluationResult evaluate_reference(
         const SurfaceState &p_state, std::span<const Point3> p_reference_points,
         EvaluationOrder p_order = EvaluationOrder::position) const;
@@ -56,6 +58,7 @@ private:
 
 | 成员函数 | 访问级别 | 用途 |
 | --- | --- | --- |
+| [`evaluate_position`](#fn-cpgeo-detail-surfacemapper-evaluate-position) | 公有（`public`） | 计算一个参考球查询点的物理位置。 |
 | [`evaluate_reference`](#fn-cpgeo-detail-surfacemapper-evaluate-reference) | 公有（`public`） | 按单位球坐标一次计算物理位置及截至指定阶数的固定 UV 导数。 |
 | [`basis_reference`](#fn-cpgeo-detail-surfacemapper-basis-reference) | 公有（`public`） | 计算归一化权重与截至指定阶数的固定 UV 导数。 |
 | [`evaluate_uv`](#fn-cpgeo-detail-surfacemapper-evaluate-uv) | 公有（`public`） | 按固定 UV 坐标一次计算物理位置及截至指定阶数的固定 UV 导数。 |
@@ -63,6 +66,25 @@ private:
 | [`evaluate_in_chart`](#fn-cpgeo-detail-surfacemapper-evaluate-in-chart) | 公有（`public`） | 使用分片自身的球极投影标架求值。 |
 
 ### 参考球查询
+
+<a id="fn-cpgeo-detail-surfacemapper-evaluate-position"></a>
+
+#### `evaluate_position`
+
+```cpp
+[[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+```
+
+**功能**　计算一个单位球查询点的物理位置。批量位置求值和样条拟合共用此接口。
+
+**访问级别**　`SurfaceMapper` 的公有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_state` | 输入 | `const SurfaceState &` | 曲面几何及其支撑域索引。 |
+| `p_point` | 输入 | `const Point3 &` | 单位球上的查询坐标。 |
+
+**返回值**　`Point3`，模型坐标系中的物理位置。
 
 <a id="fn-cpgeo-detail-surfacemapper-evaluate-reference"></a>
 
