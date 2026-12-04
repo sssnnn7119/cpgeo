@@ -65,7 +65,7 @@ def main():
         parser.error("--repeat must be positive")
     root = Path(__file__).resolve().parents[2]
     os.environ["CPGEO_LIBRARY"] = str(arguments.library.resolve())
-    sys.path.insert(0, str(root / "src" / "python"))
+    sys.path.insert(0, str(root / "python"))
     from cpgeo import set_max_threads
     from symmetry_cases import SYMMETRY_CASES
 

@@ -1,6 +1,6 @@
 # 批量行求值
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/parallel_rows.h) · [实现](../../src/cpp/src/utils/parallel_rows.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/parallel_rows.h) · [实现](../../src/kernel/utils/parallel_rows.cpp)
 
 批量查询按连续行分块。各任务写入独立的结果区间，输出顺序与查询顺序一致。
 

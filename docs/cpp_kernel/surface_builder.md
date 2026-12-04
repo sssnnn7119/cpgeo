@@ -4,7 +4,7 @@
 
 # 参考球构建
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/detail/surface_builder.h) · [实现](../../src/cpp/src/detail/surface_builder.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/detail/surface_builder.h) · [实现](../../src/kernel/detail/surface_builder.cpp)
 
 构建器将闭合零亏格控制网格参数化到单位球，并按弦长计算支撑半径。
 
@@ -339,7 +339,7 @@ $$
 
 ### `SurfaceBuilder::DiskCut`
 
-[头文件](../../src/cpp/include/detail/surface_builder.h)
+[头文件](../../src/include/detail/surface_builder.h)
 
 ```cpp
 struct DiskCut

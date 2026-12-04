@@ -2,7 +2,7 @@
 
 # 三角面与法向质量
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/mesh_quality.h) · [实现](../../src/cpp/src/utils/mesh_quality.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/mesh_quality.h) · [实现](../../src/kernel/utils/mesh_quality.cpp)
 
 面内角、边长和相邻法向共同定义几何代价。条带搜索与翻边优化使用同一套评分函数。
 

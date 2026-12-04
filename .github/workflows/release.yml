@@ -49,6 +49,8 @@ jobs:
           ctest --test-dir build/acceptance -C Release --output-on-failure
       - name: Editable installation
         run: python -m pip install -e ".[test]"
+      - name: Check ctypes layouts against the native C compiler
+        run: python tests/packaging/check_abi_layout.py
       - name: STEP test dependency
         if: runner.os == 'Linux'
         run: python -m pip install "cadquery-ocp>=7.8"
@@ -73,6 +75,10 @@ jobs:
           if os.environ["GITHUB_REF_TYPE"] == "tag":
               assert os.environ["GITHUB_REF_NAME"] == f"v{version}", "Tag and package version must match"
           print(f"CPGEO {version}")
+      - name: Check generated Python bindings
+        run: |
+          python -m pip install -r tools/requirements-bindings.txt
+          python tools/generate_bindings.py --check
       - name: Build and check source archive
         run: |
           python -m pip install build twine

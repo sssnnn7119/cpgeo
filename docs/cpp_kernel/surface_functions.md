@@ -2,7 +2,7 @@
 
 # 固定 UV 坐标变换
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/surface_functions.h) · [实现](../../src/cpp/src/utils/surface_functions.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/surface_functions.h) · [实现](../../src/kernel/utils/surface_functions.cpp)
 
 固定标架的极点为参考球北极。两个批量入口在单位球坐标与二维参数坐标间转换。
 

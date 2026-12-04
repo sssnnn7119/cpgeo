@@ -4,7 +4,7 @@
 
 # 采样、重建与样条拟合
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/detail/surface_reconstructor.h) · [实现](../../src/cpp/src/detail/surface_reconstructor.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/detail/surface_reconstructor.h) · [实现](../../src/kernel/detail/surface_reconstructor.cpp)
 
 重建器借用构建器与映射器，分别生成采样网格、候选控制网格和张量积样条面片。
 
@@ -801,7 +801,7 @@ void fit_control_points(SurfaceState &p_candidate, std::span<const Point3> p_fix
 
 ### `SurfaceReconstructor::SmoothingPatch`
 
-[头文件](../../src/cpp/include/detail/surface_reconstructor.h)
+[头文件](../../src/include/detail/surface_reconstructor.h)
 
 ```cpp
 struct SmoothingPatch
@@ -823,7 +823,7 @@ struct SmoothingPatch
 
 ### `SurfaceReconstructor::SplineTile`
 
-[头文件](../../src/cpp/include/detail/surface_reconstructor.h)
+[头文件](../../src/include/detail/surface_reconstructor.h)
 
 ```cpp
 struct SplineTile

@@ -5,7 +5,7 @@ from threading import RLock
 
 import numpy
 
-from . import capi
+from . import _native
 
 
 class BSplinePatches:
@@ -15,9 +15,9 @@ class BSplinePatches:
         self._lock = RLock()
         self._handle = handle
         fit = handle.contents
-        self.max_error = fit.max_error
-        self.rms_error = fit.rms_error
-        self.max_seam_angle_deg = fit.max_seam_angle_deg
+        self.max_error = fit.m_max_error
+        self.rms_error = fit.m_rms_error
+        self.max_seam_angle_deg = fit.m_max_seam_angle_deg
 
     @staticmethod
     def _readonly(array):
@@ -30,8 +30,8 @@ class BSplinePatches:
         with self._lock:
             fit = self._handle.contents
             return tuple(
-                self._readonly(capi.copy(patch.poles, (patch.u_break_count + 2, patch.v_break_count + 2, 3)))
-                for patch in fit.patches[: fit.count]
+                self._readonly(_native.copy(patch.m_poles, (patch.m_u_break_count + 2, patch.m_v_break_count + 2, 3)))
+                for patch in fit.m_patches[: fit.m_patch_count]
             )
 
     @cached_property
@@ -41,10 +41,10 @@ class BSplinePatches:
             fit = self._handle.contents
             return tuple(
                 (
-                    self._readonly(capi.copy(patch.u_breaks, (patch.u_break_count,))),
-                    self._readonly(capi.copy(patch.v_breaks, (patch.v_break_count,))),
+                    self._readonly(_native.copy(patch.m_u_breaks, (patch.m_u_break_count,))),
+                    self._readonly(_native.copy(patch.m_v_breaks, (patch.m_v_break_count,))),
                 )
-                for patch in fit.patches[: fit.count]
+                for patch in fit.m_patches[: fit.m_patch_count]
             )
 
     @cached_property
@@ -53,27 +53,27 @@ class BSplinePatches:
         with self._lock:
             fit = self._handle.contents
             return tuple(
-                (patch.face, self._readonly(numpy.array(patch.bounds).reshape(2, 2)), patch.nodes)
-                for patch in fit.patches[: fit.count]
+                (patch.m_root_face, self._readonly(numpy.array(patch.m_bounds).reshape(2, 2)), patch.m_source_node_count)
+                for patch in fit.m_patches[: fit.m_patch_count]
             )
 
     @cached_property
     def frame(self):
         """Copy the optional axial chart from the fitted surface."""
         with self._lock:
-            chart = self._handle.contents.chart
+            chart = self._handle.contents.m_chart
             if not chart:
                 return None
             axial_chart = chart.contents
             return self._readonly(
                 numpy.array(
                     [
-                        *axial_chart.north,
-                        *axial_chart.tangent,
-                        *axial_chart.bitangent,
-                        axial_chart.inverse_pole,
-                        axial_chart.north_radius,
-                        axial_chart.south_radius,
+                        *axial_chart.m_north,
+                        *axial_chart.m_tangent,
+                        *axial_chart.m_bitangent,
+                        axial_chart.m_inverse_pole,
+                        axial_chart.m_north_radius,
+                        axial_chart.m_south_radius,
                     ]
                 )
             )
@@ -95,8 +95,8 @@ class BSplinePatches:
         """Release the native fit. Previously copied arrays retain their data."""
         with self._lock:
             if self._handle:
-                capi.spline_fit_destroy(self._handle)
-                self._handle = capi.FitHandle()
+                _native.library.cpgeo_spline_fit_destroy(self._handle)
+                self._handle = _native.FitHandle()
 
     def __enter__(self):
         return self

@@ -4,7 +4,7 @@
 
 # 曲面映射与基函数
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/detail/surface_mapper.h) · [实现](../../src/cpp/src/detail/surface_mapper.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/detail/surface_mapper.h) · [实现](../../src/kernel/detail/surface_mapper.cpp)
 
 映射器对活跃支撑域计算归一化权重，并按控制点坐标的加权和求物理位置及导数。
 

@@ -2,7 +2,7 @@
 
 # 共享数据类型
 
-[内核目录](../cpp_kernel.md) · [类型声明](../../src/cpp/include/types/)
+[内核目录](../cpp_kernel.md) · [类型声明](../../src/include/types/)
 
 结构体与枚举规定物理网格、参考域、稀疏权重、群作用与求解器之间的数据交换格式。
 
@@ -21,7 +21,7 @@
 
 ## 坐标、索引与导数类型别名
 
-[头文件](../../src/cpp/include/types/coordinates.h)
+[头文件](../../src/include/types/coordinates.h)
 
 <a id="type-index"></a>
 
@@ -95,7 +95,7 @@ using SecondDerivative = std::array<std::array<std::array<double, 2>, 2>, 3>;
 
 ## `TriangleMesh`
 
-[头文件](../../src/cpp/include/types/triangle_mesh.h)
+[头文件](../../src/include/types/triangle_mesh.h)
 
 ```cpp
 struct TriangleMesh
@@ -121,7 +121,7 @@ struct TriangleMesh
 
 ## `MeshView`
 
-[头文件](../../src/cpp/include/types/mesh_view.h)
+[头文件](../../src/include/types/mesh_view.h)
 
 ```cpp
 struct MeshView
@@ -142,7 +142,7 @@ struct MeshView
 
 ## `SphereFrame`
 
-[头文件](../../src/cpp/include/types/sphere_frame.h)
+[头文件](../../src/include/types/sphere_frame.h)
 
 ```cpp
 struct SphereFrame
@@ -165,7 +165,7 @@ struct SphereFrame
 
 ## `SurfaceOptions`
 
-[头文件](../../src/cpp/include/types/surface_options.h)
+[头文件](../../src/include/types/surface_options.h)
 
 ```cpp
 struct SurfaceOptions
@@ -186,7 +186,7 @@ struct SurfaceOptions
 
 ## `SurfaceSnapshot`
 
-[头文件](../../src/cpp/include/types/surface_snapshot.h)
+[头文件](../../src/include/types/surface_snapshot.h)
 
 ```cpp
 struct SurfaceSnapshot
@@ -213,7 +213,7 @@ struct SurfaceSnapshot
 
 ## `EvaluationOrder`
 
-[头文件](../../src/cpp/include/types/evaluation_order.h)
+[头文件](../../src/include/types/evaluation_order.h)
 
 ```cpp
 enum class EvaluationOrder
@@ -236,7 +236,7 @@ enum class EvaluationOrder
 
 ## `EvaluationResult`
 
-[头文件](../../src/cpp/include/types/evaluation_result.h)
+[头文件](../../src/include/types/evaluation_result.h)
 
 ```cpp
 struct EvaluationResult
@@ -259,7 +259,7 @@ struct EvaluationResult
 
 ## `BasisValue`
 
-[头文件](../../src/cpp/include/types/basis_value.h) · [实现](../../src/cpp/src/types/basis_value.cpp)
+[头文件](../../src/include/types/basis_value.h) · [实现](../../src/kernel/types/basis_value.cpp)
 
 ```cpp
 struct BasisValue
@@ -328,7 +328,7 @@ struct BasisValue
 
 ## `SamplingOptions`
 
-[头文件](../../src/cpp/include/types/sampling_options.h)
+[头文件](../../src/include/types/sampling_options.h)
 
 ```cpp
 struct SamplingOptions
@@ -349,7 +349,7 @@ struct SamplingOptions
 
 ## `ReconstructionOptions`
 
-[头文件](../../src/cpp/include/types/reconstruction_options.h)
+[头文件](../../src/include/types/reconstruction_options.h)
 
 ```cpp
 struct ReconstructionOptions
@@ -392,7 +392,7 @@ struct EdgeFlipCandidate
 
 ## `MeshQualityOptions`
 
-[头文件](../../src/cpp/include/types/mesh_quality_options.h)
+[头文件](../../src/include/types/mesh_quality_options.h)
 
 ```cpp
 struct MeshQualityOptions
@@ -417,7 +417,7 @@ struct MeshQualityOptions
 
 ## `SymmetryGroup`
 
-[头文件](../../src/cpp/include/types/symmetry_group.h)
+[头文件](../../src/include/types/symmetry_group.h)
 
 ```cpp
 struct SymmetryGroup
@@ -437,7 +437,7 @@ struct SymmetryGroup
 
 ## `SymmetryMap`
 
-[头文件](../../src/cpp/include/types/symmetry_map.h)
+[头文件](../../src/include/types/symmetry_map.h)
 
 ```cpp
 struct SymmetryMap
@@ -454,7 +454,7 @@ struct SymmetryMap
 
 ## `SymmetricMesh`
 
-[头文件](../../src/cpp/include/types/symmetric_mesh.h)
+[头文件](../../src/include/types/symmetric_mesh.h)
 
 ```cpp
 struct SymmetricMesh
@@ -470,7 +470,7 @@ struct SymmetricMesh
 
 ## `FitOptions`
 
-[头文件](../../src/cpp/include/types/fit_options.h)
+[头文件](../../src/include/types/fit_options.h)
 
 ```cpp
 struct FitOptions
@@ -493,7 +493,7 @@ struct FitOptions
 
 ## `SplinePatch`
 
-[头文件](../../src/cpp/include/types/spline_patch.h)
+[头文件](../../src/include/types/spline_patch.h)
 
 ```cpp
 struct SplinePatch
@@ -522,7 +522,7 @@ struct SplinePatch
 
 ## `AxialChart`
 
-[头文件](../../src/cpp/include/types/axial_chart.h)
+[头文件](../../src/include/types/axial_chart.h)
 
 ```cpp
 struct AxialChart
@@ -551,7 +551,7 @@ struct AxialChart
 
 ## `SplineFit`
 
-[头文件](../../src/cpp/include/types/spline_fit.h)
+[头文件](../../src/include/types/spline_fit.h)
 
 ```cpp
 struct SplineFit
@@ -578,7 +578,7 @@ struct SplineFit
 
 ## `CsrMatrixView`
 
-[头文件](../../src/cpp/include/types/csr_matrix_view.h)
+[头文件](../../src/include/types/csr_matrix_view.h)
 
 ```cpp
 struct CsrMatrixView
@@ -601,7 +601,7 @@ struct CsrMatrixView
 
 ## `CgOptions`
 
-[头文件](../../src/cpp/include/types/cg_options.h)
+[头文件](../../src/include/types/cg_options.h)
 
 ```cpp
 struct CgOptions
@@ -624,7 +624,7 @@ struct CgOptions
 
 ## `CgStop`
 
-[头文件](../../src/cpp/include/types/cg_stop.h)
+[头文件](../../src/include/types/cg_stop.h)
 
 ```cpp
 enum class CgStop
@@ -641,7 +641,7 @@ enum class CgStop
 
 ## `CgResult`
 
-[头文件](../../src/cpp/include/types/cg_result.h)
+[头文件](../../src/include/types/cg_result.h)
 
 ```cpp
 struct CgResult
@@ -662,7 +662,7 @@ struct CgResult
 
 ## `NumericalError`
 
-[头文件](../../src/cpp/include/types/numerical_error.h)
+[头文件](../../src/include/types/numerical_error.h)
 
 ```cpp
 class NumericalError : public std::runtime_error
@@ -684,7 +684,7 @@ public:
 
 ## `detail::SurfaceState`
 
-[头文件](../../src/cpp/include/types/surface_state.h)
+[头文件](../../src/include/types/surface_state.h)
 
 ```cpp
 struct SurfaceState

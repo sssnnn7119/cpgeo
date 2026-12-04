@@ -2,7 +2,7 @@
 
 # 共轭梯度求解
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/conjugate_gradient.h) · [实现](../../src/cpp/src/utils/conjugate_gradient.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/conjugate_gradient.h) · [实现](../../src/kernel/utils/conjugate_gradient.cpp)
 
 迭代器从零向量出发，使用 CSR 矩阵与向量的乘积求解对称正定线性方程组。
 

@@ -8,7 +8,7 @@
             "cppStandard": "c++20",
             "includePath": [
                 "${default}",
-                "${workspaceFolder}/src/cpp/include",
+                "${workspaceFolder}/src/include",
                 "${workspaceFolder}/include"
             ],
             "defines": []

@@ -8,8 +8,8 @@ from typing import BinaryIO
 
 import numpy
 
-from . import capi
-from .capi import BasisValue, SurfaceSnapshot
+from . import _native
+from ._native import BasisValue, SurfaceSnapshot
 
 
 class CPGEO:
@@ -24,14 +24,14 @@ class CPGEO:
                  fixed_control_indices=None, seed_size=1., primary_direction=(1., .3535533905932738, .24743582965269675),
                  min_triangle_angle_degrees=.1, max_normal_angle_degrees=150., restored_map=None, reference_nodes=None):
         self._lock = RLock()
-        self._handle = capi.surface_create(control_points, triangles, influence_count, generators, seed_size,
+        self._handle = _native.surface_create(control_points, triangles, influence_count, generators, seed_size,
                                            fixed_control_indices, primary_direction, min_triangle_angle_degrees,
                                            max_normal_angle_degrees, restored_map, reference_nodes)
 
     def snapshot(self) -> SurfaceSnapshot:
         """Copy a complete native snapshot into independently owned NumPy arrays."""
         with self._lock:
-            return capi.snapshot_create(self._handle)
+            return _native.snapshot_create(self._handle)
 
     def save(self, file: str | PathLike[str] | BinaryIO) -> None:
         """Save the mesh, construction constraints and current symmetry orbits in an NPZ archive.
@@ -94,7 +94,7 @@ class CPGEO:
         """Release the native model. Independent results keep their arrays."""
         with self._lock:
             if self._handle:
-                capi.surface_destroy(self._handle)
+                _native.library.cpgeo_surface_destroy(self._handle)
                 self._handle = None
 
     def __del__(self):
@@ -118,13 +118,13 @@ class CPGEO:
     def set_control_points(self, values, *, force=False):
         """Set physical controls. Changing a fixed coordinate requires force=True."""
         with self._lock:
-            capi.surface_set_control_points(self._handle, values, force)
+            _native.surface_set_control_points(self._handle, values, force)
 
     @property
     def fixed_control_indices(self):
         """Indices of fixed controls in the current mesh numbering."""
         with self._lock:
-            return capi.surface_fixed_control_indices(self._handle)
+            return _native.surface_fixed_control_indices(self._handle)
 
     @property
     def reference_nodes(self):
@@ -140,33 +140,33 @@ class CPGEO:
 
     def evaluate_reference(self, points, derivative=0):
         with self._lock:
-            return capi.surface_evaluate_reference(self._handle, points, derivative)
+            return _native.surface_evaluate_reference(self._handle, points, derivative)
 
     def evaluate_uv(self, points, derivative=0):
         with self._lock:
-            return capi.surface_evaluate_uv(self._handle, points, derivative)
+            return _native.surface_evaluate_uv(self._handle, points, derivative)
 
     @staticmethod
     def reference_to_uv(points):
-        return capi.reference_to_uv(points)
+        return _native.reference_to_uv(points)
 
     @staticmethod
     def uv_to_reference(points, derivative=0):
-        return capi.uv_to_reference(points, derivative)
+        return _native.uv_to_reference(points, derivative)
 
     def basis_reference(self, points, derivative=0) -> BasisValue:
         with self._lock:
-            return capi.surface_basis_reference(self._handle, points, derivative)
+            return _native.surface_basis_reference(self._handle, points, derivative)
 
     def basis_uv(self, points, derivative=0) -> BasisValue:
         with self._lock:
-            return capi.surface_basis_uv(self._handle, points, derivative)
+            return _native.surface_basis_uv(self._handle, points, derivative)
 
     def sample_mesh(
         self, seed_size=1.0, smoothing_sweeps=10, initial_nodes=None, fixed_count=0
     ):
         with self._lock:
-            return capi.surface_sample_mesh(
+            return _native.surface_sample_mesh(
                 self._handle, seed_size, smoothing_sweeps, initial_nodes, fixed_count
             )
 
@@ -174,7 +174,7 @@ class CPGEO:
         self, seed_size=1.0, smoothing_sweeps=10, initial_nodes=None, fixed_count=0
     ):
         with self._lock:
-            return capi.surface_sample_reference_mesh(
+            return _native.surface_sample_reference_mesh(
                 self._handle, seed_size, smoothing_sweeps, initial_nodes, fixed_count
             )
 
@@ -186,7 +186,7 @@ class CPGEO:
         matching_alpha=0.1,
     ):
         with self._lock:
-            capi.surface_reconstruct(
+            _native.surface_reconstruct(
                 self._handle,
                 seed_size,
                 smoothing_sweeps,
@@ -195,7 +195,7 @@ class CPGEO:
 
     def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None,
                  primary_direction=(1., .3535533905932738, .24743582965269675), apply=False,
-                 min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.) -> capi.SymmetryProjection:
+                 min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.) -> _native.SymmetryProjection:
         """Preview or commit the stitched control mesh of a finite symmetry group.
 
         Args:
@@ -218,7 +218,7 @@ class CPGEO:
             ValueError: The cut has no feasible manifold, normal-compatible seam.
         """
         with self._lock:
-            return capi.surface_symmetry(self._handle, generators, seed_size, fixed_control_indices,
+            return _native.surface_symmetry(self._handle, generators, seed_size, fixed_control_indices,
                                          primary_direction, apply,
                                          min_triangle_angle_degrees, max_normal_angle_degrees)
 
@@ -226,7 +226,7 @@ class CPGEO:
         from .bspline import BSplinePatches
 
         with self._lock:
-            fit = capi.surface_fit_spline_patches(
+            fit = _native.surface_fit_spline_patches(
                 self._handle, tolerance, max_spans=max_spans, target_nodes=target_nodes
             )
         return BSplinePatches(fit)

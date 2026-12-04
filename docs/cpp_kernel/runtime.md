@@ -2,7 +2,7 @@
 
 # 运行时线程配置
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/runtime.h) · [实现](../../src/cpp/src/runtime.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/runtime.h) · [实现](../../src/kernel/runtime.cpp)
 
 进程级线程上限与线程局部预算共同控制一次内核操作的并发度。
 

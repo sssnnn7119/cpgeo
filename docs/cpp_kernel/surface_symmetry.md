@@ -4,7 +4,7 @@
 
 # 对称重建
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/detail/surface_symmetry.h) · [实现](../../src/cpp/src/detail/surface_symmetry.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/detail/surface_symmetry.h) · [实现](../../src/kernel/detail/surface_symmetry.cpp)
 
 有限群确定主区域。内核复制主区域的控制点和面，在物理空间连接交口与条带，再按轨道整理固定点。
 
@@ -341,7 +341,7 @@ static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_f
 
 ### `SurfaceSymmetry::CuttingPlane`
 
-[声明](../../src/cpp/include/detail/surface_symmetry.h) · [实现](../../src/cpp/src/detail/surface_symmetry.cpp)
+[声明](../../src/include/detail/surface_symmetry.h) · [实现](../../src/kernel/detail/surface_symmetry.cpp)
 
 ```cpp
 struct CuttingPlane
@@ -367,7 +367,7 @@ struct CuttingPlane
 
 ### `SurfaceSymmetry::StitchingContext`
 
-[头文件](../../src/cpp/include/detail/surface_symmetry.h)
+[头文件](../../src/include/detail/surface_symmetry.h)
 
 ```cpp
 struct StitchingContext
@@ -398,7 +398,7 @@ struct StitchingContext
 
 ### `SurfaceSymmetry::SymmetryPatch`
 
-[头文件](../../src/cpp/include/detail/surface_symmetry.h)
+[头文件](../../src/include/detail/surface_symmetry.h)
 
 ```cpp
 struct SymmetryPatch
@@ -425,7 +425,7 @@ struct SymmetryPatch
 
 ### `SurfaceSymmetry::CutRegion`
 
-[头文件](../../src/cpp/include/detail/surface_symmetry.h)
+[头文件](../../src/include/detail/surface_symmetry.h)
 
 ```cpp
 struct CutRegion
@@ -450,7 +450,7 @@ struct CutRegion
 
 ### `SurfaceSymmetry::SeamInterface`
 
-[头文件](../../src/cpp/include/detail/surface_symmetry.h)
+[头文件](../../src/include/detail/surface_symmetry.h)
 
 ```cpp
 struct SeamInterface
@@ -479,7 +479,7 @@ struct SeamInterface
 
 ### `SurfaceSymmetry::SeamConflict`
 
-[头文件](../../src/cpp/include/detail/surface_symmetry.h)
+[头文件](../../src/include/detail/surface_symmetry.h)
 
 ```cpp
 struct SeamConflict

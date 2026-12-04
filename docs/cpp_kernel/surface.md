@@ -4,7 +4,7 @@
 
 # 曲面入口
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/cpgeo/cpgeo.h) · [实现](../../src/cpp/src/cpgeo/cpgeo.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/cpgeo/cpgeo.h) · [实现](../../src/kernel/cpgeo/cpgeo.cpp)
 
 CPGEO 持有当前几何状态，用读写锁协调批量查询、候选构建和状态提交。
 

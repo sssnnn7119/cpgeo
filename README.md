@@ -39,7 +39,7 @@ For a source checkout, `python -m pip install .` invokes CMake through `setup.py
 and installs the Python package together with the shared library. Source builds
 require a C++20 compiler; the Python build environment supplies CMake.
 Use `python -m pip install -e ".[test,step]"` for development. Editable installation
-also builds the native library into `src/python/cpgeo/bin/`.
+also builds the native library into `python/cpgeo/lib/`.
 
 Python calls the C99 interface through `ctypes`. Each wheel contains the native
 library for one OS and architecture and uses the `py3-none-<platform>` tag.
@@ -135,10 +135,11 @@ cmake --install build/native --config Release --prefix ./build/install
 | [`CMakeLists.txt`](CMakeLists.txt) | Shared-library target and standalone C SDK installation |
 | [`include/cpgeo.h`](include/cpgeo.h) | Public C99 interface, surface handles, options, and result types |
 | [`src/cpgeo.cpp`](src/cpgeo.cpp) | C99 adapter for the public header |
-| [`src/cpp/include/`](src/cpp/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |
-| [`src/cpp/include/types/`](src/cpp/include/types/) | Shared kernel types; private stage data is nested in its owning class |
-| [`src/cpp/src/`](src/cpp/src/) | C++ translation units mirroring the kernel header tree |
-| [`src/python/cpgeo/`](src/python/cpgeo/) | NumPy surface class and typed C ABI bindings |
+| [`src/include/`](src/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |
+| [`src/include/types/`](src/include/types/) | Shared kernel types; private stage data is nested in its owning class |
+| [`src/kernel/`](src/kernel/) | C++ translation units mirroring the kernel header tree |
+| [`python/cpgeo/`](python/cpgeo/) | NumPy surface class and typed C ABI bindings |
+| [`tools/generate_bindings.py`](tools/generate_bindings.py) | Regenerate the ctypes declarations from `include/cpgeo.h` ([developer instructions](docs/releasing.md#python-绑定生成)) |
 | [`tests/cpp/`](tests/cpp/) | C++ kernel tests, C99 interface tests, and geometric fixtures |
 | [`tests/python/`](tests/python/) | Python binding and STEP round-trip tests |
 | [`tests/packaging/`](tests/packaging/) | Wheel layout, native binary format, and installed-library checks |

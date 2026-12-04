@@ -19,10 +19,10 @@ test = ["pytest>=8", "scipy>=1.13"]
 
 [tool.setuptools]
 include-package-data = false
-package-dir = {"" = "src/python"}
+package-dir = {"" = "python"}
 
 [tool.setuptools.packages.find]
-where = ["src/python"]
+where = ["python"]
  
 [tool.cibuildwheel]
 build = ["cp310-*", "cp312-*", "cp314-*"]

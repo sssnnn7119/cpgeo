@@ -7,19 +7,19 @@ import sys
 import numpy
 
 import cpgeo
-from cpgeo import CPGEO, capi, set_max_threads, triangulate_reference
+from cpgeo import CPGEO, _native, set_max_threads, triangulate_reference
 
 
 def main():
     """Check package ownership, ABI compatibility and a native evaluation round trip."""
     assert not os.environ.get("CPGEO_LIBRARY"), "Wheel tests must load the packaged library"
     package_directory = Path(cpgeo.__file__).resolve().parent
-    source_directory = Path(__file__).resolve().parents[2] / "src/python"
+    source_directory = Path(__file__).resolve().parents[2] / "python"
     assert not package_directory.is_relative_to(source_directory), "Imported the source checkout"
     library_name = {"win32": "cpgeo.dll", "darwin": "libcpgeo.dylib"}.get(sys.platform, "libcpgeo.so")
-    library_path = Path(capi._native_library._name).resolve()
-    assert library_path == package_directory / "bin" / library_name, library_path
-    assert capi._native_library.cpgeo_abi_version() == 1
+    library_path = Path(_native.library._name).resolve()
+    assert library_path == package_directory / "lib" / library_name, library_path
+    assert _native.library.cpgeo_abi_version() == 1
     set_max_threads(2)
     indices = numpy.arange(48)
     heights = 1 - 2 * (indices + .5) / len(indices)

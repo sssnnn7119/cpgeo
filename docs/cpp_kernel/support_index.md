@@ -2,7 +2,7 @@
 
 # 支撑域索引
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/detail/support_index.h) · [实现](../../src/cpp/src/detail/support_index.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/detail/support_index.h) · [实现](../../src/kernel/detail/support_index.cpp)
 
 索引以单位球弦长为距离，利用八叉树定位查询点的叶块，返回支撑球覆盖该点的控制点编号。
 
@@ -174,7 +174,7 @@ SupportIndex &operator=(SupportIndex &&p_other) noexcept;
 
 ### `SupportIndex::SupportIndexImpl`
 
-[头文件](../../src/cpp/include/detail/support_index.h)
+[头文件](../../src/include/detail/support_index.h)
 
 ```cpp
 struct SupportIndexImpl
@@ -202,7 +202,7 @@ struct SupportIndexImpl
 
 ### `SupportIndex::SupportCell`
 
-[头文件](../../src/cpp/include/detail/support_index.h)
+[头文件](../../src/include/detail/support_index.h)
 
 ```cpp
 struct SupportCell

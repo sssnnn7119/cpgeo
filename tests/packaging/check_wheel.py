@@ -25,13 +25,16 @@ def check_wheel(path):
     else:
         filename, signatures = "libcpgeo.so", (b"\x7fELF",)
     with ZipFile(path) as archive:
-        assert "cpgeo/cpgeomodel.py" not in archive.namelist(), "Legacy module in wheel staging"
+        members = set(archive.namelist())
+        assert {"cpgeo/_bindings.py", "cpgeo/_native.py"} <= members, "Missing ctypes bindings"
+        assert members.isdisjoint({"cpgeo/cpgeomodel.py", "cpgeo/capi.py"}), "Legacy module in wheel staging"
         metadata_path = next(name for name in archive.namelist() if name.endswith(".dist-info/WHEEL"))
         metadata = Parser().parsestr(archive.read(metadata_path).decode())
         assert metadata["Root-Is-Purelib"] == "false"
-        native_files = {name for name in archive.namelist() if name.startswith("cpgeo/bin/") and name.endswith((".so", ".dll", ".dylib"))}
-        assert native_files == {"cpgeo/bin/" + filename}, native_files
-        assert archive.read("cpgeo/bin/" + filename).startswith(signatures)
+        library_names = {"libcpgeo.so", "libcpgeo.dylib", "cpgeo.dll"}
+        native_files = {name for name in members if name.rsplit("/", 1)[-1] in library_names}
+        assert native_files == {"cpgeo/lib/" + filename}, native_files
+        assert archive.read("cpgeo/lib/" + filename).startswith(signatures)
     print(f"Wheel OK: {path.name}")
 
 

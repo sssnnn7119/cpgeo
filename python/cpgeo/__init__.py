@@ -1,7 +1,7 @@
 """Control-point geometry for closed surfaces."""
 
 from .surface import CPGEO
-from .capi import (
+from ._native import (
     BasisValue,
     SurfaceSnapshot,
     get_max_threads,

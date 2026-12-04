@@ -111,6 +111,6 @@ class PlatformWheel(bdist_wheel):
 
 
 setup(
-    ext_modules=[Extension("cpgeo.bin._native", sources=[], language="c++")],
+    ext_modules=[Extension("cpgeo.lib.cpgeo", sources=[], language="c++")],
     cmdclass={"build_py": PythonBuild, "build_ext": CMakeBuild, "bdist_wheel": PlatformWheel},
 )

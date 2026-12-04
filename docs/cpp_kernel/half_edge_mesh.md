@@ -2,7 +2,7 @@
 
 # 半边拓扑
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/half_edge_mesh.h) · [实现](../../src/cpp/src/half_edge_mesh.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/half_edge_mesh.h) · [实现](../../src/kernel/half_edge_mesh.cpp)
 
 三角面绕序确定半边方向。对偶表描述面间邻接，顶点入口表支持一环遍历和边界环提取。
 

@@ -2,7 +2,7 @@
 
 # 三角剖分与翻边
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/triangulation.h) · [实现](../../src/cpp/src/utils/triangulation.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/triangulation.h) · [实现](../../src/kernel/utils/triangulation.cpp)
 
 平面点和参考球点生成有向三角网格。已有连接通过局部翻边降低物理空间中的几何代价。
 
@@ -110,4 +110,4 @@ void optimize_edge_flips(std::span<const Point3> p_vertices,
 | `p_mesh` | 输入输出 | `TriangleMesh &` | 参与重排的物理网格或参考网格。 |
 | `p_first_vertices` | 输入 | `std::span<const Index>` | 按目标顺序给出的互异原编号。重建传入固定种子，对称传入主区固定点对应的完整轨道。 |
 
-**返回值**　`std::vector<Index>`，按旧编号查询新编号。重复或越界的输入编号触发 `std::invalid_argument`。[声明](../../src/cpp/include/utils/triangulation.h)
+**返回值**　`std::vector<Index>`，按旧编号查询新编号。重复或越界的输入编号触发 `std::invalid_argument`。[声明](../../src/include/utils/triangulation.h)
