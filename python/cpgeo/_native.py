@@ -86,6 +86,16 @@ class SurfaceSnapshot(NamedTuple):
     max_normal_angle_degrees: float
 
 
+def surface_export_html(handle: Handle) -> bytes:
+    """Copy a standalone UTF-8 viewer and release its native document."""
+    result = Pointer(abi.cpgeo_html)()
+    library.cpgeo_surface_export_html(handle, ctypes.byref(result))
+    try:
+        return ctypes.string_at(result.contents.m_data, result.contents.m_size)
+    finally:
+        library.cpgeo_html_destroy(result)
+
+
 def _check_status(status, function, arguments):
     """Translate a cpgeo_status returned by a declared C function."""
     if status:

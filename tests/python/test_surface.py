@@ -1,5 +1,7 @@
 """Exercise ownership, topology updates, and STEP export through the installed Python interface."""
 
+import json
+import re
 from io import BytesIO
 
 import numpy
@@ -63,6 +65,29 @@ def test_evaluation_and_snapshot(model):
     with pytest.raises(ValueError):
         model.evaluate_uv(uv_points)
     assert basis.second.shape == (len(basis.value), 2, 2)
+
+
+def test_export_html(model, tmp_path):
+    """Match both viewer geometries and every selectable index to the native state."""
+    path = tmp_path / "曲面.html"
+    assert model.export_html(path) == path
+    html = path.read_text(encoding="utf-8")
+    match = re.search(
+        r'<script id="geometry" type="application/json">(.+?)</script>', html
+    )
+    assert match
+    data = json.loads(match[1])
+    state = model.snapshot()
+    numpy.testing.assert_array_equal(data["reference"], state.reference_nodes)
+    numpy.testing.assert_array_equal(data["controls"], state.control_points)
+    numpy.testing.assert_array_equal(data["faces"], state.triangles)
+    numpy.testing.assert_allclose(
+        data["mapped"], model.evaluate_reference(state.reference_nodes)
+    )
+    model.close()
+    with pytest.raises(ValueError):
+        model.export_html(path)
+    assert path.read_text(encoding="utf-8") == html
 
 
 def test_save_load_npz(model, tmp_path):

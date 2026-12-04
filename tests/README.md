@@ -60,7 +60,7 @@ python -m pytest -q tests/python
 | workspace 内腔上端盖 | 检查镜面接缝两侧相邻三角形的法向，防止上沿翻折。 |
 | 24 重组合对称 | 使用归档中的生成元，检查固定点数量和坐标。 |
 
-[`data/reference_parameterization/`](python/data/reference_parameterization/) 的 3 份弯曲模型（稀疏内腔、内腔、外壁）及 workspace3T 第 21 步重建后的中间气腔共用参考球参数化测试。每份都用原始和反向面绕序检查球面覆盖、三角形质量、基函数支撑及曲率。
+[`data/reference_parameterization/`](python/data/reference_parameterization/) 的 3 份弯曲模型（稀疏内腔、内腔、外壁）及 workspace3T 第 21 步重建后的中间气腔共用参考球参数化测试。每份都用原始和反向面绕序检查球面覆盖、三角形质量、基函数支撑及曲率。同组的 [workspace3T 第 45 步中间气腔](python/data/reference_parameterization/workspace3t_step45_middle_cavity.npz) 保存失效前的原始检查点。测试加载已存参考节点，以间距 1、4 轮平滑及匹配系数 0.1 重建，检查最大球面三角形面积，并逐面复算 MorphOpt 四等分后的 12 个曲率积分点。
 
 在仓库根目录按组运行：
 

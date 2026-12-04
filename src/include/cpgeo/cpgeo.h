@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <shared_mutex>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace cpgeo
@@ -65,6 +66,9 @@ namespace cpgeo
         ///
         /// @return An independent copy of the geometry, options, and symmetry correspondence.
         [[nodiscard]] SurfaceSnapshot snapshot() const;
+
+        /// Builds a standalone UTF-8 viewer from a single locked surface state.
+        [[nodiscard]] std::string export_html() const;
 
         /// Replaces the physical positions in control-point order. Requires the current point
         /// count and preserves the reference domain.

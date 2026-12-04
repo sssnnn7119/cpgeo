@@ -1,9 +1,14 @@
 #include "cpgeo/cpgeo.h"
+#include "surface_viewer.h"
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
 #include <mutex>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -34,6 +39,39 @@ namespace cpgeo
     {
         const std::shared_lock lock(m_state_mutex);
         return m_state.m_geometry;
+    }
+
+    std::string CPGEO::export_html() const
+    {
+        const std::shared_lock lock(m_state_mutex);
+        const auto &geometry = m_state.m_geometry;
+        const auto mapped = m_mapper.evaluate_reference(m_state, geometry.m_reference_nodes, EvaluationOrder::position);
+        std::ostringstream html;
+        html.imbue(std::locale::classic());
+        html << std::setprecision(std::numeric_limits<double>::max_digits10);
+        const auto write_rows = [&](const auto &p_rows) {
+            html << '[';
+            for (std::size_t row = 0; row < p_rows.size(); ++row)
+            {
+                const auto &values = p_rows[row];
+                if (row) html << ',';
+                html << '[' << values[0] << ',' << values[1] << ',' << values[2] << ']';
+            }
+            html << ']';
+        };
+        constexpr std::string_view marker = "%GEOMETRY%";
+        constexpr auto offset = detail::surface_viewer.find(marker);
+        static_assert(offset != std::string_view::npos);
+        html << detail::surface_viewer.substr(0, offset) << R"({"reference":)";
+        write_rows(geometry.m_reference_nodes);
+        html << R"(,"controls":)";
+        write_rows(geometry.m_control_mesh.m_vertices);
+        html << R"(,"mapped":)";
+        write_rows(mapped.m_positions);
+        html << R"(,"faces":)";
+        write_rows(geometry.m_control_mesh.m_topology.triangles());
+        html << '}' << detail::surface_viewer.substr(offset + marker.size());
+        return std::move(html).str();
     }
 
     void CPGEO::set_control_points(const std::span<const Point3> p_controls, const bool p_force)

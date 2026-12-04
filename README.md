@@ -53,10 +53,14 @@ from cpgeo import CPGEO, set_max_threads
 
 set_max_threads(4)
 with CPGEO.load("surface.npz") as surface:
+    surface.export_html("surface.html")
     vertices, faces = surface.sample_mesh(seed_size=1.0, smoothing_sweeps=2)
     fit = surface.fit_spline_patches(tolerance=0.01, target_nodes=64)
     fit.write_step("surface.stp")
 ```
+
+Open `surface.html` locally to inspect the reference sphere and physical surface.
+Click a point in either view to highlight its matching index and read its coordinates.
 
 `surface.save("surface.npz")` writes a compressed archive containing
 `control_points`, `cp_faces`, and `knot_influence_num`. `CPGEO.save` and

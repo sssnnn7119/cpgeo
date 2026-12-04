@@ -136,6 +136,14 @@ struct_cpgeo_snapshot._fields_ = [
 cpgeo_snapshot = struct_cpgeo_snapshot
 
 
+class struct_cpgeo_html(Structure):
+    pass
+
+
+struct_cpgeo_html._fields_ = [("m_size", c_size_t), ("m_data", POINTER(None))]
+cpgeo_html = struct_cpgeo_html
+
+
 class struct_cpgeo_evaluation_result(Structure):
     pass
 
@@ -235,6 +243,7 @@ cpgeo_reconstruction_options = struct_cpgeo_reconstruction_options
 cpgeo_fit_options = struct_cpgeo_fit_options
 cpgeo_mesh = struct_cpgeo_mesh
 cpgeo_snapshot = struct_cpgeo_snapshot
+cpgeo_html = struct_cpgeo_html
 cpgeo_evaluation_result = struct_cpgeo_evaluation_result
 cpgeo_basis_value = struct_cpgeo_basis_value
 cpgeo_symmetric_mesh = struct_cpgeo_symmetric_mesh
@@ -278,6 +287,14 @@ def bind(library, check_status):
     library.cpgeo_snapshot_create.errcheck = check_status
     library.cpgeo_snapshot_destroy.argtypes = [POINTER(cpgeo_snapshot)]
     library.cpgeo_snapshot_destroy.restype = None
+    library.cpgeo_surface_export_html.argtypes = [
+        POINTER(cpgeo_surface),
+        POINTER(POINTER(cpgeo_html)),
+    ]
+    library.cpgeo_surface_export_html.restype = cpgeo_status
+    library.cpgeo_surface_export_html.errcheck = check_status
+    library.cpgeo_html_destroy.argtypes = [POINTER(cpgeo_html)]
+    library.cpgeo_html_destroy.restype = None
     library.cpgeo_surface_fixed_control_indices.argtypes = [
         POINTER(cpgeo_surface),
         POINTER(c_int32),

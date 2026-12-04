@@ -56,6 +56,24 @@ class CPGEO:
         with self._lock:
             return _native.snapshot_create(self._handle)
 
+    def export_html(self, path: str | PathLike[str]) -> Path:
+        """Write a standalone interactive reference-sphere and surface viewer.
+
+        Args:
+            path: Destination HTML file in an existing directory.
+
+        Returns:
+            The written path. Both views use the current zero-based control indices.
+        """
+        path = Path(path)
+        with self._lock:
+            document = _native.surface_export_html(self._handle)
+        with TemporaryDirectory(dir=path.parent) as directory:
+            temporary = Path(directory) / "surface.html"
+            temporary.write_bytes(document)
+            temporary.replace(path)
+        return path
+
     def save(self, file: str | PathLike[str] | BinaryIO) -> None:
         """Save the mesh, construction constraints and current symmetry orbits in an NPZ archive.
 

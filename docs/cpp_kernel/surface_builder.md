@@ -18,7 +18,15 @@ $$
 |N(i)|u_i-\sum_{j\in N(i)\cap F}u_j=\sum_{j\in N(i)\cap B}u_j .
 $$
 
-$F$ 和 $B$ 分别是自由点和固定点集合。矩阵对角元取度数，自由邻点的系数取 $-1$。边界邻点的坐标进入右端项。两个参数分量共用同一稀疏矩阵，分别求解。首张图的内部锚点经单位球转入对侧平面图。形成完整球面后，沿三个坐标轴的正反方向顺序求解平面边弹簧。
+$F$ 和 $B$ 分别是自由点和固定点集合。矩阵对角元取度数，自由邻点的系数取 $-1$。边界邻点的坐标进入右端项。两个参数分量共用同一稀疏矩阵，分别求解。首张图的内部锚点经单位球转入对侧平面图。形成完整球面后，每轮依次处理 $Z^+, Z^-, X^+, X^-, Y^+, Y^-$。以 $Z^+$ 为例，投影极点为南极，平面原点对应北极。按各点到平面原点的距离升序选取前 $\lfloor 0.6N\rfloor$ 个点作为自由点，同距离按控制点索引排序。其余点在弹簧求解阶段提供固定边界值。
+
+令 $R$ 为本次自由点**求解后**的最大平面半径。内核采用赤道半径为 2 的球极投影，平面半径 $r$ 对应的球冠占全球面积的比例为
+
+$$
+f(r)=\frac{r^2}{4+r^2}.
+$$
+
+取 $f=0.6$，相应的目标半径为 $r_*=2\sqrt{f/(1-f)}=\sqrt{6}$。全部有限投影坐标乘以 $r_*/R$ 后映回单位球，投影极点保持原位。此时原点到最远自由点的圆盘对应面积为 $0.6\times4\pi$ 的球冠。各方向均以此次更新的球面重新选点。
 
 构建器根据物理控制网格的顶点和三角面连接关系计算参考球节点、校正绕序并建立支撑邻域，生成 [`detail::SurfaceState`](types.md#type-detail-surfacestate)。
 
@@ -51,8 +59,12 @@ class SurfaceBuilder
         std::vector<Point2> p_initial_uv);
     [[nodiscard]] static std::optional<std::vector<Point3>> orient_reference_mesh(
         std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology, bool p_allow_reflection = true);
+    [[nodiscard]] static bool relax_spherical_cap(std::vector<Point3> &p_nodes, const HalfEdgeMesh &p_topology,
+                                                  const SphereFrame &p_frame);
     [[nodiscard]] static std::vector<Point3> relax_axial_charts(std::vector<Point2> p_uv,
                                                                      const HalfEdgeMesh &p_topology);
+    [[nodiscard]] static std::vector<Point3> balance_hemispheres(std::vector<Point3> p_nodes,
+                                                                 const HalfEdgeMesh &p_topology);
     [[nodiscard]] static std::vector<double> compute_support_thresholds(std::span<const Point3> p_knots,
                                                                         std::size_t p_influence_count);
 };
@@ -108,6 +120,7 @@ class SurfaceBuilder
 | [`solve_chart_springs`](#fn-cpgeo-detail-surfacebuilder-solve-chart-springs) | 私有（`private`），静态（`static`） | 固定边界，求解自由顶点的平面弹簧平衡坐标。 |
 | [`orient_reference_mesh`](#fn-cpgeo-detail-surfacebuilder-orient-reference-mesh) | 私有（`private`），静态（`static`） | 检查单次球面覆盖，协调参考域定向与物理绕序。 |
 | [`relax_axial_charts`](#fn-cpgeo-detail-surfacebuilder-relax-axial-charts) | 私有（`private`），静态（`static`） | 沿三个坐标轴顺序求解六张重叠调和参数图。 |
+| [`balance_hemispheres`](#fn-cpgeo-detail-surfacebuilder-balance-hemispheres) | 私有（`private`），静态（`static`） | 按三个坐标平面均衡两侧控制点数。 |
 | [`compute_support_thresholds`](#fn-cpgeo-detail-surfacebuilder-compute-support-thresholds) | 私有（`private`），静态（`static`） | 以第 k 个最近邻确定每个控制节点的支撑半径。 |
 
 ### 网格校验与参考节点初始化
@@ -288,7 +301,7 @@ static void validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_infl
                                                                const HalfEdgeMesh &p_topology);
 ```
 
-**功能**　首轮接收第二张 Z 图的解，依次求解 X、Y 两轴的四张图。后续各轮求解六张图。每次换轴采用循环置换 $(x,y,z)\mapsto(y,z,x)$，对侧投影通过局部 Z 坐标反射实现。
+**功能**　从第二张 Z 图的解恢复初始球面，每轮依次建立六个轴向坐标架，通过 `relax_spherical_cap` 求解自由点并缩放整张图。每轮检查球面绕序与总立体角，最多执行四轮，相邻轮次顶点坐标的最大分量变化小于 $10^{-8}$ 时结束。
 
 **所属类**　`cpgeo::detail::SurfaceBuilder`。
 
@@ -299,17 +312,29 @@ static void validate_control_mesh(const TriangleMesh &p_mesh, std::size_t p_infl
 | `p_uv` | 输入 | `std::vector<Point2>` | 首轮第二张 Z 图的平面节点坐标。 |
 | `p_topology` | 输入 | `const HalfEdgeMesh &` | 原控制网格的有向半边连接。 |
 
-**单图求解**　设当前投影点为 $u_i$，半径 $r_i=\|u_i\|$，节点数为 $N$。将半径从小到大排序，下标从零起算，取 $r_*=r_{(\lfloor 0.9N\rfloor)}$。自由集为 $F=\{i:r_i<r_*\}$，其余点固定。以网格无向边集 $\mathcal E$ 定义平面能量
+**单图求解**　`relax_spherical_cap` 在当前自由集上最小化平面边弹簧能量
 
 $$
 E(u)=\tfrac12\sum_{(i,j)\in\mathcal E}\|u_i-u_j\|^2 .
 $$
 
-两个平面坐标分量共用图拉普拉斯矩阵。解出自由顶点后，按首个三角面的平面绕序统一图的方向，经球极逆投影转入下一张图。投影极点的平面坐标按原初始化器的约定取零。
+两个平面坐标分量共用图拉普拉斯矩阵。求解后测量自由集的外半径，按球冠面积公式整体缩放，再通过本图的局部坐标架映回单位球。恰处于投影极点的节点在缩放中保持球面位置。若该点直接参与自由点的弹簧边界，当前扫描终止并返回上一完整有效轮次。
 
 **多轮迭代**　最多执行四个完整轮次。相邻两轮的球面节点最大坐标变化量小于 $10^{-8}$ 时结束。某轮失去统一定向或单覆盖时，返回上一轮通过检查的节点。
 
 **返回值**　`std::vector<Point3>`。按原控制点索引排列的参考球节点。
+
+<a id="fn-cpgeo-detail-surfacebuilder-balance-hemispheres"></a>
+
+#### `balance_hemispheres`
+
+**最终半球点数均衡**　初次生成参考节点后，依次沿 $X,Y,Z$ 轴按过原点的平面统计两侧点数，平面上的点各计半个。正半球点数占比落在 $[0.45,0.55]$ 内时沿用该轴分布。超出范围时，取节点在当前轴上的坐标中位数 $m$，偶数个节点取中间两值的平均。对轴方向 $e$，将单位球节点写成 $x=he+v$，其中 $v\perp e$。沿轴的球极投影缩放等价于
+
+$$
+x'=\frac{(h-m)e+\sqrt{1-m^2}\,v}{\left\|(h-m)e+\sqrt{1-m^2}\,v\right\|}.
+$$
+
+中位纬线映到赤道。其余两个轴向分量乘以正数，原有半球归属保持。逐轴校验球面三角形定向及单覆盖，校验通过后采用该轴修正。此步骤只作用于新生成的参数化，存档中的参考节点按保存坐标恢复。
 
 <a id="fn-cpgeo-detail-surfacebuilder-compute-support-thresholds"></a>
 

@@ -189,6 +189,20 @@ extern "C"
     /// @param[in] p_snapshot Snapshot returned by cpgeo_snapshot_create or NULL.
     CPGEO_API void cpgeo_snapshot_destroy(const cpgeo_snapshot *p_snapshot);
 
+    typedef struct cpgeo_html
+    {
+        size_t m_size;      ///< UTF-8 document size in bytes.
+        const void *m_data; ///< Library-owned bytes of the standalone HTML document.
+    } cpgeo_html;
+
+    /// Captures the reference knots, controls and mapped surface in an interactive HTML document.
+    /// @param[in] p_surface Required surface to inspect.
+    /// @param[out] p_out_html Receives an independent document. Release it with cpgeo_html_destroy.
+    CPGEO_API cpgeo_status cpgeo_surface_export_html(const cpgeo_surface *p_surface, const cpgeo_html **p_out_html);
+
+    /// Releases an exported document and its byte storage.
+    CPGEO_API void cpgeo_html_destroy(const cpgeo_html *p_html);
+
     /// Reads the current fixed indices. A NULL buffer queries the required count.
     /// With insufficient capacity, reports the required count and returns INVALID_ARGUMENT.
     CPGEO_API cpgeo_status cpgeo_surface_fixed_control_indices(const cpgeo_surface *p_surface,

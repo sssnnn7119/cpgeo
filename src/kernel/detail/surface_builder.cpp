@@ -4,17 +4,36 @@
 #include "utils/sphere_frame.h"
 #include "types/numerical_error.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <future>
 #include <functional>
 #include <numeric>
 #include <queue>
+#include <utility>
 
 namespace cpgeo::detail
 {
     namespace
     {
+        constexpr double cap_fraction = 0.6;
+        constexpr auto axial_frames = [] {
+            std::array<SphereFrame, 6> frames{};
+            std::size_t index = 0;
+            for (const int axis : {2, 0, 1})
+                for (const int side : {1, -1})
+                {
+                    SphereFrame frame{{}, {}, {}};
+                    frame.m_tangent[(axis + 1) % 3] = 1.;
+                    frame.m_bitangent[(axis + 2) % 3] = -side;
+                    frame.m_pole[axis] = -side;
+                    frames[index++] = frame;
+                }
+            return frames;
+        }();
+
         /// Returns graph distances from a seed, with -1 for unreachable vertices.
         /// @param[in] p_topology Closed mesh with used vertices.
         /// @param[in] p_seed Source vertex.
@@ -216,48 +235,77 @@ namespace cpgeo::detail
         return relax_axial_charts(std::move(uv), p_topology);
     }
 
+    bool SurfaceBuilder::relax_spherical_cap(std::vector<Point3> &p_nodes, const HalfEdgeMesh &p_topology,
+                                             const SphereFrame &p_frame)
+    {
+        const auto count = p_nodes.size();
+        const auto free_count = static_cast<std::size_t>(cap_fraction * count);
+        const double target_radius = 2. * std::sqrt(cap_fraction / (1. - cap_fraction));
+
+        // Rank by projected radius and resolve equal radii by control index.
+        std::vector<Point2> uv(count);
+        std::vector<std::pair<double, Index>> order(count);
+        for (std::size_t vertex = 0; vertex < count; ++vertex)
+        {
+            double radius = std::numeric_limits<double>::infinity();
+            if (p_nodes[vertex] != p_frame.m_pole)
+            {
+                uv[vertex] = utils::project_to_chart(p_nodes[vertex], p_frame);
+                radius = std::hypot(uv[vertex][0], uv[vertex][1]);
+            }
+            order[vertex] = {radius, static_cast<Index>(vertex)};
+        }
+        std::nth_element(order.begin(), order.begin() + free_count, order.end());
+        const auto active = std::span(order).first(free_count);
+        std::vector<std::uint8_t> free(count);
+        for (const auto &entry : active)
+            free[entry.second] = 1;
+
+        // An exact projection pole stays fixed at infinity through the dilation.
+        for (std::size_t vertex = 0; vertex < count; ++vertex)
+            if (p_nodes[vertex] == p_frame.m_pole)
+            {
+                bool bounds_active_patch = false;
+                p_topology.visit_closed_fan(static_cast<Index>(vertex), [&](Index p_edge) {
+                    bounds_active_patch |= free[p_topology.origin(HalfEdgeMesh::next(p_edge))] != 0;
+                });
+                if (bounds_active_patch) return false;
+            }
+        uv = solve_chart_springs(p_topology, free, std::move(uv));
+
+        // Fit the solved patch's outer radius to a spherical cap of area 4*pi*cap_fraction.
+        double outer_radius = 0.;
+        for (const auto &entry : active)
+        {
+            const auto &point = uv[entry.second];
+            outer_radius = std::max(outer_radius, std::hypot(point[0], point[1]));
+        }
+        if (!(outer_radius > 0.) || !std::isfinite(outer_radius)) return false;
+        const double scale = target_radius / outer_radius;
+        for (std::size_t vertex = 0; vertex < count; ++vertex)
+            if (p_nodes[vertex] != p_frame.m_pole)
+                p_nodes[vertex] = utils::lift_from_chart({uv[vertex][0] * scale, uv[vertex][1] * scale}, p_frame);
+        return true;
+    }
+
     std::vector<Point3> SurfaceBuilder::relax_axial_charts(std::vector<Point2> p_uv,
                                                             const HalfEdgeMesh &p_topology)
     {
         const auto count = p_uv.size();
-        std::vector<double> radii(count);
-        std::vector<std::uint8_t> free(count);
-        std::vector<Point3> previous;
+        std::vector<Point3> nodes(count), previous;
+        for (std::size_t vertex = 0; vertex < count; ++vertex)
+            nodes[vertex] = utils::lift_from_chart(p_uv[vertex], {});
+
         for (std::size_t round = 0; round < 4; ++round)
         {
-            // Sweep Z+, Z-, X+, X-, Y+, Y-. The initial disk solves supply the first pair.
-            for (int pass = round == 0 ? 2 : 0; pass < 6; ++pass)
+            bool completed = true;
+            for (const auto &frame : axial_frames)
             {
-                // The initial Z- chart is already expressed in the first X chart's axis convention.
-                const bool reflect_z = round != 0 || pass != 2;
-                const bool cycle_axes = pass % 2 == 0;
-                for (std::size_t i = 0; i < count; ++i)
-                {
-                    auto point = utils::lift_from_chart(p_uv[i], {});
-                    if (reflect_z)
-                        point[2] = -point[2];
-                    if (cycle_axes)
-                        point = {point[1], point[2], point[0]};
-                    p_uv[i] = point[2] == 1. ? Point2{} : utils::project_to_chart(point, {});
-                    radii[i] = std::hypot(p_uv[i][0], p_uv[i][1]);
-                }
-                const auto cutoff = radii.begin() + static_cast<std::size_t>(.9 * count);
-                std::nth_element(radii.begin(), cutoff, radii.end());
-                for (std::size_t i = 0; i < count; ++i)
-                    free[i] = std::hypot(p_uv[i][0], p_uv[i][1]) < *cutoff;
-                if (std::count(free.begin(), free.end(), 0) < 3)
-                    return previous;
-                p_uv = orient_chart(solve_chart_springs(p_topology, free, std::move(p_uv)),
-                                    p_topology.triangles().front());
+                completed = relax_spherical_cap(nodes, p_topology, frame);
+                if (!completed) break;
             }
-
-            std::vector<Point3> nodes(count);
-            for (std::size_t i = 0; i < count; ++i)
-            {
-                const auto point = utils::lift_from_chart(p_uv[i], {});
-                nodes[i] = {point[1], point[2], point[0]};
-            }
-            auto oriented = orient_reference_mesh(std::move(nodes), p_topology);
+            if (!completed) break;
+            auto oriented = orient_reference_mesh(nodes, p_topology);
             if (!oriented)
                 break;
             double change = 0.;
@@ -270,6 +318,45 @@ namespace cpgeo::detail
                 break;
         }
         return previous;
+    }
+
+    std::vector<Point3> SurfaceBuilder::balance_hemispheres(std::vector<Point3> p_nodes, const HalfEdgeMesh &p_topology)
+    {
+        std::vector<double> heights(p_nodes.size());
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            // Equatorial knots contribute equally to both hemispheres.
+            std::ptrdiff_t excess = 0;
+            for (std::size_t vertex = 0; vertex < p_nodes.size(); ++vertex)
+            {
+                const double height = p_nodes[vertex][axis];
+                heights[vertex] = height;
+                excess += (height > 0.) - (height < 0.);
+            }
+            if (std::abs(excess) <= static_cast<std::ptrdiff_t>(heights.size() / 10)) continue;
+
+            const auto middle = heights.begin() + heights.size() / 2;
+            std::nth_element(heights.begin(), middle, heights.end());
+            const double median = heights.size() % 2 ? *middle :
+                std::midpoint(*std::max_element(heights.begin(), middle), *middle);
+            if (std::abs(median) >= 1.) continue;
+
+            // An axial stereographic dilation sends the median latitude to the equator.
+            // Positive transverse scaling preserves membership on the other two axes.
+            const double transverse_scale = std::sqrt((1. - median) * (1. + median));
+            auto candidate = p_nodes;
+            for (auto &point : candidate)
+            {
+                for (int component = 0; component < 3; ++component)
+                    point[component] = component == axis ? point[component] - median :
+                                                           point[component] * transverse_scale;
+                const double norm = std::hypot(point[0], point[1], point[2]);
+                for (auto &component : point) component /= norm;
+            }
+            if (auto oriented = orient_reference_mesh(std::move(candidate), p_topology, false))
+                p_nodes = std::move(*oriented);
+        }
+        return p_nodes;
     }
 
     std::vector<Point3> SurfaceBuilder::embed_polar_disk(const HalfEdgeMesh &p_topology)
@@ -370,7 +457,7 @@ namespace cpgeo::detail
                 {
                     auto nodes = embed_overlapping_charts(*cut, p_topology);
                     if (!nodes.empty())
-                        return nodes;
+                        return balance_hemispheres(std::move(nodes), p_topology);
                 }
                 catch (const NumericalError &)
                 {
@@ -379,7 +466,7 @@ namespace cpgeo::detail
             }
         }
         if (auto mesh = orient_reference_mesh(embed_polar_disk(p_topology), p_topology))
-            return std::move(*mesh);
+            return balance_hemispheres(std::move(*mesh), p_topology);
         throw NumericalError("Reference knots do not cover the unit sphere exactly once");
     }
 

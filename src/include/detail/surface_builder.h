@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../types/surface_state.h"
+#include "../types/sphere_frame.h"
 #include "../half_edge_mesh.h"
 #include "../types/coordinates.h"
 #include "../types/surface_options.h"
@@ -93,12 +94,24 @@ namespace cpgeo::detail
         [[nodiscard]] static std::optional<std::vector<Point3>> orient_reference_mesh(
             std::vector<Point3> p_knots, const HalfEdgeMesh &p_topology, bool p_allow_reflection = true);
 
-        /// Completes the first axial sweep and iterates the six signed projection charts.
+        /// Solves the innermost 60% of a chart and dilates its enclosing disk to 60% spherical area.
+        /// @param[in,out] p_nodes Unit-sphere knots in control order.
+        /// @param[in] p_topology Spring connectivity.
+        /// @param[in] p_frame Chart axes and stereographic projection pole.
+        /// @return True after publishing the lifted chart.
+        [[nodiscard]] static bool relax_spherical_cap(std::vector<Point3> &p_nodes, const HalfEdgeMesh &p_topology,
+                                                      const SphereFrame &p_frame);
+
+        /// Sweeps the six signed charts of the initial two-disk embedding.
         /// @param[in] p_uv Coordinates of the second Z chart after the disk solves.
         /// @param[in] p_topology Original control connectivity.
         /// @return Oriented reference nodes in control-point order.
         [[nodiscard]] static std::vector<Point3> relax_axial_charts(std::vector<Point2> p_uv,
                                                                     const HalfEdgeMesh &p_topology);
+
+        /// Centers the median latitude of each axis with a hemisphere outside the 45–55% count band.
+        [[nodiscard]] static std::vector<Point3> balance_hemispheres(std::vector<Point3> p_nodes,
+                                                                     const HalfEdgeMesh &p_topology);
 
         /// Computes support radii from neighboring knots.
         ///
