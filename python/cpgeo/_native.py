@@ -4,18 +4,24 @@ import ctypes
 import operator
 import os
 import sys
-from typing import NamedTuple
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy
+from numpy.typing import ArrayLike
 
 from . import _bindings as abi
 
 Pointer = ctypes.POINTER
 Size, Int, Double = ctypes.c_size_t, ctypes.c_int32, ctypes.c_double
 Doubles, Indices = Pointer(Double), Pointer(Int)
-Handle = Pointer(abi.cpgeo_surface)
-FitHandle = Pointer(abi.cpgeo_spline_fit)
+# POINTER() creates the runtime class. The type checker uses its generic pointer type.
+if TYPE_CHECKING:
+    Handle = ctypes._Pointer[abi.struct_cpgeo_surface]
+    FitHandle = ctypes._Pointer[abi.struct_cpgeo_spline_fit]
+else:
+    Handle = Pointer(abi.cpgeo_surface)
+    FitHandle = Pointer(abi.cpgeo_spline_fit)
 EvaluationArrays = numpy.ndarray | tuple[numpy.ndarray, ...]
 
 
@@ -118,11 +124,15 @@ def array(value, width=None, integer=False):
         raise ValueError("Indices must fit nonnegative int32")
     if width is not None and (values.ndim != 2 or values.shape[1] != width):
         raise ValueError(f"Expected an (N,{width}) array")
-    return numpy.ascontiguousarray(values, dtype=numpy.int32 if integer else numpy.float64)
+    return numpy.ascontiguousarray(
+        values, dtype=numpy.int32 if integer else numpy.float64
+    )
 
 
 def array_data_pointer(array_buffer):
-    return array_buffer.ctypes.data_as(Indices if array_buffer.dtype == numpy.int32 else Doubles)
+    return array_buffer.ctypes.data_as(
+        Indices if array_buffer.dtype == numpy.int32 else Doubles
+    )
 
 
 def copy(pointer, shape):
@@ -136,7 +146,9 @@ def _borrow_mesh(vertices, triangles):
     """Keep contiguous mesh arrays alive as long as the C mesh view is borrowed."""
     points = array(vertices, 3)
     faces = array(triangles, 3, integer=True)
-    mesh = abi.cpgeo_mesh(len(points), array_data_pointer(points), len(faces), array_data_pointer(faces))
+    mesh = abi.cpgeo_mesh(
+        len(points), array_data_pointer(points), len(faces), array_data_pointer(faces)
+    )
     mesh._buffers = (points, faces)
     return mesh
 
@@ -148,8 +160,11 @@ def unpack_mesh(mesh):
 
 
 def unpack_map(mapping):
-    return (copy(mapping.m_relations, (mapping.m_relation_count, 3)),
-            copy(mapping.m_transforms, (mapping.m_transform_count, 4, 4)), mapping.m_fixed_count)
+    return (
+        copy(mapping.m_relations, (mapping.m_relation_count, 3)),
+        copy(mapping.m_transforms, (mapping.m_transform_count, 4, 4)),
+        mapping.m_fixed_count,
+    )
 
 
 def _order(order):
@@ -171,12 +186,23 @@ def get_max_threads() -> int:
 
 
 def surface_create(
-    control_points, triangles, influence_count, generators, spacing, fixed_indices, primary_direction,
-    min_angle, max_angle, restored=None, reference_nodes=None,
+    control_points,
+    triangles,
+    influence_count,
+    generators,
+    spacing,
+    fixed_indices,
+    primary_direction,
+    min_angle,
+    max_angle,
+    restored=None,
+    reference_nodes=None,
 ) -> Handle:
     """Create a surface from physical control points and their oriented triangles."""
     mesh = _borrow_mesh(control_points, triangles)
-    group = group_options(generators, spacing, fixed_indices, primary_direction, min_angle, max_angle)
+    group = group_options(
+        generators, spacing, fixed_indices, primary_direction, min_angle, max_angle
+    )
     options = abi.cpgeo_surface_options(size(influence_count), ctypes.pointer(group))
     if restored is not None:
         relations, transforms = restored
@@ -185,19 +211,28 @@ def surface_create(
         if transforms.ndim != 3 or transforms.shape[1:] != (4, 4):
             raise ValueError("Expected homogeneous checkpoint transforms")
         mapping = abi.cpgeo_symmetry_map(
-            len(relations), array_data_pointer(relations), len(transforms),
-            array_data_pointer(transforms), group.m_fixed_count,
+            len(relations),
+            array_data_pointer(relations),
+            len(transforms),
+            array_data_pointer(transforms),
+            group.m_fixed_count,
         )
         options.m_restored_map = ctypes.pointer(mapping)
     handle = Handle()
     if reference_nodes is None:
-        library.cpgeo_surface_create(ctypes.byref(mesh), ctypes.byref(options), ctypes.byref(handle))
+        library.cpgeo_surface_create(
+            ctypes.byref(mesh), ctypes.byref(options), ctypes.byref(handle)
+        )
     else:
         nodes = array(reference_nodes, 3)
         if len(nodes) != len(control_points):
             raise ValueError("Expected one reference node per control point")
         library.cpgeo_surface_create_with_reference(
-            ctypes.byref(mesh), ctypes.byref(options), array_data_pointer(nodes), ctypes.byref(handle))
+            ctypes.byref(mesh),
+            ctypes.byref(options),
+            array_data_pointer(nodes),
+            ctypes.byref(handle),
+        )
     return handle
 
 
@@ -219,8 +254,10 @@ def snapshot_create(handle: Handle) -> SurfaceSnapshot:
             snapshot.m_options.m_influence_count,
             copy(constraints.m_fixed_control_indices, (constraints.m_fixed_count,)),
             copy(constraints.m_generators, (constraints.m_generator_count, 4, 4)),
-            constraints.m_spacing, numpy.array(constraints.m_primary_direction),
-            constraints.m_min_triangle_angle_degrees, constraints.m_max_normal_angle_degrees,
+            constraints.m_spacing,
+            numpy.array(constraints.m_primary_direction),
+            constraints.m_min_triangle_angle_degrees,
+            constraints.m_max_normal_angle_degrees,
         )
     finally:
         library.cpgeo_snapshot_destroy(result)
@@ -236,17 +273,26 @@ def surface_fixed_control_indices(handle: Handle) -> numpy.ndarray:
     return indices
 
 
-def surface_set_control_points(handle: Handle, control_points: numpy.ndarray, force=False) -> None:
+def surface_set_control_points(
+    handle: Handle, control_points: numpy.ndarray, force=False
+) -> None:
     """Update the physical positions of the current controls."""
     points = array(control_points, 3)
-    library.cpgeo_surface_set_control_points(handle, array_data_pointer(points), len(points), force)
+    library.cpgeo_surface_set_control_points(
+        handle, array_data_pointer(points), len(points), force
+    )
 
 
 def _evaluation_buffers(count, derivative):
     """Allocate the position and derivative arrays requested by the evaluation order."""
     order = _order(derivative)
-    arrays = tuple(numpy.empty((count, 3) + (2,) * derivative_order) for derivative_order in range(order + 1))
-    buffers = abi.cpgeo_evaluation_result(*(array_data_pointer(derivative_buffer) for derivative_buffer in arrays))
+    arrays = tuple(
+        numpy.empty((count, 3) + (2,) * derivative_order)
+        for derivative_order in range(order + 1)
+    )
+    buffers = abi.cpgeo_evaluation_result(
+        *(array_data_pointer(derivative_buffer) for derivative_buffer in arrays)
+    )
     return buffers, arrays[0] if order == 0 else arrays
 
 
@@ -254,7 +300,9 @@ def reference_to_uv(points: numpy.ndarray) -> numpy.ndarray:
     """Project unit-sphere sites to the fixed UV chart."""
     sites = array(points, 3)
     uv_points = numpy.empty((len(sites), 2))
-    library.cpgeo_reference_to_uv(array_data_pointer(sites), len(sites), array_data_pointer(uv_points))
+    library.cpgeo_reference_to_uv(
+        array_data_pointer(sites), len(sites), array_data_pointer(uv_points)
+    )
     return uv_points
 
 
@@ -272,7 +320,9 @@ def surface_evaluate_reference(
     """Evaluate the physical surface at reference-sphere sites."""
     sites = array(points, 3)
     output, arrays = _evaluation_buffers(len(sites), derivative)
-    library.cpgeo_surface_evaluate_reference(handle, array_data_pointer(sites), len(sites), output)
+    library.cpgeo_surface_evaluate_reference(
+        handle, array_data_pointer(sites), len(sites), output
+    )
     return arrays
 
 
@@ -282,7 +332,9 @@ def surface_evaluate_uv(
     """Evaluate the physical surface at fixed-chart UV sites."""
     uv_points = array(points, 2)
     output, arrays = _evaluation_buffers(len(uv_points), derivative)
-    library.cpgeo_surface_evaluate_uv(handle, array_data_pointer(uv_points), len(uv_points), output)
+    library.cpgeo_surface_evaluate_uv(
+        handle, array_data_pointer(uv_points), len(uv_points), output
+    )
     return arrays
 
 
@@ -322,7 +374,13 @@ def surface_basis_uv(
     uv_points = array(points, 2)
     order = _order(derivative)
     result = Pointer(abi.cpgeo_basis_value)()
-    library.cpgeo_surface_basis_uv(handle, array_data_pointer(uv_points), len(uv_points), order, ctypes.byref(result))
+    library.cpgeo_surface_basis_uv(
+        handle,
+        array_data_pointer(uv_points),
+        len(uv_points),
+        order,
+        ctypes.byref(result),
+    )
     return _take_basis(result, order)
 
 
@@ -338,7 +396,9 @@ def triangulate_reference(sphere_points: numpy.ndarray) -> numpy.ndarray:
     """Triangulate distinct unit-sphere sites, preserving their original indices."""
     points = array(sphere_points).reshape(-1, 3)
     result = Pointer(abi.cpgeo_mesh)()
-    library.cpgeo_triangulate_reference(array_data_pointer(points), len(points), ctypes.byref(result))
+    library.cpgeo_triangulate_reference(
+        array_data_pointer(points), len(points), ctypes.byref(result)
+    )
     try:
         mesh = result.contents
         return copy(mesh.m_triangles, (mesh.m_triangle_count, 3))
@@ -418,7 +478,7 @@ def surface_reconstruct(
     library.cpgeo_surface_reconstruct(handle, ctypes.byref(options))
 
 
-def symmetry_mirror(plane="yz", offset=0.) -> numpy.ndarray:
+def symmetry_mirror(plane: str | ArrayLike = "yz", offset=0.0) -> numpy.ndarray:
     """Build a homogeneous mirror generator through the native C API.
 
     Args:
@@ -433,16 +493,22 @@ def symmetry_mirror(plane="yz", offset=0.) -> numpy.ndarray:
         axes = {"yz": 0, "xz": 1, "xy": 2}
         if plane.lower() not in axes:
             raise ValueError("Expected plane 'xy', 'xz' or 'yz'")
-        library.cpgeo_symmetry_mirror_axis(axes[plane.lower()], offset, array_data_pointer(result))
+        library.cpgeo_symmetry_mirror_axis(
+            axes[plane.lower()], offset, array_data_pointer(result)
+        )
     else:
         normal = array(plane)
         if normal.shape != (3,):
             raise ValueError("Expected a three-component plane normal")
-        library.cpgeo_symmetry_mirror_plane(array_data_pointer(normal), offset, array_data_pointer(result))
+        library.cpgeo_symmetry_mirror_plane(
+            array_data_pointer(normal), offset, array_data_pointer(result)
+        )
     return result
 
 
-def symmetry_rotation(axis="z", periods=2, point=None) -> numpy.ndarray:
+def symmetry_rotation(
+    axis: str | ArrayLike = "z", periods=2, point=None
+) -> numpy.ndarray:
     """Build a homogeneous cyclic rotation generator through the native C API.
 
     Args:
@@ -462,18 +528,30 @@ def symmetry_rotation(axis="z", periods=2, point=None) -> numpy.ndarray:
         axes = {"x": 0, "y": 1, "z": 2}
         if axis.lower() not in axes:
             raise ValueError("Expected axis 'x', 'y' or 'z'")
-        library.cpgeo_symmetry_rotation_axis(axes[axis.lower()], point_pointer, size(periods),
-                                                    array_data_pointer(result))
+        library.cpgeo_symmetry_rotation_axis(
+            axes[axis.lower()], point_pointer, size(periods), array_data_pointer(result)
+        )
     else:
         direction = array(axis)
         if direction.shape != (3,):
             raise ValueError("Expected a three-component rotation direction")
-        library.cpgeo_symmetry_rotation(array_data_pointer(direction), point_pointer, size(periods),
-                                               array_data_pointer(result))
+        library.cpgeo_symmetry_rotation(
+            array_data_pointer(direction),
+            point_pointer,
+            size(periods),
+            array_data_pointer(result),
+        )
     return result
 
 
-def group_options(generators, spacing, fixed_indices, primary_direction, min_triangle_angle_degrees, max_normal_angle_degrees):
+def group_options(
+    generators,
+    spacing,
+    fixed_indices,
+    primary_direction,
+    min_triangle_angle_degrees,
+    max_normal_angle_degrees,
+):
     generators = numpy.empty((0, 4, 4)) if generators is None else array(generators)
     if generators.ndim != 3 or generators.shape[1:] != (4, 4):
         raise ValueError("Expected (N,4,4) homogeneous symmetry generators")
@@ -484,28 +562,56 @@ def group_options(generators, spacing, fixed_indices, primary_direction, min_tri
     if direction.shape != (3,):
         raise ValueError("Expected a three-component primary direction")
     group = abi.cpgeo_symmetry_group(
-        array_data_pointer(generators), len(generators), spacing,
-        array_data_pointer(fixed), len(fixed), (Double * 3)(*direction),
-        min_triangle_angle_degrees, max_normal_angle_degrees,
+        array_data_pointer(generators),
+        len(generators),
+        spacing,
+        array_data_pointer(fixed),
+        len(fixed),
+        (Double * 3)(*direction),
+        min_triangle_angle_degrees,
+        max_normal_angle_degrees,
     )
     group._buffers = (generators, fixed)
     return group
 
 
-def surface_symmetry(handle, generators, spacing, fixed_indices, primary_direction, apply,
-                     min_triangle_angle_degrees, max_normal_angle_degrees):
-    group = group_options(generators, spacing, fixed_indices, primary_direction,
-                          min_triangle_angle_degrees, max_normal_angle_degrees)
+def surface_symmetry(
+    handle,
+    generators,
+    spacing,
+    fixed_indices,
+    primary_direction,
+    apply,
+    min_triangle_angle_degrees,
+    max_normal_angle_degrees,
+):
+    group = group_options(
+        generators,
+        spacing,
+        fixed_indices,
+        primary_direction,
+        min_triangle_angle_degrees,
+        max_normal_angle_degrees,
+    )
     if apply:
         library.cpgeo_surface_symmetry_apply(handle, ctypes.byref(group))
         state = snapshot_create(handle)
-        return SymmetryProjection(state.control_points, state.triangles, state.correspondence,
-                                  state.transforms, state.fixed_count)
+        return SymmetryProjection(
+            state.control_points,
+            state.triangles,
+            state.correspondence,
+            state.transforms,
+            state.fixed_count,
+        )
     result = Pointer(abi.cpgeo_symmetric_mesh)()
-    library.cpgeo_surface_symmetry_preview(handle, ctypes.byref(group), ctypes.byref(result))
+    library.cpgeo_surface_symmetry_preview(
+        handle, ctypes.byref(group), ctypes.byref(result)
+    )
     try:
         data = result.contents
-        return SymmetryProjection(*unpack_mesh(data.m_mesh), *unpack_map(data.m_correspondence))
+        return SymmetryProjection(
+            *unpack_mesh(data.m_mesh), *unpack_map(data.m_correspondence)
+        )
     finally:
         library.cpgeo_symmetric_mesh_destroy(result)
 
@@ -520,5 +626,7 @@ def surface_fit_spline_patches(
     """Fit spline patches and return a handle owned by the caller."""
     options = abi.cpgeo_fit_options(tolerance, size(max_spans), size(target_nodes))
     result = FitHandle()
-    library.cpgeo_surface_fit_spline_patches(handle, ctypes.byref(options), ctypes.byref(result))
+    library.cpgeo_surface_fit_spline_patches(
+        handle, ctypes.byref(options), ctypes.byref(result)
+    )
     return result

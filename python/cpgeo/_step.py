@@ -1,5 +1,6 @@
 """Export fitted bicubic patches as one validated millimetre STEP solid."""
 
+from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -7,26 +8,40 @@ from threading import Lock
 import OCP
 from OCP.BRep import BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Check
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakeSolid,
+    BRepBuilderAPI_Sewing,
+)
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepLib import BRepLib
 from OCP.Geom import Geom_BSplineSurface
+from OCP.gp import gp_Pnt
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
-from OCP.STEPControl import STEPControl_ManifoldSolidBrep, STEPControl_Reader, STEPControl_Writer
+from OCP.STEPControl import (
+    STEPControl_ManifoldSolidBrep,
+    STEPControl_Reader,
+    STEPControl_Writer,
+)
 from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS
-from OCP.gp import gp_Pnt
 
-# OCP 8 exposes the array templates and shell cast under their new names.
-if OCP.__version__.startswith("7."):
-    from OCP.TColgp import TColgp_Array2OfPnt as PointGrid
-    from OCP.TColStd import TColStd_Array1OfInteger as IntArray, TColStd_Array1OfReal as RealArray
-    _as_shell = TopoDS.Shell_s
+# OCP 8 moved the array templates and renamed the shell cast.
+_legacy_ocp = OCP.__version__.startswith("7.")
+if _legacy_ocp:
+    PointGrid = import_module("OCP.TColgp").TColgp_Array2OfPnt
+    _arrays = import_module("OCP.TColStd")
+    IntArray, RealArray = _arrays.TColStd_Array1OfInteger, _arrays.TColStd_Array1OfReal
 else:
-    from OCP.collections import Array1_double as RealArray, Array1_int as IntArray, Array2_gp_Pnt as PointGrid
-    _as_shell = TopoDS.Shell
+    _arrays = import_module("OCP.collections")
+    PointGrid, IntArray, RealArray = (
+        _arrays.Array2_gp_Pnt,
+        _arrays.Array1_int,
+        _arrays.Array1_double,
+    )
+_as_shell = getattr(TopoDS, "Shell_s" if _legacy_ocp else "Shell")
 
 _tolerance = 1e-7
 _writer_lock = Lock()
@@ -54,17 +69,26 @@ def _make_solid(poles, breaks):
                 points.SetValue(u_pole_index, v_pole_index, gp_Pnt(*point))
         u_knots, u_multiplicities = _clamped_knots(u_breaks)
         v_knots, v_multiplicities = _clamped_knots(v_breaks)
-        surface = Geom_BSplineSurface(points, u_knots, v_knots, u_multiplicities, v_multiplicities, 3, 3)
+        surface = Geom_BSplineSurface(
+            points, u_knots, v_knots, u_multiplicities, v_multiplicities, 3, 3
+        )
         face = BRepBuilderAPI_MakeFace(surface, _tolerance)
         if not face.IsDone():
             raise ValueError("Cannot form a fitted patch face")
         sewing.Add(face.Face())
     sewing.Perform()
     shell = sewing.SewedShape()
-    if shell.IsNull() or shell.ShapeType() != TopAbs_SHELL or not BRep_Tool.IsClosed_s(shell):
+    if (
+        shell.IsNull()
+        or shell.ShapeType() != TopAbs_SHELL
+        or not BRep_Tool.IsClosed_s(shell)
+    ):
         raise ValueError("Fitted patches do not sew into a single closed shell")
     solid = BRepBuilderAPI_MakeSolid(_as_shell(shell)).Solid()
-    if not BRepLib.OrientClosedSolid_s(solid) or not BRepCheck_Analyzer(solid).IsValid():
+    if (
+        not BRepLib.OrientClosedSolid_s(solid)
+        or not BRepCheck_Analyzer(solid).IsValid()
+    ):
         raise ValueError("Invalid fitted STEP solid")
     return solid
 
@@ -85,7 +109,11 @@ def _validate_step(file, face_count):
     if solids.More():
         raise ValueError("STEP file contains multiple solids")
     check = BRepAlgoAPI_Check(solid, False, True)
-    if check.HasErrors() or not check.IsValid() or not BRepCheck_Analyzer(solid).IsValid():
+    if (
+        check.HasErrors()
+        or not check.IsValid()
+        or not BRepCheck_Analyzer(solid).IsValid()
+    ):
         raise ValueError("Imported STEP solid is invalid or self-intersects")
     faces = TopExp_Explorer(solid, TopAbs_FACE)
     count = 0
@@ -111,7 +139,10 @@ def write_step(poles, breaks, path):
             try:
                 Interface_Static.SetCVal_s("write.step.unit", "MM")
                 writer.Model().SetLocalLengthUnit(1.0)
-                if writer.Transfer(solid, STEPControl_ManifoldSolidBrep) != IFSelect_RetDone:
+                if (
+                    writer.Transfer(solid, STEPControl_ManifoldSolidBrep)
+                    != IFSelect_RetDone
+                ):
                     raise ValueError("STEP transfer failed")
                 if writer.Write(str(file)) != IFSelect_RetDone:
                     raise OSError("STEP write failed")

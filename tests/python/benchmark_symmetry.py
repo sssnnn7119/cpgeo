@@ -11,10 +11,10 @@ comparison of meshes, correspondence tables, and reference parameterizations.
 import argparse
 import json
 import os
-from pathlib import Path
 import statistics
 import sys
 import time
+from pathlib import Path
 
 import numpy
 
@@ -33,6 +33,7 @@ def benchmark_case(case_name, case, output_directory, repeat_count):
     """
     from cpgeo import CPGEO
 
+    result = None
     durations = []
     with numpy.load(case.path) as archive:
         for repeat_index in range(repeat_count):
@@ -42,13 +43,24 @@ def benchmark_case(case_name, case, output_directory, repeat_count):
                 result = surface.symmetry(apply=True, **options)
                 durations.append(time.perf_counter() - started)
                 if repeat_index + 1 == repeat_count:
-                    numpy.savez_compressed(output_directory / f"{case_name}.npz",
-                                           control_points=result.control_points, triangles=result.triangles,
-                                           relations=result.relations, transforms=result.transforms,
-                                           fixed_count=result.fixed_count, reference_nodes=surface.reference_nodes)
-    return dict(seconds=durations, median_seconds=statistics.median(durations),
-                control_count=len(result.control_points), triangle_count=len(result.triangles),
-                fixed_count=result.fixed_count)
+                    numpy.savez_compressed(
+                        output_directory / f"{case_name}.npz",
+                        control_points=result.control_points,
+                        triangles=result.triangles,
+                        relations=result.relations,
+                        transforms=result.transforms,
+                        fixed_count=result.fixed_count,
+                        reference_nodes=surface.reference_nodes,
+                    )
+    if result is None:
+        raise ValueError("repeat_count must be at least one")
+    return {
+        "seconds": durations,
+        "median_seconds": statistics.median(durations),
+        "control_count": len(result.control_points),
+        "triangle_count": len(result.triangles),
+        "fixed_count": result.fixed_count,
+    }
 
 
 def main():
@@ -58,27 +70,44 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--threads", type=int, default=2)
-    parser.add_argument("--cases", nargs="+", default=["workspace", "bending18", "combined", "outer_first",
-                                                       "outer11", "cavity90", "cavity150"])
+    parser.add_argument(
+        "--cases",
+        nargs="+",
+        default=[
+            "workspace",
+            "bending18",
+            "combined",
+            "outer_first",
+            "outer11",
+            "cavity90",
+            "cavity150",
+        ],
+    )
     arguments = parser.parse_args()
     if arguments.repeat < 1:
         parser.error("--repeat must be positive")
     root = Path(__file__).resolve().parents[2]
     os.environ["CPGEO_LIBRARY"] = str(arguments.library.resolve())
     sys.path.insert(0, str(root / "python"))
-    from cpgeo import set_max_threads
     from symmetry_cases import SYMMETRY_CASES
+
+    from cpgeo import set_max_threads
 
     if arguments.threads < 1:
         parser.error("--threads must be positive")
     set_max_threads(arguments.threads)
     arguments.output.mkdir(parents=True, exist_ok=True)
-    report = {"library": str(arguments.library.resolve()), "max_threads": arguments.threads, "cases": {}}
+    report = {
+        "library": str(arguments.library.resolve()),
+        "max_threads": arguments.threads,
+        "cases": {},
+    }
     for case_name in arguments.cases:
         if case_name not in SYMMETRY_CASES:
             parser.error(f"Unknown case: {case_name}")
-        result = benchmark_case(case_name, SYMMETRY_CASES[case_name],
-                                arguments.output, arguments.repeat)
+        result = benchmark_case(
+            case_name, SYMMETRY_CASES[case_name], arguments.output, arguments.repeat
+        )
         report["cases"][case_name] = result
         print(f"{case_name}: {result['median_seconds']:.6f} s", flush=True)
     (arguments.output / "timings.json").write_text(json.dumps(report, indent=2))

@@ -30,7 +30,12 @@ class BSplinePatches:
         with self._lock:
             fit = self._handle.contents
             return tuple(
-                self._readonly(_native.copy(patch.m_poles, (patch.m_u_break_count + 2, patch.m_v_break_count + 2, 3)))
+                self._readonly(
+                    _native.copy(
+                        patch.m_poles,
+                        (patch.m_u_break_count + 2, patch.m_v_break_count + 2, 3),
+                    )
+                )
                 for patch in fit.m_patches[: fit.m_patch_count]
             )
 
@@ -41,8 +46,12 @@ class BSplinePatches:
             fit = self._handle.contents
             return tuple(
                 (
-                    self._readonly(_native.copy(patch.m_u_breaks, (patch.m_u_break_count,))),
-                    self._readonly(_native.copy(patch.m_v_breaks, (patch.m_v_break_count,))),
+                    self._readonly(
+                        _native.copy(patch.m_u_breaks, (patch.m_u_break_count,))
+                    ),
+                    self._readonly(
+                        _native.copy(patch.m_v_breaks, (patch.m_v_break_count,))
+                    ),
                 )
                 for patch in fit.m_patches[: fit.m_patch_count]
             )
@@ -53,7 +62,11 @@ class BSplinePatches:
         with self._lock:
             fit = self._handle.contents
             return tuple(
-                (patch.m_root_face, self._readonly(numpy.array(patch.m_bounds).reshape(2, 2)), patch.m_source_node_count)
+                (
+                    patch.m_root_face,
+                    self._readonly(numpy.array(patch.m_bounds).reshape(2, 2)),
+                    patch.m_source_node_count,
+                )
                 for patch in fit.m_patches[: fit.m_patch_count]
             )
 
@@ -88,7 +101,9 @@ class BSplinePatches:
             except ModuleNotFoundError as error:
                 if error.name != "OCP":
                     raise
-                raise ImportError("STEP export requires OCP. Install 'cpgeo[step]'.") from error
+                raise ImportError(
+                    "STEP export requires OCP. Install 'cpgeo[step]'."
+                ) from error
             write_step(self.poles, self.breaks, path)
 
     def close(self):

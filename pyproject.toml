@@ -17,6 +17,16 @@ dependencies = ["numpy>=2.0.0"]
 step = ["cadquery-ocp>=7.8"]
 test = ["pytest>=8", "scipy>=1.13"]
 
+[tool.pyright]
+include = ["python", "tests", "tools", "setup.py"]
+extraPaths = ["python", "tests/python"]
+
+[tool.ruff]
+src = ["python"]
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
 [tool.setuptools]
 include-package-data = false
 package-dir = {"" = "python"}

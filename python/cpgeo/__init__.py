@@ -1,27 +1,27 @@
 """Control-point geometry for closed surfaces."""
 
-from .surface import CPGEO
 from ._native import (
     BasisValue,
     SurfaceSnapshot,
     get_max_threads,
-    set_max_threads,
-    triangulate_reference,
     optimize_mesh_edges,
+    set_max_threads,
     symmetry_mirror,
     symmetry_rotation,
+    triangulate_reference,
 )
 from .bspline import BSplinePatches
+from .surface import CPGEO
 
 __all__ = [
     "CPGEO",
-    "BasisValue",
     "BSplinePatches",
-    "get_max_threads",
-    "set_max_threads",
+    "BasisValue",
     "SurfaceSnapshot",
-    "triangulate_reference",
+    "get_max_threads",
     "optimize_mesh_edges",
+    "set_max_threads",
     "symmetry_mirror",
     "symmetry_rotation",
+    "triangulate_reference",
 ]

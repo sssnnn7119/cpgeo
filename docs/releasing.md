@@ -34,7 +34,7 @@ cpgeo/
 
 ## Python 绑定生成
 
-在 Linux 开发环境中，使用 GCC 的 C99 预处理器和固定版本的 ctypesgen 读取 `include/cpgeo.h`。
+在 Linux 开发环境中，使用 GCC 的 C99 预处理器和 ctypesgen 读取 `include/cpgeo.h`，再用 Ruff 整理生成文件。两个 Python 工具的版本固定在 `tools/requirements-bindings.txt`。
 
 ```bash
 python -m pip install -r tools/requirements-bindings.txt

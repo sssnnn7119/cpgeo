@@ -1,5 +1,6 @@
 """Closed control-point surfaces backed by an owning CPGEO handle."""
 
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,13 +21,35 @@ class CPGEO:
     pass its (correspondence, transforms) pair as restored_map.
     """
 
-    def __init__(self, control_points, triangles, influence_count=20, *, generators=None,
-                 fixed_control_indices=None, seed_size=1., primary_direction=(1., .3535533905932738, .24743582965269675),
-                 min_triangle_angle_degrees=.1, max_normal_angle_degrees=150., restored_map=None, reference_nodes=None):
+    def __init__(
+        self,
+        control_points,
+        triangles,
+        influence_count=20,
+        *,
+        generators=None,
+        fixed_control_indices=None,
+        seed_size=1.0,
+        primary_direction=(1.0, 0.3535533905932738, 0.24743582965269675),
+        min_triangle_angle_degrees=0.1,
+        max_normal_angle_degrees=150.0,
+        restored_map=None,
+        reference_nodes=None,
+    ):
         self._lock = RLock()
-        self._handle = _native.surface_create(control_points, triangles, influence_count, generators, seed_size,
-                                           fixed_control_indices, primary_direction, min_triangle_angle_degrees,
-                                           max_normal_angle_degrees, restored_map, reference_nodes)
+        self._handle = _native.surface_create(
+            control_points,
+            triangles,
+            influence_count,
+            generators,
+            seed_size,
+            fixed_control_indices,
+            primary_direction,
+            min_triangle_angle_degrees,
+            max_normal_angle_degrees,
+            restored_map,
+            reference_nodes,
+        )
 
     def snapshot(self) -> SurfaceSnapshot:
         """Copy a complete native snapshot into independently owned NumPy arrays."""
@@ -41,29 +64,38 @@ class CPGEO:
                 NumPy `.npz` suffix if needed. Caller-owned streams stay open.
         """
         state = self.snapshot()
-        fields = dict(
+        write_archive = partial(
+            numpy.savez_compressed,
             control_points=state.control_points,
             cp_faces=state.triangles,
             reference_nodes=state.reference_nodes,
             knot_influence_num=state.influence_count,
         )
         if len(state.fixed_control_indices):
-            fields["fixed_control_indices"] = state.fixed_control_indices
+            write_archive = partial(
+                write_archive, fixed_control_indices=state.fixed_control_indices
+            )
         if len(state.generators):
-            fields.update(symmetry_generators=state.generators, symmetry_spacing=state.symmetry_spacing,
-                          primary_direction=state.primary_direction, min_triangle_angle_degrees=state.min_triangle_angle_degrees,
-                          max_normal_angle_degrees=state.max_normal_angle_degrees, correspondence=state.correspondence,
-                          transforms=state.transforms)
+            write_archive = partial(
+                write_archive,
+                symmetry_generators=state.generators,
+                symmetry_spacing=state.symmetry_spacing,
+                primary_direction=state.primary_direction,
+                min_triangle_angle_degrees=state.min_triangle_angle_degrees,
+                max_normal_angle_degrees=state.max_normal_angle_degrees,
+                correspondence=state.correspondence,
+                transforms=state.transforms,
+            )
         if isinstance(file, (str, PathLike)):
             path = Path(file)
             if not path.name.endswith(".npz"):
                 path = path.with_name(path.name + ".npz")
             with TemporaryDirectory(dir=path.parent) as directory:
                 archive = Path(directory) / path.name
-                numpy.savez_compressed(archive, **fields)
+                write_archive(archive)
                 archive.replace(path)
         else:
-            numpy.savez_compressed(file, **fields)
+            write_archive(file)
 
     @classmethod
     def load(cls, file: str | PathLike[str] | BinaryIO) -> "CPGEO":
@@ -82,12 +114,21 @@ class CPGEO:
                 archive["cp_faces"],
                 archive["knot_influence_num"].item(),
                 reference_nodes=archive.get("reference_nodes"),
-                fixed_control_indices=archive.get("fixed_control_indices", archive.get("cap_indices")),
-                generators=archive.get("symmetry_generators"), seed_size=archive.get("symmetry_spacing", 1.),
-                primary_direction=archive.get("primary_direction", (1., .3535533905932738, .24743582965269675)),
-                min_triangle_angle_degrees=archive.get("min_triangle_angle_degrees", .1),
-                max_normal_angle_degrees=archive.get("max_normal_angle_degrees", 150.),
-                restored_map=(archive["correspondence"], archive["transforms"]) if "correspondence" in archive else None,
+                fixed_control_indices=archive.get(
+                    "fixed_control_indices", archive.get("cap_indices")
+                ),
+                generators=archive.get("symmetry_generators"),
+                seed_size=archive.get("symmetry_spacing", 1.0),
+                primary_direction=archive.get(
+                    "primary_direction", (1.0, 0.3535533905932738, 0.24743582965269675)
+                ),
+                min_triangle_angle_degrees=archive.get(
+                    "min_triangle_angle_degrees", 0.1
+                ),
+                max_normal_angle_degrees=archive.get("max_normal_angle_degrees", 150.0),
+                restored_map=(archive["correspondence"], archive["transforms"])
+                if "correspondence" in archive
+                else None,
             )
 
     def close(self):
@@ -95,7 +136,7 @@ class CPGEO:
         with self._lock:
             if self._handle:
                 _native.library.cpgeo_surface_destroy(self._handle)
-                self._handle = None
+                self._handle = _native.Handle()
 
     def __del__(self):
         if getattr(self, "_handle", None):
@@ -183,7 +224,7 @@ class CPGEO:
         seed_size=1.0,
         smoothing_sweeps=10,
         *,
-        matching_alpha=0.1,
+        matching_alpha: float | None = 0.1,
     ):
         with self._lock:
             _native.surface_reconstruct(
@@ -193,9 +234,17 @@ class CPGEO:
                 matching_alpha=matching_alpha,
             )
 
-    def symmetry(self, generators, *, seed_size=1., fixed_control_indices=None,
-                 primary_direction=(1., .3535533905932738, .24743582965269675), apply=False,
-                 min_triangle_angle_degrees=.1, max_normal_angle_degrees=150.) -> _native.SymmetryProjection:
+    def symmetry(
+        self,
+        generators,
+        *,
+        seed_size=1.0,
+        fixed_control_indices=None,
+        primary_direction=(1.0, 0.3535533905932738, 0.24743582965269675),
+        apply=False,
+        min_triangle_angle_degrees=0.1,
+        max_normal_angle_degrees=150.0,
+    ) -> _native.SymmetryProjection:
         """Preview or commit the stitched control mesh of a finite symmetry group.
 
         Args:
@@ -218,9 +267,16 @@ class CPGEO:
             ValueError: The cut has no feasible manifold, normal-compatible seam.
         """
         with self._lock:
-            return _native.surface_symmetry(self._handle, generators, seed_size, fixed_control_indices,
-                                         primary_direction, apply,
-                                         min_triangle_angle_degrees, max_normal_angle_degrees)
+            return _native.surface_symmetry(
+                self._handle,
+                generators,
+                seed_size,
+                fixed_control_indices,
+                primary_direction,
+                apply,
+                min_triangle_angle_degrees,
+                max_normal_angle_degrees,
+            )
 
     def fit_spline_patches(self, tolerance=0.01, *, max_spans=64, target_nodes=64):
         from .bspline import BSplinePatches
