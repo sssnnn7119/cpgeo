@@ -22,7 +22,7 @@
 
 ## 调用顺序
 
-`build_group` 依次调用 `prepare_cut_domain` 建立群作用和切面，`select_stitched_cut` 搜索切宽与边界细分方案，`validate_cut_clearance` 检查控制点到切面的净距，`index_fixed_orbits` 将固定点轨道编入输出前缀。
+`build_group` 依次调用 `prepare_cut_domain` 建立群作用、逆变换索引表和切面，`select_stitched_cut` 搜索切宽与边界细分方案，`validate_cut_clearance` 检查控制点到切面的净距，`index_fixed_orbits` 将固定点轨道编入输出前缀。
 
 每个候选区域的 `copy_and_stitch` 按以下次序生成网格。
 
@@ -133,24 +133,6 @@ $C$ 包含当前面的质量代价及其与已有邻面的法向代价。$C_N$ �
 | `p_triangle` | 输入 | `const Triangle &` | 采用最终物理绕序的候选三角面。 |
 
 **返回值**　`bool`，候选面连接的可行标记。
-
-### `normal_transition_cost`（私有静态函数）
-
-```cpp
-[[nodiscard]] static double normal_transition_cost(const TriangleMesh &p_mesh, const Triangle &p_first,
-                              const Triangle &p_second, const MeshQualityOptions &p_limits);
-```
-
-**功能**　调用 `utils::normal_difference_cost`，计算相邻单位法向差及目标夹角超限的连续软代价。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_mesh` | 输入 | `const TriangleMesh &` | 只读借用物理控制点及当前已有三角面。 |
-| `p_first` | 输入 | `const Triangle &` | 第一张有向三角面。 |
-| `p_second` | 输入 | `const Triangle &` | 第二张有向三角面。 |
-| `p_limits` | 输入 | `const MeshQualityOptions &` | 最小角、相邻法向及目标边长。 |
-
-**返回值**　`double`，相邻面法向的软代价。
 
 ### `candidate_cost`（私有静态函数）
 
@@ -275,8 +257,7 @@ static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_f
 
 ```cpp
 [[nodiscard]] SymmetryPatch extract_patch(const TriangleMesh &p_source,
-    std::span<const AffineTransform> p_group, const Point3 &p_center, const Point3 &p_direction,
-    double p_spacing, double p_margin, std::span<const Index> p_collar_anchors) const;
+    const CutDomain &p_domain, double p_margin, std::span<const Index> p_collar_anchors) const;
 ```
 
 **功能**　调用私有函数 `cut_primary_region` 进行面区域切割，保护内部小区域和细颈。按原舍弃面的来源标记接口所属的相邻群元素，保留多通路交口。同一条粗网格边的两侧接口采用各自的群标签。根据实际使用的面和接口整理控制点编号。
@@ -284,10 +265,7 @@ static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_f
 | 参数 | C++ 类型 | 说明 |
 | --- | --- | --- |
 | `p_source` | `const TriangleMesh &` | 原曲面物理控制网格。 |
-| `p_group` | `std::span<const AffineTransform>` | 有限群变换，恒等变换位于首项。 |
-| `p_center` | `const Point3 &` | 群的公共中心。 |
-| `p_direction` | `const Point3 &` | 主区域的内部方向。 |
-| `p_spacing` | `double` | 标称物理点间距。 |
+| `p_domain` | `const CutDomain &` | 缓存的主区域切面、有效边界标记及物理控制点间距。 |
 | `p_margin` | `double` | 边界条带的目标宽度，局部拓扑保护决定实际宽度。 |
 | `p_collar_anchors` | `std::span<const Index>` | 可选，候选剥离阶段保护的固定点和可复用源点。 |
 
@@ -321,7 +299,7 @@ static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_f
 
 ```cpp
 [[nodiscard]] std::vector<SeamInterface> pair_interfaces(const SymmetryPatch &p_patch,
-    std::span<const AffineTransform> p_group, const TriangleMesh &p_mesh, const EdgeWindings &p_windings) const;
+    const CutDomain &p_domain, const TriangleMesh &p_mesh, const EdgeWindings &p_windings) const;
 ```
 
 **功能**　按群乘法确定相邻副本，按逆变换确定目标接口。镜面接口匹配同一条源边界的镜像。旋转接口匹配相邻扇区的逆向边界。180° 旋转采用旋转接口规则。各副本的三角形绕序依据变换行列式调整。多条边界通过最小费用一一匹配确定伙伴。闭环采用物理位置采样排序，每对接口保留最多三个起点，镜面同源闭环同样比较候选起点。
@@ -329,7 +307,7 @@ static void validate_seams(const TriangleMesh &p_mesh, std::size_t p_preserved_f
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_patch` | 输入 | `const SymmetryPatch &` | 主区域完整面、边界链及相邻群元素。 |
-| `p_group` | 输入 | `std::span<const AffineTransform>` | 有限群变换，恒等变换位于首项。 |
+| `p_domain` | 输入 | `const CutDomain &` | 有限群变换及各元素的逆变换索引，恒等变换位于首项。 |
 | `p_mesh` | 输入 | `const TriangleMesh &` | 主侧原面及其副本。 |
 | `p_windings` | 输入 | `const EdgeWindings &` | 复制原面的边使用方向。配对后该表继续用于连接交口。 |
 
@@ -453,7 +431,7 @@ struct SymmetryPatch
 struct CutRegion
 {
     std::vector<char> m_retained_faces;
-    std::vector<char> m_retained_vertices;
+    std::vector<char> m_face_vertices;
     std::vector<std::array<Index, 3>> m_boundary_edges;
 };
 ```
@@ -465,7 +443,7 @@ struct CutRegion
 | 字段 | C++ 类型 | 说明 |
 | --- | --- | --- |
 | `m_retained_faces` | `std::vector<char>` | 按原三角形顺序记录完整面的保留标记。 |
-| `m_retained_vertices` | `std::vector<char>` | 按原控制点顺序记录面和接口使用的顶点。 |
+| `m_face_vertices` | `std::vector<char>` | 按原控制点顺序记录完整保留面使用的顶点。提取主区域时并入最终保留的接口端点，统一生成局部编号。 |
 | `m_boundary_edges` | `std::vector<std::array<Index,3>>` | 舍弃面绕序中的边起点、边终点及对角顶点，均采用原编号。 |
 
 <a id="type-seaminterface"></a>

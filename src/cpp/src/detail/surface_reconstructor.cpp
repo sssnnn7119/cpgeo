@@ -385,19 +385,6 @@ namespace cpgeo::detail
                p_first_point[2] * (p_second_point[0] * p_third_point[1] - p_second_point[1] * p_third_point[0]);
     }
 
-    // Visits a closed one-ring in oriented half-edge order.
-    template <class Function>
-    static void visit_ring(const HalfEdgeMesh &p_mesh, Index p_vertex_index, Function p_visit)
-    {
-        const auto first = p_mesh.outgoing(p_vertex_index);
-        auto edge = first;
-        do
-        {
-            p_visit(p_mesh.origin(p_mesh.next(edge)), edge / 3);
-            edge = p_mesh.next(p_mesh.twin(edge));
-        } while (edge != first);
-    }
-
     std::vector<SurfaceReconstructor::SeedEdge> SurfaceReconstructor::rank_seed_edges(
         const TriangleMesh &p_mesh, std::span<const Point3> p_positions, double p_size, std::size_t p_fixed)
     {
@@ -456,16 +443,16 @@ namespace cpgeo::detail
                 bool valid = true;
                 int common = 0, degree = 0;
                 for (const auto edge_endpoint : {edge_start, edge_end})
-                    visit_ring(topology, edge_endpoint, [&](Index p_neighbor_vertex, Index p_incident_face)
-                               {
+                    topology.visit_closed_fan(edge_endpoint, [&](const Index p_edge) {
+                        const Index neighbor_vertex = topology.origin(HalfEdgeMesh::next(p_edge));
                         if (edge_endpoint == edge_start)
-                            neighbors.insert(p_neighbor_vertex);
+                            neighbors.insert(neighbor_vertex);
                         else
                         {
-                            common += neighbors.contains(p_neighbor_vertex);
+                            common += neighbors.contains(neighbor_vertex);
                             ++degree;
                         }
-                        const auto &triangle = p_mesh.m_topology.triangles()[p_incident_face];
+                        const auto &triangle = p_mesh.m_topology.triangles()[p_edge / 3];
                         if (std::find(triangle.begin(), triangle.end(), edge_start) != triangle.end() &&
                             std::find(triangle.begin(), triangle.end(), edge_end) != triangle.end())
                             return;
@@ -473,12 +460,14 @@ namespace cpgeo::detail
                             std::find(triangle.begin(), triangle.end(), edge_endpoint) - triangle.begin();
                         valid &= signed_sixfold_volume(
                                      reference_midpoint, p_mesh.m_vertices[triangle[(endpoint_corner + 1) % 3]],
-                                     p_mesh.m_vertices[triangle[(endpoint_corner + 2) % 3]]) > 0; });
+                                     p_mesh.m_vertices[triangle[(endpoint_corner + 2) % 3]]) > 0;
+                    });
                 if (!valid || common != 2 || (neighbors.size() == 3 && degree == 3))
                     continue;
                 for (const auto edge_endpoint : {edge_start, edge_end})
-                    visit_ring(topology, edge_endpoint, [&](Index p_neighbor_vertex, Index)
-                               { locked[p_neighbor_vertex] = true; });
+                    topology.visit_closed_fan(edge_endpoint, [&](const Index p_edge) {
+                        locked[topology.origin(HalfEdgeMesh::next(p_edge))] = true;
+                    });
                 collapse[edge_end] = edge_start;
                 p_mesh.m_vertices[edge_start] = reference_midpoint;
             }
@@ -585,38 +574,37 @@ namespace cpgeo::detail
                 {
                     const auto ring_end = patch.m_vertex_indices.size();
                     for (auto patch_vertex_index = start; patch_vertex_index < ring_end; ++patch_vertex_index)
-                        visit_ring(p_mesh, patch.m_vertex_indices[patch_vertex_index],
-                                   [&](Index p_vertex_index, Index)
-                                   {
-                                       if (std::size_t(p_vertex_index) >= p_fixed)
-                                           add_patch_vertex(p_vertex_index);
-                                   });
+                        p_mesh.visit_closed_fan(patch.m_vertex_indices[patch_vertex_index], [&](const Index p_edge) {
+                            const Index neighbor = p_mesh.origin(HalfEdgeMesh::next(p_edge));
+                            if (std::size_t(neighbor) >= p_fixed)
+                                add_patch_vertex(neighbor);
+                        });
                     start = ring_end;
                 }
                 patch.m_active_count = patch.m_vertex_indices.size();
                 for (Index patch_vertex_index = 0; std::size_t(patch_vertex_index) < patch.m_active_count;
                      ++patch_vertex_index)
-                    visit_ring(p_mesh, patch.m_vertex_indices[patch_vertex_index], [&](Index p_vertex_index, Index)
-                               {
-                        add_patch_vertex(p_vertex_index);
-                        if (index[p_vertex_index] > patch_vertex_index)
-                            patch.m_edges.push_back({patch_vertex_index, index[p_vertex_index]}); });
+                    p_mesh.visit_closed_fan(patch.m_vertex_indices[patch_vertex_index], [&](const Index p_edge) {
+                        const Index neighbor = p_mesh.origin(HalfEdgeMesh::next(p_edge));
+                        add_patch_vertex(neighbor);
+                        if (index[neighbor] > patch_vertex_index)
+                            patch.m_edges.push_back({patch_vertex_index, index[neighbor]});
+                    });
                 for (Index patch_vertex_index = 0; std::size_t(patch_vertex_index) < patch.m_active_count;
                      ++patch_vertex_index)
-                    visit_ring(p_mesh, patch.m_vertex_indices[patch_vertex_index],
-                               [&](Index, Index p_source_face_index)
-                               {
-                                   auto local_triangle = p_mesh.triangles()[p_source_face_index];
-                                   for (auto &vertex_index : local_triangle)
-                                       vertex_index = index[vertex_index];
-                                   if (*std::min_element(local_triangle.begin(), local_triangle.end()) ==
-                                       patch_vertex_index)
-                                   {
-                                       patch.m_faces.push_back(local_triangle);
-                                       patch.m_source_faces.push_back(p_source_face_index);
-                                       ++uses[p_source_face_index];
-                                   }
-                               });
+                    p_mesh.visit_closed_fan(patch.m_vertex_indices[patch_vertex_index], [&](const Index p_edge) {
+                        const Index source_face = p_edge / 3;
+                        auto local_triangle = p_mesh.triangles()[source_face];
+                        for (auto &vertex_index : local_triangle)
+                            vertex_index = index[vertex_index];
+                        if (*std::min_element(local_triangle.begin(), local_triangle.end()) ==
+                            patch_vertex_index)
+                        {
+                            patch.m_faces.push_back(local_triangle);
+                            patch.m_source_faces.push_back(source_face);
+                            ++uses[source_face];
+                        }
+                    });
                 for (auto vertex_index : patch.m_vertex_indices)
                     index[vertex_index] = -1;
             };
@@ -636,7 +624,8 @@ namespace cpgeo::detail
 
     std::vector<Point3> SurfaceReconstructor::smooth_patch(const SurfaceState &p_state,
                                                            const SmoothingPatch &p_patch,
-                                                           std::vector<Point3> p_local) const
+                                                           std::vector<Point3> p_local,
+                                                           std::span<const Index> p_fixed_control_indices) const
     {
         const auto active_vertex_count = p_patch.m_active_count;
         const auto frame = choose_patch_frame(std::span(p_local).first(active_vertex_count));
@@ -654,21 +643,49 @@ namespace cpgeo::detail
             return sum;
         };
         const double initial = volume(p_local), budget = std::min(.05 * initial, p_patch.m_volume_budget6);
+        const auto squared_distance = [](const Point3 &p_first, const Point3 &p_second) {
+            double squared_length = 0.;
+            for (std::size_t axis = 0; axis < p_first.size(); ++axis)
+            {
+                const double difference = p_first[axis] - p_second[axis];
+                squared_length += difference * difference;
+            }
+            return squared_length;
+        };
         const auto energy = [&](const auto &p_physical_points)
         {
             double sum = 0;
             for (auto [first_vertex, second_vertex] : p_patch.m_edges)
             {
-                double squared = 0;
-                for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
-                    squared += std::pow(p_physical_points[first_vertex][coordinate_axis] -
-                                            p_physical_points[second_vertex][coordinate_axis],
-                                        2);
-                sum += squared * squared;
+                const double squared_length = squared_distance(p_physical_points[first_vertex],
+                                                               p_physical_points[second_vertex]);
+                sum += squared_length * squared_length;
             }
             return sum;
         };
         auto positions = m_mapper.evaluate_reference(p_state, p_local).m_positions;
+        // Read-only patch vertices include both fixed controls and ordinary neighboring seeds.
+        // Backtracking updates only the active prefix, so fixed endpoints stay exact for every trial.
+        bool touches_fixed_control = false;
+        for (std::size_t local_vertex = active_vertex_count; local_vertex < positions.size(); ++local_vertex)
+        {
+            const auto seed_index = static_cast<std::size_t>(p_patch.m_vertex_indices[local_vertex]);
+            if (seed_index < p_fixed_control_indices.size())
+            {
+                const Index control_index = p_fixed_control_indices[seed_index];
+                positions[local_vertex] = p_state.m_geometry.m_control_mesh.m_vertices[control_index];
+                touches_fixed_control = true;
+            }
+        }
+        // Measure both the patch scale and the full Newton displacement in physical space.
+        double squared_step_tolerance = 0.;
+        if (touches_fixed_control)
+        {
+            for (const auto &[first, second] : p_patch.m_edges)
+                squared_step_tolerance += squared_distance(positions[first], positions[second]);
+            constexpr double relative_step_tolerance = 1e-3;
+            squared_step_tolerance *= relative_step_tolerance * relative_step_tolerance / p_patch.m_edges.size();
+        }
         double loss = energy(positions);
         for (int iteration = 0; iteration < 500; ++iteration)
         {
@@ -756,7 +773,7 @@ namespace cpgeo::detail
                     step_component = -step_component;
             for (std::size_t equation_index = 0; equation_index < step.size(); ++equation_index)
                 step[equation_index] *= scale[equation_index];
-            if (std::inner_product(step.begin(), step.end(), step.begin(), 0.) < .01)
+            if (!touches_fixed_control && std::inner_product(step.begin(), step.end(), step.begin(), 0.) < .01)
                 break;
             std::vector<Point2> chart_coordinates;
             for (const auto &reference_point : std::span(p_local).first(active_vertex_count))
@@ -778,6 +795,12 @@ namespace cpgeo::detail
                     continue;
                 const auto moved =
                     m_mapper.evaluate_reference(p_state, std::span(trial).first(active_vertex_count)).m_positions;
+                if (touches_fixed_control && backtrack_count == 0 &&
+                    std::equal(moved.begin(), moved.end(), positions.begin(),
+                               [&](const Point3 &p_trial, const Point3 &p_current) {
+                                   return squared_distance(p_trial, p_current) <= squared_step_tolerance;
+                               }))
+                    break;
                 std::copy(moved.begin(), moved.end(), positions.begin());
                 const double next = energy(positions);
                 if (next < loss)
@@ -797,7 +820,8 @@ namespace cpgeo::detail
 
     std::vector<Point3> SurfaceReconstructor::run_patch_sweep(const SurfaceState &p_state,
                                                               std::span<const SmoothingPatch> p_patches,
-                                                              std::vector<Point3> p_vertices) const
+                                                              std::vector<Point3> p_vertices,
+                                                              std::span<const Index> p_fixed_control_indices) const
     {
         if (p_patches.empty())
             return p_vertices;
@@ -851,7 +875,7 @@ namespace cpgeo::detail
                     for (auto source_vertex : patch.m_vertex_indices)
                         local.push_back(p_vertices[source_vertex]);
                     lock.unlock();
-                    auto moved = smooth_patch(p_state, patch, std::move(local));
+                    auto moved = smooth_patch(p_state, patch, std::move(local), p_fixed_control_indices);
                     lock.lock();
                     for (std::size_t local_vertex_index = 0; local_vertex_index < moved.size();
                          ++local_vertex_index)
@@ -893,209 +917,175 @@ namespace cpgeo::detail
         return p_vertices;
     }
 
-    TriangleMesh SurfaceReconstructor::sample_reference_mesh(const SurfaceState &p_state,
-                                                             const SamplingOptions &p_options,
-                                                             std::span<const Point3> p_seeds,
-                                                             std::size_t p_fixed) const
+    TriangleMesh SurfaceReconstructor::sample_reference_mesh(
+        const SurfaceState &p_state, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+        std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices) const
     {
-        const bool use_control_mesh = p_seeds.empty();
-        if (use_control_mesh)
-            p_seeds = p_state.m_geometry.m_reference_nodes;
-        if (!(p_options.m_seed_size > 0) || !std::isfinite(p_options.m_seed_size) || p_fixed > p_seeds.size())
-            throw std::invalid_argument("Invalid sampling options or fixed prefix");
-        // The control knots already have a valid spherical triangulation. Reuse it
-        // to avoid projecting clustered knots to an ill-conditioned planar mesh.
-        auto topology = use_control_mesh ? p_state.m_geometry.m_control_mesh.m_topology
-                                         : utils::triangulate_unit_sphere(p_seeds);
-        TriangleMesh mesh{{p_seeds.begin(), p_seeds.end()}, std::move(topology)};
-        refine_reference_mesh(p_state, p_options, mesh, p_fixed);
+        if (!(p_options.m_seed_size > 0) || !std::isfinite(p_options.m_seed_size))
+            throw std::invalid_argument("Invalid sampling options");
+        if (!p_fixed_control_indices.empty() && (!p_initial_nodes.empty() || p_fixed_count != 0))
+            throw std::invalid_argument("Prescribed controls require the source mesh in control numbering");
+
+        const auto seed_count = p_initial_nodes.empty() ? p_state.m_geometry.m_reference_nodes.size()
+                                                        : p_initial_nodes.size();
+        if (p_fixed_count > seed_count)
+            throw std::invalid_argument("Invalid fixed seed prefix");
+        const auto &geometry = p_state.m_geometry;
+        auto mesh = p_initial_nodes.empty()
+                        ? TriangleMesh{geometry.m_reference_nodes, geometry.m_control_mesh.m_topology}
+                        : TriangleMesh{{p_initial_nodes.begin(), p_initial_nodes.end()},
+                                       utils::triangulate_unit_sphere(p_initial_nodes)};
+        if (!p_fixed_control_indices.empty())
+            (void)utils::move_vertices_to_front(mesh, p_fixed_control_indices);
+        const auto fixed_count = p_fixed_control_indices.empty() ? p_fixed_count : p_fixed_control_indices.size();
+        refine_reference_mesh(p_state, p_options, mesh, fixed_count, p_fixed_control_indices);
         return mesh;
     }
 
     void SurfaceReconstructor::refine_reference_mesh(const SurfaceState &p_state,
                                                      const SamplingOptions &p_options,
-                                                     TriangleMesh &p_mesh, std::size_t p_fixed) const
+                                                     TriangleMesh &p_mesh, std::size_t p_fixed,
+                                                     std::span<const Index> p_fixed_control_indices) const
     {
         adapt_seed_density(p_state, p_mesh, p_options.m_seed_size, p_fixed);
         for (std::size_t sweep_index = 0; sweep_index < p_options.m_smoothing_sweeps; ++sweep_index)
         {
             // Minimize patch energy on the current connectivity before scoring edge flips.
             const auto patches = build_smoothing_patches(p_mesh.m_vertices, p_mesh.m_topology, p_fixed);
-            p_mesh.m_vertices = run_patch_sweep(p_state, patches, std::move(p_mesh.m_vertices));
+            p_mesh.m_vertices = run_patch_sweep(p_state, patches, std::move(p_mesh.m_vertices), p_fixed_control_indices);
             const auto positions = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
             utils::optimize_edge_flips(positions, p_mesh.m_topology, 10000, p_mesh.m_vertices, p_fixed,
                                        {.m_target_edge_length = p_options.m_seed_size});
         }
     }
 
-    TriangleMesh SurfaceReconstructor::sample_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
-                                                   std::span<const Point3> p_seeds, std::size_t p_fixed) const
+    TriangleMesh SurfaceReconstructor::sample_mesh(
+        const SurfaceState &p_state, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+        std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices) const
     {
-        auto mesh = sample_reference_mesh(p_state, p_options, p_seeds, p_fixed);
+        auto mesh = sample_reference_mesh(p_state, p_options, p_initial_nodes, p_fixed_count, p_fixed_control_indices);
         mesh.m_vertices = m_mapper.evaluate_reference(p_state, mesh.m_vertices).m_positions;
         return mesh;
     }
 
-    std::vector<Point3> SurfaceReconstructor::fit_control_points(const SurfaceState &p_candidate,
-                                                                 const std::span<const Point3> p_fixed_targets,
-                                                                 const double p_matching_alpha) const
+    // Each row samples a control knot. Each free control contributes one scalar column per
+    // fitted coordinate. Symmetric images share their primary control's columns.
+    struct FitControls
     {
-        const auto basis = m_mapper.basis_reference(p_candidate, p_candidate.m_geometry.m_reference_nodes);
-        const auto &initial_controls = p_candidate.m_geometry.m_control_mesh.m_vertices;
-        auto controls = initial_controls;
-        const auto control_count = controls.size();
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            std::vector<double> delta(control_count), residual(control_count), gradient(control_count),
-                direction(control_count), product(control_count);
-            for (std::size_t control_index = 0; control_index < control_count; ++control_index)
-            {
-                const auto &target = control_index < p_fixed_targets.size() ? p_fixed_targets[control_index]
-                                                                            : initial_controls[control_index];
-                residual[control_index] = target[axis];
-                for (auto basis_entry = basis.m_query_point_offsets[control_index];
-                     basis_entry < basis.m_query_point_offsets[control_index + 1]; ++basis_entry)
-                    residual[control_index] -=
-                        basis.m_value[basis_entry] * controls[basis.m_control_indices[basis_entry]][axis];
-            }
-            const auto update = [&]
-            {
-                for (std::size_t control_index = 0; control_index < control_count; ++control_index)
-                    gradient[control_index] = -p_matching_alpha * delta[control_index];
-                for (std::size_t control_index = 0; control_index < control_count; ++control_index)
-                    for (auto basis_entry = basis.m_query_point_offsets[control_index];
-                         basis_entry < basis.m_query_point_offsets[control_index + 1]; ++basis_entry)
-                        gradient[basis.m_control_indices[basis_entry]] +=
-                            basis.m_value[basis_entry] * residual[control_index];
-                std::fill_n(gradient.begin(), p_fixed_targets.size(), 0.);
-                return std::inner_product(gradient.begin(), gradient.end(), gradient.begin(), 0.);
-            };
-            double norm = update();
-            if (!std::isfinite(norm))
-                throw NumericalError("Nonfinite control fitting gradient");
-            const double target = norm * 1e-20;
-            direction = gradient;
-            for (std::size_t step = 0; norm > target; ++step)
-            {
-                if (step >= std::min(std::size_t(10000), 8 * control_count))
-                    throw NumericalError("Control fitting failed to converge");
-                double curvature = 0;
-                for (std::size_t control_index = 0; control_index < control_count; ++control_index)
-                {
-                    double value = 0;
-                    for (auto basis_entry = basis.m_query_point_offsets[control_index];
-                         basis_entry < basis.m_query_point_offsets[control_index + 1]; ++basis_entry)
-                        value += basis.m_value[basis_entry] * direction[basis.m_control_indices[basis_entry]];
-                    product[control_index] = value;
-                    curvature += value * value + p_matching_alpha * direction[control_index] * direction[control_index];
-                }
-                if (!(curvature > 0) || !std::isfinite(curvature))
-                    throw NumericalError("Singular control fitting system");
-                const double length = norm / curvature;
-                for (std::size_t control_index = 0; control_index < control_count; ++control_index)
-                {
-                    delta[control_index] += length * direction[control_index];
-                    residual[control_index] -= length * product[control_index];
-                }
-                const double next = update();
-                if (!std::isfinite(next))
-                    throw NumericalError("Nonfinite control fitting step");
-                for (std::size_t control_index = 0; control_index < control_count; ++control_index)
-                    direction[control_index] =
-                        gradient[control_index] + (next / norm) * direction[control_index];
-                norm = next;
-            }
-            for (std::size_t control_index = p_fixed_targets.size(); control_index < control_count; ++control_index)
-                controls[control_index][axis] += delta[control_index];
-        }
-        return controls;
-    }
-
-    // Multiply the knot basis restricted to primary rows and orbit-constrained displacements,
-    // or its transpose. Only free primary controls have columns in the reduced system.
-    static std::vector<Point3> reduced_basis_product(const BasisValue &p_basis, const SymmetryMap &p_map,
-                                                     std::span<const Index> p_columns, std::span<const Index> p_actions, std::span<const Point3> p_input,
-                                                     std::size_t p_output_count, bool p_transpose)
-    {
-        std::vector<Point3> output(p_output_count);
-        for (std::size_t row = 0; row < p_basis.query_count(); ++row)
-            for (auto k = p_basis.m_query_point_offsets[row]; k < p_basis.m_query_point_offsets[row + 1]; ++k)
-            {
-                const Index vertex = p_basis.m_control_indices[k], column = p_columns[vertex];
-                if (column < 0)
-                    continue;
-                const auto &r = p_map.m_transforms[p_actions[vertex]];
-                const auto &x = p_input[p_transpose ? row : column];
-                auto &y = output[p_transpose ? column : row];
-                for (int i = 0; i < 3; ++i)
-                    for (int j = 0; j < 3; ++j)
-                        y[i] += p_basis.m_value[k] * r[p_transpose ? 4 * j + i : 4 * i + j] * x[j];
-            }
-        return output;
-    }
-
-    static double squared_norm(std::span<const Point3> p_rows)
-    {
-        double sum = 0.;
-        for (const auto &row : p_rows)
-            sum = std::inner_product(row.begin(), row.end(), row.begin(), sum);
-        return sum;
-    }
-
-    struct PrimaryControls
-    {
-        std::vector<Index> actions, columns, free;
+        std::vector<Index> m_query_vertices, m_free_vertices, m_columns, m_actions;
     };
 
-    static PrimaryControls primary_controls(const SurfaceSnapshot &geometry)
+    /// Selects query rows and free controls for an ordinary or orbit-constrained fit.
+    /// @param[in] p_geometry Candidate control mesh with fixed labels and symmetry orbits.
+    /// @return Row vertices, free vertices, and the column and action of each mesh vertex.
+    static FitControls fitting_controls(const SurfaceSnapshot &p_geometry)
     {
-        const auto &mesh = geometry.m_control_mesh;
-        const auto &map = geometry.m_symmetry;
-        const auto count = mesh.m_vertices.size();
-        PrimaryControls controls;
-        auto &[actions, columns, free] = controls;
-        std::vector<char> movable(count);
-        actions.resize(count);
-        columns.assign(count, -1);
-        std::vector<Index> roots(count);
-        for (const auto &[primary, image, action] : map.m_relations)
+        const auto &mesh = p_geometry.m_control_mesh;
+        const auto &symmetry = p_geometry.m_symmetry;
+        const auto vertex_count = mesh.m_vertices.size();
+        const auto fixed_count = p_geometry.m_options.m_constraints.m_fixed_control_indices.size();
+        FitControls controls;
+        controls.m_columns.assign(vertex_count, -1);
+        if (symmetry.m_relations.empty())
         {
-            roots[image] = primary;
-            actions[image] = action;
+            controls.m_query_vertices.resize(vertex_count);
+            std::iota(controls.m_query_vertices.begin(), controls.m_query_vertices.end(), 0);
+            controls.m_free_vertices.assign(controls.m_query_vertices.begin() + fixed_count,
+                                            controls.m_query_vertices.end());
+            std::iota(controls.m_columns.begin() + fixed_count, controls.m_columns.end(), 0);
+            return controls;
+        }
+
+        controls.m_actions.resize(vertex_count);
+        std::vector<Index> primary_vertices(vertex_count);
+        std::vector<char> on_seam(vertex_count);
+        for (const auto &[primary, image, action] : symmetry.m_relations)
+        {
+            primary_vertices[image] = primary;
+            controls.m_actions[image] = action;
             if (action == 0)
-                movable[primary] = std::size_t(primary) >= map.m_fixed_count;
+                controls.m_query_vertices.push_back(primary);
         }
-        // The strip and junction triangles define the newly stitched boundary.
-        // Hold their controls in place during fitting.
         for (const auto &face : mesh.m_topology.triangles())
-            if (actions[face[0]] != actions[face[1]] || actions[face[0]] != actions[face[2]])
-                for (Index i : face)
-                    movable[roots[i]] = false;
-        for (const auto &[primary, image, action] : map.m_relations)
-        {
-            if (action == 0 && movable[primary])
+            if (controls.m_actions[face[0]] != controls.m_actions[face[1]] ||
+                controls.m_actions[face[0]] != controls.m_actions[face[2]])
+                for (const Index vertex : face)
+                    on_seam[primary_vertices[vertex]] = true;
+        for (const Index primary : controls.m_query_vertices)
+            if (static_cast<std::size_t>(primary) >= fixed_count && !on_seam[primary])
             {
-                columns[primary] = static_cast<Index>(free.size());
-                free.push_back(primary);
+                controls.m_columns[primary] = static_cast<Index>(controls.m_free_vertices.size());
+                controls.m_free_vertices.push_back(primary);
             }
-            columns[image] = columns[primary];
-        }
+        for (const auto &[primary, image, action] : symmetry.m_relations)
+            controls.m_columns[image] = controls.m_columns[primary];
         return controls;
     }
 
-    static void move_primary_orbits(SurfaceSnapshot &geometry, std::span<const Index> free,
-                                    std::span<const Point3> p_delta)
+    /// Solves for the displacement that minimizes ||A delta - residual||² + alpha ||delta||².
+    /// @param[in] p_residual Initial target minus the mapped position for each scalar equation.
+    /// @param[in] p_multiply Applies the reduced basis or its transpose to a vector.
+    /// @param[in] p_alpha Nonnegative displacement regularization.
+    /// @param[in] p_iteration_limit Maximum number of conjugate-gradient steps.
+    /// @return Displacements for the free scalar coordinates.
+    template <class Product>
+    static std::vector<double> solve_control_fit(std::vector<double> p_residual, const Product &p_multiply,
+                                                 double p_alpha, std::size_t p_iteration_limit)
     {
-        auto &mesh = geometry.m_control_mesh;
-        const auto &map = geometry.m_symmetry;
+        auto gradient = p_multiply(p_residual, true);
+        auto direction = gradient;
+        std::vector<double> displacement(gradient.size());
+        const auto squared_norm = [](const std::vector<double> &p_values) {
+            return std::inner_product(p_values.begin(), p_values.end(), p_values.begin(), 0.);
+        };
+        double gradient_squared = squared_norm(gradient);
+        if (!std::isfinite(gradient_squared))
+            throw NumericalError("Nonfinite control fitting gradient");
+        const double tolerance = gradient_squared * 1e-20;
+        for (std::size_t iteration = 0; gradient_squared > tolerance; ++iteration)
+        {
+            if (iteration >= p_iteration_limit)
+                throw NumericalError("Control fitting failed to converge");
+            const auto product = p_multiply(direction, false);
+            const double curvature = squared_norm(product) + p_alpha * squared_norm(direction);
+            if (!(curvature > 0.) || !std::isfinite(curvature))
+                throw NumericalError("Singular control fitting system");
+            const double step_length = gradient_squared / curvature;
+            for (std::size_t column = 0; column < displacement.size(); ++column)
+                displacement[column] += step_length * direction[column];
+            for (std::size_t row = 0; row < p_residual.size(); ++row)
+                p_residual[row] -= step_length * product[row];
+            gradient = p_multiply(p_residual, true);
+            for (std::size_t column = 0; column < displacement.size(); ++column)
+                gradient[column] -= p_alpha * displacement[column];
+            const double next_squared = squared_norm(gradient);
+            if (!std::isfinite(next_squared))
+                throw NumericalError("Nonfinite control fitting step");
+            const double conjugacy = next_squared / gradient_squared;
+            for (std::size_t column = 0; column < displacement.size(); ++column)
+                direction[column] = gradient[column] + conjugacy * direction[column];
+            gradient_squared = next_squared;
+        }
+        return displacement;
+    }
+
+    /// Applies fitted primary displacements with a seam-validated backtracking step.
+    /// @param[in,out] p_geometry Candidate mesh receiving the accepted orbit positions.
+    /// @param[in] p_free_vertices Primary vertices in displacement order.
+    /// @param[in] p_displacements Fitted XYZ increment for each free primary vertex.
+    static void move_primary_orbits(SurfaceSnapshot &p_geometry, std::span<const Index> p_free_vertices,
+                                    std::span<const Point3> p_displacements)
+    {
+        auto &mesh = p_geometry.m_control_mesh;
         const auto original = mesh.m_vertices;
         for (int reduction = 0; reduction < 12; ++reduction)
         {
             const double step = std::ldexp(1., -reduction);
-            for (std::size_t i = 0; i < free.size(); ++i)
-                for (int d = 0; d < 3; ++d)
-                    mesh.m_vertices[free[i]][d] = original[free[i]][d] + step * p_delta[i][d];
-            map.copy_images(mesh.m_vertices);
+            for (std::size_t column = 0; column < p_free_vertices.size(); ++column)
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                    mesh.m_vertices[p_free_vertices[column]][axis] =
+                        original[p_free_vertices[column]][axis] + step * p_displacements[column][axis];
+            p_geometry.m_symmetry.copy_images(mesh.m_vertices);
             try
             {
                 SurfaceSymmetry::validate_seams(mesh, 0);
@@ -1108,107 +1098,86 @@ namespace cpgeo::detail
         mesh.m_vertices = original;
     }
 
-    void SurfaceReconstructor::fit_primary(SurfaceState &p_candidate, double p_alpha) const
+    void SurfaceReconstructor::fit_control_points(SurfaceState &p_candidate,
+                                                  std::span<const Point3> p_fixed_targets,
+                                                  double p_matching_alpha) const
     {
         auto &geometry = p_candidate.m_geometry;
-        const auto &mesh = geometry.m_control_mesh;
-        const auto &map = geometry.m_symmetry;
-        const auto controls = primary_controls(geometry);
-        const auto &free = controls.free;
-        if (free.empty())
+        auto &vertices = geometry.m_control_mesh.m_vertices;
+        const auto controls = fitting_controls(geometry);
+        if (controls.m_free_vertices.empty())
             return;
+        const bool symmetric = !controls.m_actions.empty();
+        const std::size_t components = symmetric ? 3 : 1;
         std::vector<Point3> queries;
-        for (const auto &[primary, image, action] : map.m_relations)
-            if (action == 0)
-                queries.push_back(geometry.m_reference_nodes[primary]);
-
-        // CGLS for min ||B R delta - residual||^2 + alpha ||delta||^2.
+        queries.reserve(controls.m_query_vertices.size());
+        for (const Index vertex : controls.m_query_vertices)
+            queries.push_back(geometry.m_reference_nodes[vertex]);
         const auto basis = m_mapper.basis_reference(p_candidate, queries);
-        auto residual = m_mapper.evaluate_reference(p_candidate, queries).m_positions;
-        const auto order = map.m_transforms.size();
+        std::vector<Point3> residuals(queries.size());
         for (std::size_t row = 0; row < queries.size(); ++row)
-            for (int d = 0; d < 3; ++d)
-                residual[row][d] = mesh.m_vertices[map.m_relations[row * order][0]][d] - residual[row][d];
-        std::vector<Point3> delta(free.size());
-        auto gradient = reduced_basis_product(basis, map, controls.columns, controls.actions, residual, free.size(), true);
-        auto direction = gradient;
-        double norm = squared_norm(gradient);
-        const double tolerance = norm * 1e-20;
-        for (std::size_t step = 0; norm > tolerance; ++step)
         {
-            if (step >= std::min(std::size_t{10000}, 24 * free.size()))
-                throw NumericalError("Primary control fit failed to converge");
-            const auto product = reduced_basis_product(basis, map, controls.columns, controls.actions, direction, queries.size(), false);
-            const double curvature = squared_norm(product) + p_alpha * squared_norm(direction);
-            if (!(curvature > 0.) || !std::isfinite(curvature))
-                throw NumericalError("Singular primary control fit");
-            const double length = norm / curvature;
-            for (std::size_t i = 0; i < free.size(); ++i)
-                for (int d = 0; d < 3; ++d)
-                    delta[i][d] += length * direction[i][d];
-            for (std::size_t i = 0; i < residual.size(); ++i)
-                for (int d = 0; d < 3; ++d)
-                    residual[i][d] -= length * product[i][d];
-            gradient = reduced_basis_product(basis, map, controls.columns, controls.actions, residual, free.size(), true);
-            for (std::size_t i = 0; i < free.size(); ++i)
-                for (int d = 0; d < 3; ++d)
-                    gradient[i][d] -= p_alpha * delta[i][d];
-            const double next = squared_norm(gradient);
-            if (!std::isfinite(next))
-                throw NumericalError("Nonfinite primary control fit");
-            for (std::size_t i = 0; i < free.size(); ++i)
-                for (int d = 0; d < 3; ++d)
-                    direction[i][d] = gradient[i][d] + next / norm * direction[i][d];
-            norm = next;
+            Point3 position{};
+            for (auto entry = basis.m_query_point_offsets[row]; entry < basis.m_query_point_offsets[row + 1]; ++entry)
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                    position[axis] += basis.m_value[entry] * vertices[basis.m_control_indices[entry]][axis];
+            const auto vertex = static_cast<std::size_t>(controls.m_query_vertices[row]);
+            const auto &target = !symmetric && vertex < p_fixed_targets.size()
+                                     ? p_fixed_targets[vertex] : vertices[vertex];
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                residuals[row][axis] = target[axis] - position[axis];
         }
-        move_primary_orbits(geometry, free, delta);
-    }
 
-    TriangleMesh SurfaceReconstructor::order_fixed_seeds(const SurfaceSnapshot &p_geometry)
-    {
-        const auto &fixed_indices = p_geometry.m_options.m_constraints.m_fixed_control_indices;
-        std::vector<bool> fixed(p_geometry.m_reference_nodes.size());
-        std::vector<Index> order(fixed.size());
-        std::vector<Point3> seeds;
-        for (Index fixed_index : fixed_indices)
+        // Ordinary coordinates are independent. An orbit rotates XYZ increments together;
+        // translations already enter the initial mapped positions and do not act on increments.
+        const auto multiply = [&](const std::vector<double> &p_input, bool p_transpose) {
+            std::vector<double> output(components * (p_transpose ? controls.m_free_vertices.size() : queries.size()));
+            for (std::size_t row = 0; row < queries.size(); ++row)
+                for (auto entry = basis.m_query_point_offsets[row]; entry < basis.m_query_point_offsets[row + 1]; ++entry)
+                {
+                    const Index vertex = basis.m_control_indices[entry];
+                    const Index column = controls.m_columns[vertex];
+                    if (column < 0)
+                        continue;
+                    const auto source = p_transpose ? row : static_cast<std::size_t>(column);
+                    const auto destination = p_transpose ? static_cast<std::size_t>(column) : row;
+                    const double weight = basis.m_value[entry];
+                    if (!symmetric)
+                        output[destination] += weight * p_input[source];
+                    else
+                    {
+                        const auto &rotation = geometry.m_symmetry.m_transforms[controls.m_actions[vertex]];
+                        for (std::size_t target_axis = 0; target_axis < 3; ++target_axis)
+                            for (std::size_t source_axis = 0; source_axis < 3; ++source_axis)
+                            {
+                                const auto coefficient = p_transpose ? 4 * source_axis + target_axis
+                                                                     : 4 * target_axis + source_axis;
+                                output[3 * destination + target_axis] +=
+                                    weight * rotation[coefficient] * p_input[3 * source + source_axis];
+                            }
+                    }
+                }
+            return output;
+        };
+        const auto iteration_limit = std::min(std::size_t{10000},
+                                              symmetric ? 24 * controls.m_free_vertices.size() : 8 * vertices.size());
+        std::vector<Point3> displacements(controls.m_free_vertices.size());
+        for (std::size_t first_axis = 0; first_axis < 3; first_axis += components)
         {
-            if (fixed_index < 0 || std::size_t(fixed_index) >= fixed.size() || fixed[fixed_index])
-                throw std::invalid_argument("Invalid fixed index");
-            fixed[fixed_index] = true;
-            order[fixed_index] = static_cast<Index>(seeds.size());
-            seeds.push_back(p_geometry.m_reference_nodes[fixed_index]);
+            std::vector<double> residual(components * queries.size());
+            for (std::size_t row = 0; row < queries.size(); ++row)
+                std::copy_n(residuals[row].begin() + first_axis, components, residual.begin() + components * row);
+            const auto solution = solve_control_fit(std::move(residual), multiply, p_matching_alpha, iteration_limit);
+            for (std::size_t column = 0; column < displacements.size(); ++column)
+                std::copy_n(solution.begin() + components * column, components,
+                            displacements[column].begin() + first_axis);
         }
-        for (std::size_t control_index = 0; control_index < fixed.size(); ++control_index)
-            if (!fixed[control_index])
-            {
-                order[control_index] = static_cast<Index>(seeds.size());
-                seeds.push_back(p_geometry.m_reference_nodes[control_index]);
-            }
-        auto topology = p_geometry.m_control_mesh.m_topology;
-        topology.remap_vertices(order, order.size());
-        return {std::move(seeds), std::move(topology)};
-    }
-
-    SurfaceReconstructor::ReconstructionSample SurfaceReconstructor::sample_reconstruction_mesh(
-        const SurfaceState &p_source, const SamplingOptions &p_sampling) const
-    {
-        const auto &geometry = p_source.m_geometry;
-        const auto &fixed = geometry.m_options.m_constraints.m_fixed_control_indices;
-        if (fixed.empty())
-            return {.m_controls = {sample_mesh(p_source, p_sampling, geometry.m_reference_nodes, 0), {}},
-                    .m_fixed_targets = {}};
-        if (!(p_sampling.m_seed_size > 0) || !std::isfinite(p_sampling.m_seed_size))
-            throw std::invalid_argument("Invalid sampling options");
-
-        // Keep the original connectivity around prescribed controls during density adaptation.
-        auto mesh = order_fixed_seeds(geometry);
-        refine_reference_mesh(p_source, p_sampling, mesh, fixed.size());
-
-        mesh.m_vertices = m_mapper.evaluate_reference(p_source, mesh.m_vertices).m_positions;
-        std::vector<Point3> targets(mesh.m_vertices.begin(), mesh.m_vertices.begin() + fixed.size());
-        for (std::size_t row = 0; row < fixed.size(); ++row)
-            mesh.m_vertices[row] = geometry.m_control_mesh.m_vertices[fixed[row]];
-        return {.m_controls = {std::move(mesh), {}}, .m_fixed_targets = std::move(targets)};
+        if (symmetric)
+            move_primary_orbits(geometry, controls.m_free_vertices, displacements);
+        else
+            for (std::size_t column = 0; column < displacements.size(); ++column)
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                    vertices[controls.m_free_vertices[column]][axis] += displacements[column][axis];
     }
 
     void SurfaceReconstructor::apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints)
@@ -1228,11 +1197,14 @@ namespace cpgeo::detail
         if (p_options.m_fit_controls && (!(p_options.m_matching_alpha >= 0) || !std::isfinite(p_options.m_matching_alpha)))
             throw std::invalid_argument("Invalid matching regularization");
 
-        // Sample the surface with the prescribed controls at the front of the mesh.
-        auto sample = sample_reconstruction_mesh(p_source, p_options.m_sampling);
-        auto &controls = sample.m_controls;
         auto settings = p_source.m_geometry.m_options;
         auto &fixed = settings.m_constraints.m_fixed_control_indices;
+        SymmetricMesh controls{sample_mesh(p_source, p_options.m_sampling, {}, 0, fixed), {}};
+        auto &vertices = controls.m_mesh.m_vertices;
+        // The sampled positions are fitting targets. The control mesh keeps the prescribed positions.
+        const std::vector<Point3> fixed_targets(vertices.begin(), vertices.begin() + fixed.size());
+        for (std::size_t seed = 0; seed < fixed.size(); ++seed)
+            vertices[seed] = p_source.m_geometry.m_control_mesh.m_vertices[fixed[seed]];
         std::iota(fixed.begin(), fixed.end(), 0);
 
         // Replicate and stitch the primary region for models with symmetry constraints.
@@ -1248,12 +1220,7 @@ namespace cpgeo::detail
 
         // Fit control positions on the final connectivity.
         if (p_options.m_fit_controls)
-        {
-            if (symmetric)
-                fit_primary(candidate, p_options.m_matching_alpha);
-            else
-                geometry.m_control_mesh.m_vertices = fit_control_points(candidate, sample.m_fixed_targets, p_options.m_matching_alpha);
-        }
+            fit_control_points(candidate, fixed_targets, p_options.m_matching_alpha);
         return candidate;
     }
 

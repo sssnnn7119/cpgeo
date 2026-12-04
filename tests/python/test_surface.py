@@ -131,44 +131,111 @@ def test_prefit_flips_parameterize_the_selected_topology(model, tmp_path):
                 numpy.testing.assert_array_equal(actual, wanted)
 
 
-def test_ordinary_fit_uses_weights_from_the_selected_topology(model):
+@pytest.mark.parametrize("fixed_indices", [[], [17, 2, 8]])
+def test_ordinary_fit_uses_weights_from_the_selected_topology(model, fixed_indices):
+    """Check the free columns and fixed query targets against a dense least-squares solution."""
     alpha = .1
-    with CPGEO(model.control_points, model.triangles, 12) as raw:
+    options = dict(fixed_control_indices=fixed_indices)
+    with CPGEO(model.control_points, model.triangles, 12, **options) as raw, \
+         CPGEO(model.control_points, model.triangles, 12, **options) as fitted:
+        fixed_samples = raw.evaluate_reference(raw.reference_nodes[fixed_indices]) if fixed_indices else []
         raw.reconstruct(.35, 1, matching_alpha=None)
-        model.reconstruct(.35, 1, matching_alpha=alpha)
-        numpy.testing.assert_array_equal(model.triangles, raw.triangles)
-        numpy.testing.assert_allclose(model.reference_nodes, raw.reference_nodes, rtol=0, atol=1e-12)
+        fitted.reconstruct(.35, 1, matching_alpha=alpha)
+        numpy.testing.assert_array_equal(fitted.triangles, raw.triangles)
+        numpy.testing.assert_allclose(fitted.reference_nodes, raw.reference_nodes, rtol=0, atol=1e-12)
         weights = raw.basis_reference(raw.reference_nodes)
-        n = len(raw.control_points)
-        basis = numpy.zeros((n, n))
-        rows = numpy.repeat(numpy.arange(n), numpy.diff(weights.query_point_offsets).astype(int))
+        initial = raw.control_points
+        basis = numpy.zeros((len(initial), len(initial)))
+        rows = numpy.repeat(numpy.arange(len(initial)), numpy.diff(weights.query_point_offsets).astype(int))
         basis[rows, weights.control_indices] = weights.value
-        target = raw.control_points
-        expected_delta = numpy.linalg.solve(basis.T @ basis + alpha*numpy.eye(n),
-                                            basis.T @ (target - basis @ target))
-        numpy.testing.assert_allclose(model.control_points, target + expected_delta, rtol=0, atol=1e-9)
+        target = initial.copy()
+        fixed_count = len(fixed_indices)
+        if fixed_count:
+            target[:fixed_count] = fixed_samples
+        free_basis = basis[:, fixed_count:]
+        expected_delta = numpy.linalg.solve(free_basis.T @ free_basis + alpha * numpy.eye(free_basis.shape[1]),
+                                            free_basis.T @ (target - basis @ initial))
+        numpy.testing.assert_array_equal(fitted.control_points[:fixed_count], initial[:fixed_count])
+        numpy.testing.assert_allclose(fitted.control_points[fixed_count:], initial[fixed_count:] + expected_delta,
+                                      rtol=0, atol=1e-9)
 
 
-@pytest.mark.parametrize("with_fixed", [False, True])
-def test_symmetric_reconstruction_stitches_the_ordinary_sample(model, with_fixed):
-    """The automatic symmetry stage uses the ordinary sample including its smoothing sweeps."""
-    fixed = [numpy.argmax(model.control_points[:, 1])] if with_fixed else []
+def test_rotated_orbit_fit_satisfies_reduced_normal_equations(model):
+    """An oblique, offset rotation couples XYZ and transforms the gradient by its transpose."""
+    from cpgeo import symmetry_rotation
+
+    center = numpy.array([2., -3., 1.5])
+    generator = symmetry_rotation([1., 2., 3.], 3, point=center)
+    alpha = .1
+    with CPGEO(model.control_points + center, model.triangles, 12, generators=[generator], seed_size=.35) as fitted:
+        archive = BytesIO()
+        fitted.save(archive)
+        archive.seek(0)
+        with CPGEO.load(archive) as raw:
+            raw.reconstruct(.3, 1, matching_alpha=None)
+            fitted.reconstruct(.3, 1, matching_alpha=alpha)
+            state = raw.snapshot()
+            primary, images, actions = state.correspondence.T
+            query_vertices = primary[actions == 0]
+            roots = numpy.empty_like(images)
+            image_actions = numpy.empty_like(actions)
+            roots[images], image_actions[images] = primary, actions
+            seam = state.triangles[numpy.ptp(image_actions[state.triangles], axis=1) > 0]
+            free = numpy.setdiff1d(query_vertices, roots[seam])
+            queries = state.reference_nodes[query_vertices]
+            basis = raw.basis_reference(queries)
+            residual = fitted.evaluate_reference(queries) - state.control_points[query_vertices]
+            query_rows = numpy.repeat(numpy.arange(len(queries)), numpy.diff(basis.query_point_offsets).astype(int))
+            image_gradient = numpy.zeros_like(state.control_points)
+            numpy.add.at(image_gradient, basis.control_indices, basis.value[:, None] * residual[query_rows])
+            primary_gradient = numpy.zeros_like(image_gradient)
+            rotations = state.transforms[actions, :3, :3]
+            numpy.add.at(primary_gradient, primary, numpy.einsum("nij,ni->nj", rotations, image_gradient[images]))
+            delta = fitted.control_points[free] - state.control_points[free]
+            assert numpy.max(numpy.abs(delta)) > 1e-4
+            numpy.testing.assert_allclose(primary_gradient[free] + alpha * delta, 0., rtol=0, atol=1e-9)
+
+
+def test_symmetric_reconstruction_stitches_the_ordinary_sample(model):
+    """Without fixed controls the stitching stage consumes the ordinary surface sample."""
     generators = [mirror(1)]
-    with CPGEO(model.control_points, model.triangles, 12, generators=generators,
-               fixed_control_indices=fixed, seed_size=.35) as surface:
-        state = surface.snapshot()
-        pins = state.fixed_control_indices
-        seeds = None if len(pins) else state.reference_nodes
-        vertices, triangles = surface.sample_mesh(.35, 2, initial_nodes=seeds, fixed_count=len(pins))
-        vertices = vertices.copy()
-        vertices[pins] = state.control_points[pins]
-        with CPGEO(vertices, triangles, 12, fixed_control_indices=pins) as sampled:
+    with CPGEO(model.control_points, model.triangles, 12, generators=generators, seed_size=.35) as surface:
+        vertices, triangles = surface.sample_mesh(.35, 2)
+        with CPGEO(vertices, triangles, 12) as sampled:
             expected = sampled.symmetry(generators, seed_size=.35)
 
         surface.reconstruct(.35, 2, matching_alpha=None)
         numpy.testing.assert_array_equal(surface.correspondence, expected.relations)
         numpy.testing.assert_array_equal(surface.control_points, expected.control_points)
-        numpy.testing.assert_array_equal(surface.fixed_control_indices, numpy.arange(expected.fixed_count))
+
+
+def test_reconstruction_springs_use_prescribed_positions(model):
+    """Independent sampling uses the surface map. Reconstruction relaxes toward the physical pins."""
+    fixed_count = 4
+    with CPGEO(model.control_points, model.triangles, 12, fixed_control_indices=range(fixed_count)) as surface:
+        prescribed = surface.control_points[:fixed_count]
+        # Ordinary sampling of the same mesh is independent of the model's fixed labels.
+        for expected, actual in zip(model.sample_mesh(.35, 1), surface.sample_mesh(.35, 1)):
+            numpy.testing.assert_array_equal(actual, expected)
+
+        reference, _ = surface.sample_reference_mesh(.35, 1, fixed_count=fixed_count)
+        sampled, _ = surface.sample_mesh(.35, 1, fixed_count=fixed_count)
+        numpy.testing.assert_allclose(sampled, surface.evaluate_reference(reference), rtol=0, atol=1e-12)
+        assert numpy.max(numpy.abs(sampled[:fixed_count] - prescribed)) > .01
+
+        # Compare both outputs on the same spring graph at the start of the first sweep.
+        _, seed_faces = surface.sample_reference_mesh(.35, 0, fixed_count=fixed_count)
+        edges = numpy.unique(numpy.sort(seed_faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1), axis=0)
+
+        def spring_energy(points):
+            edge_vectors = points[edges[:, 0]] - points[edges[:, 1]]
+            return numpy.square(numpy.square(edge_vectors).sum(axis=1)).sum()
+
+        sampled[:fixed_count] = prescribed
+        surface.reconstruct(.35, 1, matching_alpha=None)
+        reconstructed = surface.control_points
+        numpy.testing.assert_array_equal(reconstructed[:fixed_count], prescribed)
+        assert spring_energy(reconstructed) < spring_energy(sampled) - 1e-4
 
 
 def test_failed_symmetry_cut_preserves_surface(model):

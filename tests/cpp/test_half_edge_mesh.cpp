@@ -138,7 +138,9 @@ int main()
     const std::vector<std::vector<Index>> rim{{0, 1, 2, 3}};
     CHECK(disk.boundary_loops() == rim && disk.outgoing(4) == HalfEdgeMesh::m_invalid);
     CHECK(!disk.flip_edge(0));
-    CHECK(disk.flip_edge(2));
+    const auto diagonal = disk.edge_flip_candidate(2);
+    CHECK(disk.flip_edge(diagonal));
+    CHECK(!disk.flip_edge(diagonal));
     CHECK(disk.origin(2) == 1 && disk.origin(disk.twin(2)) == 3);
     CHECK(disk.boundary_loops() == rim);
     check_topology(disk);
@@ -152,8 +154,22 @@ int main()
     HalfEdgeMesh sphere(6, {{4,0,1}, {4,1,2}, {4,2,3}, {4,3,0},
                             {5,1,0}, {5,2,1}, {5,3,2}, {5,0,3}});
     CHECK(sphere.boundary_loops().empty());
+    std::vector<Index> forward, reverse;
+    sphere.visit_closed_fan(4, [&](const Index p_edge) { forward.push_back(p_edge); });
+    sphere.visit_closed_fan(4, [&](const Index p_edge) { reverse.push_back(p_edge); }, true);
+    CHECK(forward.size() == 4 && forward.front() == sphere.outgoing(4));
+    std::reverse(forward.begin() + 1, forward.end());
+    CHECK(forward == reverse);
     for (Index edge = 0; edge < 24; ++edge) {
-        if (sphere.flip_edge(edge)) {
+        const auto candidate = sphere.edge_flip_candidate(edge);
+        if (sphere.flip_edge(candidate)) {
+            for (std::size_t side = 0; side < 2; ++side) {
+                Index slot = side == 0 ? candidate.m_half_edge : candidate.m_twin;
+                for (const Index vertex : candidate.m_replacement_faces[side]) {
+                    CHECK(sphere.origin(slot) == vertex);
+                    slot = HalfEdgeMesh::next(slot);
+                }
+            }
             check_topology(sphere);
             CHECK(sphere.flip_edge(edge));
             check_topology(sphere);

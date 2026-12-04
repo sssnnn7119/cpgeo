@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../half_edge_mesh.h"
-#include "../types/coordinates.h"
+#include "../types/triangle_mesh.h"
 #include "../types/mesh_quality_options.h"
 
 #include <cstddef>
@@ -32,8 +32,14 @@ namespace cpgeo::utils
     [[nodiscard]] HalfEdgeMesh triangulate_unit_sphere(std::span<const Point3> p_reference_points);
 
     /// Scores an interior diagonal against its alternative, including adjacent faces and reference winding.
+    /// @param[in] p_positions Physical vertex positions.
+    /// @param[in] p_mesh Current topology supplying the surrounding faces.
+    /// @param[in] p_candidate Face pairs read from the same topology before editing.
+    /// @param[in] p_reference_points Optional reference positions for the winding check.
+    /// @param[in] p_quality Shared angle, normal and spacing targets.
+    /// @return True for an admissible replacement that reduces the local cost.
     [[nodiscard]] bool improves_edge_flip(std::span<const Point3> p_positions, const HalfEdgeMesh &p_mesh,
-                                          Index p_edge, std::span<const Point3> p_reference_points,
+                                          const EdgeFlipCandidate &p_candidate, std::span<const Point3> p_reference_points,
                                           const MeshQualityOptions &p_quality);
 
     /// Improves triangle quality by flipping interior edges.
@@ -51,4 +57,12 @@ namespace cpgeo::utils
                                                    std::span<const Point3> p_reference_points = {},
                                                    std::size_t p_fixed_count = 0,
                                                    const MeshQualityOptions &p_quality = {}, std::size_t p_copy_vertex_count = 0);
+
+    /// Moves selected vertices to an ordered prefix and relabels the oriented topology.
+    /// @param[in,out] p_mesh Mesh in the original vertex numbering.
+    /// @param[in] p_first_vertices Distinct old indices in the desired prefix order.
+    /// @return Old-to-new vertex indices. Remaining vertices retain their relative order.
+    /// @throws std::invalid_argument A prefix vertex is repeated or out of range.
+    [[nodiscard]] std::vector<Index> move_vertices_to_front(TriangleMesh &p_mesh,
+                                                            std::span<const Index> p_first_vertices);
 } // namespace cpgeo::utils

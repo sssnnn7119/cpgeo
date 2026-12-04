@@ -314,20 +314,41 @@ namespace cpgeo
         return loops;
     }
 
+    EdgeFlipCandidate HalfEdgeMesh::edge_flip_candidate(const Index p_edge) const
+    {
+        const Index opposite = twin(p_edge);
+        if (opposite == m_invalid)
+            throw std::invalid_argument("A flip candidate requires an interior edge");
+        const Index start = origin(p_edge), end = origin(opposite);
+        const Index first_opposite = origin(next(next(p_edge)));
+        const Index second_opposite = origin(next(next(opposite)));
+        return {p_edge, opposite,
+                {Triangle{start, end, first_opposite}, Triangle{end, start, second_opposite}},
+                {Triangle{first_opposite, second_opposite, end}, Triangle{second_opposite, first_opposite, start}}};
+    }
+
     bool HalfEdgeMesh::flip_edge(const Index p_edge)
     {
-        ensure_connectivity();
-        const Index other = twin(p_edge);
-        if (other == m_invalid)
+        return twin(p_edge) != m_invalid && flip_edge(edge_flip_candidate(p_edge));
+    }
+
+    bool HalfEdgeMesh::flip_edge(const EdgeFlipCandidate &p_candidate)
+    {
+        const Index edge = p_candidate.m_half_edge, other = p_candidate.m_twin;
+        if (edge < 0 || static_cast<std::size_t>(edge / 3) >= m_triangles.size() || twin(edge) != other ||
+            other == m_invalid)
             return false;
-        // Replace the shared diagonal with the edge between the two opposite vertices.
-        const Index destination_to_first_opposite = next(p_edge),
-                    first_opposite_to_origin = next(destination_to_first_opposite);
-        const Index origin_to_second_opposite = next(other),
-                    second_opposite_to_destination = next(origin_to_second_opposite);
-        const Index origin_vertex = origin(p_edge), destination_vertex = origin(other),
-                    first_opposite_vertex = origin(first_opposite_to_origin),
-                    second_opposite_vertex = origin(second_opposite_to_destination);
+        const std::array<Index, 3> first_edges{edge, next(edge), next(next(edge))};
+        const std::array<Index, 3> second_edges{other, next(other), next(next(other))};
+        for (std::size_t corner = 0; corner < 3; ++corner)
+            if (origin(first_edges[corner]) != p_candidate.m_original_faces[0][corner] ||
+                origin(second_edges[corner]) != p_candidate.m_original_faces[1][corner])
+                return false;
+
+        const auto &[origin_vertex, destination_vertex, first_opposite_vertex] = p_candidate.m_original_faces[0];
+        const Index second_opposite_vertex = p_candidate.m_original_faces[1][2];
+        const Index destination_to_first_opposite = first_edges[1], first_opposite_to_origin = first_edges[2];
+        const Index origin_to_second_opposite = second_edges[1], second_opposite_to_destination = second_edges[2];
         const Index start = m_outgoing[first_opposite_vertex];
         Index cursor = start;
         do
@@ -340,13 +361,11 @@ namespace cpgeo
 
         const Index destination_to_first_twin = twin(destination_to_first_opposite),
                     second_to_destination_twin = twin(second_opposite_to_destination);
-        m_triangles[p_edge / 3][p_edge % 3] = first_opposite_vertex;
-        m_triangles[destination_to_first_opposite / 3][destination_to_first_opposite % 3] =
-            second_opposite_vertex;
-        m_triangles[first_opposite_to_origin / 3][first_opposite_to_origin % 3] = destination_vertex;
-        m_triangles[other / 3][other % 3] = second_opposite_vertex;
-        m_triangles[origin_to_second_opposite / 3][origin_to_second_opposite % 3] = first_opposite_vertex;
-        m_triangles[second_opposite_to_destination / 3][second_opposite_to_destination % 3] = origin_vertex;
+        for (std::size_t corner = 0; corner < 3; ++corner)
+        {
+            m_triangles[edge / 3][first_edges[corner] % 3] = p_candidate.m_replacement_faces[0][corner];
+            m_triangles[other / 3][second_edges[corner] % 3] = p_candidate.m_replacement_faces[1][corner];
+        }
         const Index first_to_origin_twin = twin(first_opposite_to_origin),
                     origin_to_second_twin = twin(origin_to_second_opposite);
         // Reconnect each perimeter half-edge to its original neighbor across the quadrilateral.
@@ -361,7 +380,7 @@ namespace cpgeo
             if (opposite != m_invalid)
                 m_twins[opposite] = slot;
         }
-        if (m_outgoing[origin_vertex] == p_edge || m_outgoing[origin_vertex] == origin_to_second_opposite)
+        if (m_outgoing[origin_vertex] == edge || m_outgoing[origin_vertex] == origin_to_second_opposite)
             m_outgoing[origin_vertex] = second_opposite_to_destination;
         if (m_outgoing[destination_vertex] == other ||
             m_outgoing[destination_vertex] == destination_to_first_opposite)

@@ -223,24 +223,16 @@ namespace cpgeo::utils
         return topology;
     }
 
-    bool improves_edge_flip(std::span<const Point3> p_positions, const HalfEdgeMesh &p_mesh, Index half_edge_index,
+    bool improves_edge_flip(std::span<const Point3> p_positions, const HalfEdgeMesh &p_mesh, const EdgeFlipCandidate &p_candidate,
                     std::span<const Point3> p_reference_points, const MeshQualityOptions &p_quality)
     {
-        const Index opposite = p_mesh.twin(half_edge_index);
-        const Index edge_start = p_mesh.origin(half_edge_index), edge_end = p_mesh.origin(opposite);
-        const Index first_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(half_edge_index))),
-                    second_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(opposite)));
-        if (!p_reference_points.empty() && (determinant(p_reference_points[first_opposite_vertex],
-                                                        p_reference_points[second_opposite_vertex],
-                                                        p_reference_points[edge_end]) <= 1e-14 ||
-                                            determinant(p_reference_points[second_opposite_vertex],
-                                                        p_reference_points[first_opposite_vertex],
-                                                        p_reference_points[edge_start]) <= 1e-14))
-            return false;
-        const Triangle first_original{edge_start, edge_end, first_opposite_vertex};
-        const Triangle second_original{edge_end, edge_start, second_opposite_vertex};
-        const Triangle first_candidate{first_opposite_vertex, second_opposite_vertex, edge_end};
-        const Triangle second_candidate{second_opposite_vertex, first_opposite_vertex, edge_start};
+        const auto &[first_original, second_original] = p_candidate.m_original_faces;
+        const auto &[first_candidate, second_candidate] = p_candidate.m_replacement_faces;
+        if (!p_reference_points.empty())
+            for (const Triangle &face : p_candidate.m_replacement_faces)
+                if (determinant(p_reference_points[face[0]], p_reference_points[face[1]],
+                                p_reference_points[face[2]]) <= 1e-14)
+                    return false;
         double previous_cost = triangle_quality_cost(p_positions, first_original, p_quality) +
                                triangle_quality_cost(p_positions, second_original, p_quality) +
                                normal_difference_cost(p_positions, first_original, second_original, p_quality);
@@ -249,6 +241,7 @@ namespace cpgeo::utils
                                 normal_difference_cost(p_positions, first_candidate, second_candidate, p_quality);
         if (!std::isfinite(candidate_cost))
             return false;
+        const Index half_edge_index = p_candidate.m_half_edge, opposite = p_candidate.m_twin;
         const std::array<Index, 4> perimeter_edges{
             p_mesh.next(half_edge_index), p_mesh.next(p_mesh.next(half_edge_index)),
             p_mesh.next(opposite), p_mesh.next(p_mesh.next(opposite))};
@@ -296,15 +289,10 @@ namespace cpgeo::utils
                 const Index opposite = p_mesh.twin(half_edge_index);
                 if (opposite < half_edge_index)
                     continue;
-                const Index edge_start = p_mesh.origin(half_edge_index), edge_end = p_mesh.origin(opposite);
-                if (std::size_t(edge_start) < p_fixed && std::size_t(edge_end) < p_fixed)
+                const auto candidate = p_mesh.edge_flip_candidate(half_edge_index);
+                const auto &first_original = candidate.m_original_faces.front();
+                if (std::size_t(first_original[0]) < p_fixed && std::size_t(first_original[1]) < p_fixed)
                     continue;
-                const Index first_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(half_edge_index))),
-                            second_opposite_vertex = p_mesh.origin(p_mesh.next(p_mesh.next(opposite)));
-                const Triangle first_original{edge_start, edge_end, first_opposite_vertex};
-                const Triangle second_original{edge_end, edge_start, second_opposite_vertex};
-                const Triangle first_candidate{first_opposite_vertex, second_opposite_vertex, edge_end};
-                const Triangle second_candidate{second_opposite_vertex, first_opposite_vertex, edge_start};
                 if (p_copy_vertex_count)
                 {
                     // Every original and replacement triangle must remain part of the seam.
@@ -312,15 +300,41 @@ namespace cpgeo::utils
                         return face[0] / p_copy_vertex_count == face[1] / p_copy_vertex_count &&
                                face[0] / p_copy_vertex_count == face[2] / p_copy_vertex_count;
                     };
-                    if (within_copy(first_original) || within_copy(second_original) ||
-                        within_copy(first_candidate) || within_copy(second_candidate))
+                    if (std::ranges::any_of(candidate.m_original_faces, within_copy) ||
+                        std::ranges::any_of(candidate.m_replacement_faces, within_copy))
                         continue;
                 }
-                if (improves_edge_flip(p_positions, p_mesh, half_edge_index, p_reference_points, p_quality))
-                    changed |= p_mesh.flip_edge(half_edge_index);
+                if (improves_edge_flip(p_positions, p_mesh, candidate, p_reference_points, p_quality))
+                    changed |= p_mesh.flip_edge(candidate);
             }
             if (!changed)
                 break;
         }
+    }
+
+    std::vector<Index> move_vertices_to_front(TriangleMesh &p_mesh, const std::span<const Index> p_first_vertices)
+    {
+        const auto vertex_count = p_mesh.m_vertices.size();
+        std::vector<Index> new_indices(vertex_count, HalfEdgeMesh::m_invalid);
+        Index next_index = 0;
+        for (const Index vertex : p_first_vertices)
+        {
+            if (vertex < 0 || static_cast<std::size_t>(vertex) >= vertex_count ||
+                new_indices[vertex] != HalfEdgeMesh::m_invalid)
+                throw std::invalid_argument("Invalid fixed index");
+            new_indices[vertex] = next_index++;
+        }
+        for (Index &new_index : new_indices)
+            if (new_index == HalfEdgeMesh::m_invalid)
+                new_index = next_index++;
+        if (std::ranges::is_sorted(new_indices))
+            return new_indices;
+
+        std::vector<Point3> positions(vertex_count);
+        for (std::size_t vertex = 0; vertex < vertex_count; ++vertex)
+            positions[new_indices[vertex]] = p_mesh.m_vertices[vertex];
+        p_mesh.m_topology.remap_vertices(new_indices, vertex_count);
+        p_mesh.m_vertices.swap(positions);
+        return new_indices;
     }
 } // namespace cpgeo::utils

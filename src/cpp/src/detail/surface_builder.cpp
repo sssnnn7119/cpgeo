@@ -15,22 +15,6 @@ namespace cpgeo::detail
 {
     namespace
     {
-        /// Visits all neighbors in a closed vertex fan in half-edge order.
-        /// @param[in] p_topology Closed manifold mesh.
-        /// @param[in] p_vertex Fan center.
-        /// @param[in] p_visit Callback receiving the neighboring control index.
-        template <class Visitor>
-        void for_neighbors(const HalfEdgeMesh &p_topology, const Index p_vertex, const Visitor &p_visit)
-        {
-            const auto start = p_topology.outgoing(p_vertex);
-            auto edge = start;
-            do
-            {
-                p_visit(p_topology.origin(p_topology.next(edge)));
-                edge = p_topology.next(p_topology.twin(edge));
-            } while (edge != start);
-        }
-
         /// Returns graph distances from a seed, with -1 for unreachable vertices.
         /// @param[in] p_topology Closed mesh with used vertices.
         /// @param[in] p_seed Source vertex.
@@ -42,11 +26,12 @@ namespace cpgeo::detail
             for (std::size_t queue_index = 0; queue_index < queue.size(); ++queue_index)
             {
                 const Index vertex_index = queue[queue_index];
-                for_neighbors(p_topology, vertex_index, [&](const Index p_neighbor_index) {
-                    if (distances[p_neighbor_index] < 0)
+                p_topology.visit_closed_fan(vertex_index, [&](const Index p_edge) {
+                    const Index neighbor = p_topology.origin(HalfEdgeMesh::next(p_edge));
+                    if (distances[neighbor] < 0)
                     {
-                        distances[p_neighbor_index] = distances[vertex_index] + 1;
-                        queue.push_back(p_neighbor_index);
+                        distances[neighbor] = distances[vertex_index] + 1;
+                        queue.push_back(neighbor);
                     }
                 });
             }
@@ -154,7 +139,9 @@ namespace cpgeo::detail
         {
             // Flipped and rebuilt half-edge meshes may start the same fan at different edges.
             neighbors.clear();
-            for_neighbors(p_topology, vertex_index, [&](Index neighbor) { neighbors.push_back(neighbor); });
+            p_topology.visit_closed_fan(vertex_index, [&](const Index p_edge) {
+                neighbors.push_back(p_topology.origin(HalfEdgeMesh::next(p_edge)));
+            });
             std::ranges::sort(neighbors);
             columns.push_back(row_index[vertex_index]);
             values.push_back(static_cast<double>(neighbors.size()));

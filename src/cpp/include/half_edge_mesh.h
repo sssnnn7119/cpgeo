@@ -1,9 +1,10 @@
 #pragma once
 
-#include "types/coordinates.h"
+#include "types/edge_flip_candidate.h"
 
 #include <cstddef>
 #include <span>
+#include <stdexcept>
 #include <array>
 #include <vector>
 
@@ -95,6 +96,34 @@ namespace cpgeo
         /// @return The oppositely directed half-edge, or m_invalid at the boundary.
         [[nodiscard]] Index twin(Index p_edge) const;
 
+        /// Visits the outgoing half-edges around a closed vertex, starting at outgoing(p_vertex).
+        /// @param[in] p_vertex Center vertex. An isolated vertex has an empty fan.
+        /// @param[in] p_visit Callback receiving each outgoing half-edge in order.
+        /// @param[in] p_reverse Cross the preceding face edge instead of the outgoing edge.
+        /// @throws std::invalid_argument The fan reaches a boundary.
+        template <class Visitor>
+        void visit_closed_fan(const Index p_vertex, const Visitor &p_visit, const bool p_reverse = false) const
+        {
+            const Index first_edge = outgoing(p_vertex);
+            if (first_edge == m_invalid)
+                return;
+            Index edge = first_edge;
+            do
+            {
+                p_visit(edge);
+                const Index opposite = twin(p_reverse ? next(next(edge)) : edge);
+                if (opposite == m_invalid)
+                    throw std::invalid_argument("Vertex fan requires a closed mesh");
+                edge = p_reverse ? opposite : next(opposite);
+            } while (edge != first_edge);
+        }
+
+        /// Reads the two faces on an interior diagonal and their oriented replacements.
+        /// @param[in] p_edge Interior half-edge indexing the first face.
+        /// @return Face pairs ordered from the selected half-edge and its twin.
+        /// @throws std::invalid_argument The selected half-edge lies on a boundary.
+        [[nodiscard]] EdgeFlipCandidate edge_flip_candidate(Index p_edge) const;
+
         /// Traces each boundary in incident face winding order.
         /// @return Vertex index loops with each loop vertex listed once.
         [[nodiscard]] std::vector<std::vector<Index>> boundary_loops() const;
@@ -103,6 +132,11 @@ namespace cpgeo
         /// @param[in] p_edge Half-edge of the diagonal selected by the caller's geometry test.
         /// @return True on success. A boundary or an existing opposite diagonal yields false.
         [[nodiscard]] bool flip_edge(Index p_edge);
+
+        /// Commits an oriented candidate previously read from this topology.
+        /// @param[in] p_candidate Candidate returned by edge_flip_candidate().
+        /// @return True on success, false for changed face slots or an occupied diagonal.
+        [[nodiscard]] bool flip_edge(const EdgeFlipCandidate &p_candidate);
 
     private:
         /// Refreshes cached twins and outgoing edges after a structural edit.

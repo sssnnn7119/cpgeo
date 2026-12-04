@@ -28,8 +28,12 @@ public:
     [[nodiscard]] Index origin(Index p_edge) const;
     [[nodiscard]] static Index next(Index p_edge) noexcept;
     [[nodiscard]] Index twin(Index p_edge) const;
+    template <class Visitor>
+    void visit_closed_fan(Index p_vertex, const Visitor &p_visit, bool p_reverse = false) const;
+    [[nodiscard]] EdgeFlipCandidate edge_flip_candidate(Index p_edge) const;
     [[nodiscard]] std::vector<std::vector<Index>> boundary_loops() const;
     [[nodiscard]] bool flip_edge(Index p_edge);
+    [[nodiscard]] bool flip_edge(const EdgeFlipCandidate &p_candidate);
 
 private:
     void ensure_connectivity() const;
@@ -65,6 +69,9 @@ private:
 | `origin` | 公有（`public`） | 读取半边起点。 | 输入半边索引 `edge`，返回顶点索引。 |
 | `next` | 公有（`public`），静态（`static`） | 沿面绕序前进一条半边。 | 输入半边索引 `edge`，返回同一面内的下一条半边索引。 |
 | `twin` | 公有（`public`） | 沿共享边跨面。 | 输入半边索引 `edge`，返回反向半边索引或 `m_invalid`。 |
+| `visit_closed_fan` | 公有（`public`） | 从 `outgoing(p_vertex)` 按序遍历闭合一环。 | `p_visit` 接收出半边编号。默认按 `next(twin(edge))` 前进，`p_reverse=true` 按 `twin(next(next(edge)))` 前进。孤立顶点产生空序列，开口顶点扇触发 `std::invalid_argument`。 |
+| `edge_flip_candidate` | 公有（`public`） | 提取翻边前后两面在共享对角线处的绕序。 | `p_edge` 是内部半边。结果为 `EdgeFlipCandidate`，边界半边触发 `std::invalid_argument`。 |
+| `flip_edge(const EdgeFlipCandidate &p_candidate)` | 公有（`public`） | 提交同一拓扑生成的候选及其替换面。 | 成功返回 `true`。面槽已改变或替换对角线已占用返回 `false`。 |
 | `boundary_loops` | 公有（`public`） | 沿面绕序追踪全部边界环。 | 空参数。返回各环的顶点序列，每个环的起点记录一次。闭合网格返回空序列。 |
 | `flip_edge` | 公有（`public`） | 替换内部对角线，更新两侧三角面、对偶关系和顶点入口。 | 输入半边索引 `edge`。成功返回 `true`。边界边或已存在的目标对角线返回 `false`。几何质量和参考域定向由上层算法判定。 |
 

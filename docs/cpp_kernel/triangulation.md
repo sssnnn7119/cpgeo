@@ -95,3 +95,19 @@ void optimize_edge_flips(std::span<const Point3> p_vertices,
 | `p_copy_vertex_count` | 输入 | `std::size_t` | 对称缝合时每份副本的顶点数，用于保护副本面。默认 0。 |
 
 **返回值**　`void`。翻边直接更新借用的半边对象，保留原顶点索引。
+
+## 顶点前缀重排
+
+```cpp
+[[nodiscard]] std::vector<Index> move_vertices_to_front(TriangleMesh &p_mesh,
+                                                        std::span<const Index> p_first_vertices);
+```
+
+**功能**　`cpgeo::utils` 按指定次序排列固定点，同步更新顶点坐标与半边拓扑的顶点编号。其余顶点保持原相对顺序。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_mesh` | 输入输出 | `TriangleMesh &` | 参与重排的物理网格或参考网格。 |
+| `p_first_vertices` | 输入 | `std::span<const Index>` | 按目标顺序给出的互异原编号。重建传入固定种子，对称传入主区固定点对应的完整轨道。 |
+
+**返回值**　`std::vector<Index>`，按旧编号查询新编号。重复或越界的输入编号触发 `std::invalid_argument`。[声明](../../src/cpp/include/utils/triangulation.h)

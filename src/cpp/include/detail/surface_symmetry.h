@@ -37,7 +37,7 @@ namespace cpgeo::detail
         struct CutRegion
         {
             std::vector<char> m_retained_faces;
-            std::vector<char> m_retained_vertices;
+            std::vector<char> m_face_vertices; ///< Source vertices used by complete retained faces.
             /// Omitted-face edge start, edge end and opposite source vertex.
             std::vector<std::array<Index, 3>> m_boundary_edges;
         };
@@ -52,10 +52,6 @@ namespace cpgeo::detail
             /// Primary vertices whose source fan reaches a wall: vertex, neighboring group element.
             std::vector<std::array<Index, 2>> m_corner_neighbors;
         };
-
-        static bool close_rail_ears(SymmetryPatch &p_patch, std::span<const char> p_source_fixed,
-                                    std::span<const AffineTransform> p_group,
-                                    const MeshQualityOptions &p_limits);
 
         /// Region-local edge incidence and face bounds using stable source face indices.
         struct StitchingContext
@@ -106,12 +102,20 @@ namespace cpgeo::detail
         struct CutDomain
         {
             std::vector<AffineTransform> m_group;
+            std::vector<Index> m_inverse_indices; ///< Group index of each inverse action.
             Point3 m_center{}, m_direction{};
             std::vector<CuttingPlane> m_planes;
+            std::vector<char> m_active_planes; ///< Bisectors bounding the primary region.
             std::vector<char> m_fixed;
             MeshQualityOptions m_limits;
             int m_strip_path_budget = 1;
         };
+
+        /// Shortens boundary rails using matching vertices from the inverse wall.
+        /// @param[in,out] p_patch Primary patch whose rails and faces are edited.
+        /// @param[in] p_domain Group actions, inverse walls, fixed controls and quality targets.
+        /// @return True if a rail was shortened.
+        static bool close_rail_ears(SymmetryPatch &p_patch, const CutDomain &p_domain);
 
         struct SeamQuality
         {
@@ -172,15 +176,6 @@ namespace cpgeo::detail
         /// @return Whether the triangle has positive area and extends only open boundary edges.
         [[nodiscard]] static bool boundary_compatible(const TriangleMesh &p_mesh, const StitchingContext &p_context,
                                  const Triangle &p_triangle);
-
-        /// Delegates adjacent-normal scoring to the shared mesh quality standard.
-        /// @param[in] p_mesh Physical positions of both faces.
-        /// @param[in] p_first First oriented face.
-        /// @param[in] p_second Second oriented face.
-        /// @param[in] p_limits Preferred adjoining-normal cosine.
-        /// @return Finite soft cost, including for a fully folded pair.
-        [[nodiscard]] static double normal_transition_cost(const TriangleMesh &p_mesh, const Triangle &p_first,
-                                      const Triangle &p_second, const MeshQualityOptions &p_limits);
 
         /// Adds the shared face cost and shared normal costs across existing source edges.
         /// @param[in] p_mesh Physical controls and existing network faces.
@@ -267,18 +262,12 @@ namespace cpgeo::detail
 
         /// Selects complete primary faces and grows a topology-protected boundary-connected collar.
         /// @param[in] p_source Source control mesh.
-        /// @param[in] p_group Finite symmetry group, identity first.
-        /// @param[in] p_center Common fixed point.
-        /// @param[in] p_direction Interior primary direction.
-        /// @param[in] p_spacing Physical control spacing near the cut.
+        /// @param[in] p_domain Prepared cutting planes, active walls and physical mesh spacing.
         /// @param[in] p_margin Preferred boundary collar width, reduced locally at protected necks.
         /// @param[in] p_collar_anchors Optional fixed and reusable controls protected during collar erosion.
         /// @return Primary mesh, source vertex indices and directed boundary edges.
-        [[nodiscard]] SymmetryPatch extract_patch(const TriangleMesh &p_source,
-                                                  std::span<const AffineTransform> p_group,
-                                                  const Point3 &p_center, const Point3 &p_direction,
-                                                  double p_spacing, double p_margin,
-                                                  std::span<const Index> p_collar_anchors) const;
+        [[nodiscard]] SymmetryPatch extract_patch(const TriangleMesh &p_source, const CutDomain &p_domain,
+                                                  double p_margin, std::span<const Index> p_collar_anchors) const;
 
         struct BoundaryRefinement
         {
@@ -288,11 +277,15 @@ namespace cpgeo::detail
             std::set<Index> m_restore;
         };
 
-        /// Plan local subdivisions and reuse available controls on the cut-facing side.
+        /// Plans local subdivisions and reuses controls on the cut-facing side.
+        /// @param[in] p_source Source mesh before cutting.
+        /// @param[in] p_patch Primary region with wall-labeled edges.
+        /// @param[in] p_domain Cutting planes, inverse walls and fixed labels.
+        /// @param[in] p_spacing Target physical spacing.
+        /// @return Selected source edges and controls to retain.
         [[nodiscard]] static BoundaryRefinement plan_boundary_refinement(
             const TriangleMesh &p_source, const SymmetryPatch &p_patch,
-            std::span<const CuttingPlane> p_planes, std::span<const AffineTransform> p_group,
-            double p_spacing, std::span<const char> p_fixed);
+            const CutDomain &p_domain, double p_spacing);
 
         /// Subdivide both incident triangles at each edge site, preserving original vertex numbering.
         [[nodiscard]] static TriangleMesh subdivide_boundary_edges(const TriangleMesh &p_source,
@@ -311,12 +304,12 @@ namespace cpgeo::detail
 
         /// Pairs all network ports using group composition, inverse walls and a global bijection.
         /// @param[in] p_patch Retained primary topology and wall-labeled boundary chains.
-        /// @param[in] p_group Enumerated group, identity first.
+        /// @param[in] p_domain Group actions and inverse-wall indices.
         /// @param[in] p_mesh Copied primary faces.
         /// @param[in] p_windings Oriented edge use after copying the primary faces.
         /// @return Disjoint interfaces with a bounded set of closed-loop alignments.
         [[nodiscard]] std::vector<SeamInterface> pair_interfaces(const SymmetryPatch &p_patch,
-                                                                 std::span<const AffineTransform> p_group,
+                                                                 const CutDomain &p_domain,
                                                                  const TriangleMesh &p_mesh,
                                                                  const EdgeWindings &p_windings) const;
 

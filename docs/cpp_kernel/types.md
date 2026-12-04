@@ -11,7 +11,7 @@
 | 坐标与网格 | [坐标、索引与导数别名](#ref-types-coordinates)、[`TriangleMesh`](#type-trianglemesh)、[`MeshView`](#type-meshview)、[`SphereFrame`](#type-utils-sphereframe) |
 | 曲面构建与求值 | [`SurfaceState`](#type-detail-surfacestate)、[`SurfaceOptions`](#type-surfaceoptions)、[`SurfaceSnapshot`](#type-surfacesnapshot)、[`EvaluationOrder`](#type-evaluationorder)、[`EvaluationResult`](#type-evaluationresult)、[`BasisValue`](#type-basisvalue) |
 | 采样与重建 | [`SamplingOptions`](#type-samplingoptions)、[`ReconstructionOptions`](#type-reconstructionoptions) |
-| 网格质量 | [`MeshQualityOptions`](#type-meshqualityoptions) |
+| 网格质量 | [`EdgeFlipCandidate`](#type-edgeflipcandidate)、[`MeshQualityOptions`](#type-meshqualityoptions) |
 | 镜面与旋转对称 | [`SymmetryMap`](#type-symmetrymap)、[`SymmetricMesh`](#type-symmetricmesh)、[`SymmetryGroup`](#type-symmetrygroup) |
 | B 样条拟合 | [`FitOptions`](#type-fitoptions)、[`SplinePatch`](#type-splinepatch)、[`AxialChart`](#type-axialchart)、[`SplineFit`](#type-splinefit) |
 | 共轭梯度求解 | [`CsrMatrixView`](#type-utils-csrmatrixview)、[`CgOptions`](#type-utils-cgoptions)、[`CgStop`](#type-utils-cgstop)、[`CgResult`](#type-utils-cgresult) |
@@ -367,6 +367,26 @@ struct ReconstructionOptions
 | `m_sampling` | `SamplingOptions` | 重建所用的采样选项。 |
 | `m_fit_controls` | `bool` | `true` 启用控制点匹配拟合。 |
 | `m_matching_alpha` | `double` | 控制点匹配的正则化权重（取值 ≥ 0）。取 0 表示普通最小二乘。 |
+
+<a id="type-edgeflipcandidate"></a>
+
+### `EdgeFlipCandidate`
+
+```cpp
+struct EdgeFlipCandidate
+{
+    Index m_half_edge, m_twin;
+    std::array<Triangle, 2> m_original_faces, m_replacement_faces;
+};
+```
+
+**功能**　保存一条内部边的翻边候选，供质量评分、对称检查与拓扑提交共享。设当前边为 `a→b`，两侧对顶点依次为 `c` 和 `d`。
+
+| 成员 | C++ 类型 | 作用 |
+| --- | --- | --- |
+| `m_half_edge`、`m_twin` | `Index` | 当前边的两条有向半边编号。 |
+| `m_original_faces` | `std::array<Triangle, 2>` | 原面依次为 `(a,b,c)` 和 `(b,a,d)`。 |
+| `m_replacement_faces` | `std::array<Triangle, 2>` | 对应面槽的替换面依次为 `(c,d,b)` 和 `(d,c,a)`。 |
 
 <a id="type-meshqualityoptions"></a>
 

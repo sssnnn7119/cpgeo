@@ -43,9 +43,12 @@ namespace cpgeo::detail
         ///     current reference nodes.
         /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
+        /// @param[in] p_fixed_control_indices Source control indices in desired seed order for reconstruction.
+        ///     Supply these with the default reference mesh and a zero fixed seed count.
         /// @return An owned unit-sphere triangulation with the fixed seed prefix preserved.
-        [[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &p_source,
-                                                         const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
+        [[nodiscard]] TriangleMesh sample_reference_mesh(
+            const SurfaceState &p_source, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+            std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices = {}) const;
 
         /// Maps the reference sampling mesh into physical space.
         ///
@@ -56,10 +59,13 @@ namespace cpgeo::detail
         ///     current reference nodes.
         /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
+        /// @param[in] p_fixed_control_indices Source control indices in desired seed order for reconstruction.
+        ///     Supply these with the default reference mesh and a zero fixed seed count.
         /// @return Physical vertices with the ordering and connectivity of
         ///     sample_reference_mesh for the same inputs.
-        [[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &p_source,
-                                               const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
+        [[nodiscard]] TriangleMesh sample_mesh(
+            const SurfaceState &p_source, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+            std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices = {}) const;
 
         /// Approximates the surface with bicubic patches within the sampled position tolerance.
         ///
@@ -81,19 +87,8 @@ namespace cpgeo::detail
                                                const ReconstructionOptions &p_options) const;
 
     private:
-        struct ReconstructionSample
-        {
-            SymmetricMesh m_controls;
-            std::vector<Point3> m_fixed_targets; // Surface samples before restoring prescribed controls.
-        };
-
-        /// Orders reference seeds with fixed controls first and remaps their original faces.
-        static TriangleMesh order_fixed_seeds(const SurfaceSnapshot &p_geometry);
-        /// Samples the physical surface and restores the prescribed control positions.
-        ReconstructionSample sample_reconstruction_mesh(const SurfaceState &p_source, const SamplingOptions &p_sampling) const;
         /// Stitches the sampled mesh and validates its fixed orbits and seam geometry.
         static void apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints);
-        void fit_primary(SurfaceState &p_candidate, double p_alpha) const;
 
         /// Local spring problem. Movable vertices precede its read-only boundary.
         struct SmoothingPatch
@@ -135,8 +130,11 @@ namespace cpgeo::detail
         /// @param[in] p_options Target spacing and smoothing sweep count.
         /// @param[in,out] p_mesh Reference coordinates and half-edge topology edited in place.
         /// @param[in] p_fixed Number of protected leading reference vertices.
+        /// @param[in] p_fixed_control_indices Source control indices in fixed seed order for reconstruction.
+        ///     An empty span evaluates every seed on the source surface during sampling.
         void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
-                                                         TriangleMesh &p_mesh, std::size_t p_fixed) const;
+                                   TriangleMesh &p_mesh, std::size_t p_fixed,
+                                   std::span<const Index> p_fixed_control_indices) const;
 
         using SeedEdge = std::tuple<double, Index, Index>; // Signed length priority and endpoints.
         enum class DensityChange { none, collapsed, split };
@@ -179,10 +177,14 @@ namespace cpgeo::detail
         /// @param[in] p_patches Ordered smoothing patches with their conflicts and volume
         ///     allowances.
         /// @param[in] p_reference_vertices Unit-sphere vertices in mesh order at sweep entry.
+        /// @param[in] p_fixed_control_indices Source control indices in fixed seed order for reconstruction.
+        ///     An empty span evaluates every seed on the source surface during sampling.
         /// @return Updated reference vertices in mesh order, subject to the 5% whole-sweep
         ///     volume limit.
         [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &p_source,
-                                                          std::span<const SmoothingPatch> p_patches, std::vector<Point3> p_reference_vertices) const;
+                                                          std::span<const SmoothingPatch> p_patches,
+                                                          std::vector<Point3> p_reference_vertices,
+                                                          std::span<const Index> p_fixed_control_indices) const;
 
         /// Optimizes one patch in local chart coordinates with Newton steps and backtracking.
         ///
@@ -192,21 +194,21 @@ namespace cpgeo::detail
         ///     allowance for this patch.
         /// @param[in] p_local_vertices Unit-sphere vertices in patch order, with the movable
         ///     vertices first.
+        /// @param[in] p_fixed_control_indices Source control indices in fixed seed order for reconstruction.
+        ///     An empty span evaluates every seed on the source surface during sampling.
         /// @return Updated movable vertices in patch order for the producer to commit.
         [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &p_source, const SmoothingPatch &p_patch,
-                                                       std::vector<Point3> p_local_vertices) const;
+                                                       std::vector<Point3> p_local_vertices,
+                                                       std::span<const Index> p_fixed_control_indices) const;
 
-        /// Fits candidate control positions to physical targets by regularized least squares.
-        ///
-        /// @param[in] p_candidate Candidate state supplying the basis for the fitted controls.
-        /// @param[in] p_fixed_targets Sampled source positions for the fixed prefix. The other
-        ///     fitting targets are the initial candidate control positions.
-        /// @param[in] p_matching_alpha Nonnegative regularization weight. Zero selects ordinary
-        ///     least squares.
-        /// @return Physical control positions in candidate order with the prescribed prefix preserved
-        ///     exactly.
-        [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
-                                                             std::span<const Point3> p_fixed_targets, double p_matching_alpha) const;
+        /// Fits free control displacements by regularized least squares on the final topology.
+        /// @param[in,out] p_candidate Candidate state receiving the fitted controls. Symmetric surfaces
+        ///     move complete orbits and validate the stitched mesh before accepting a step.
+        /// @param[in] p_fixed_targets Sampled targets for fixed rows of the ordinary fit.
+        ///     Symmetric fits use the initial primary positions as targets for all query rows.
+        /// @param[in] p_matching_alpha Nonnegative displacement regularization.
+        void fit_control_points(SurfaceState &p_candidate, std::span<const Point3> p_fixed_targets,
+                                double p_matching_alpha) const;
 
         /// Partitions the reference domain according to the requested control-node count.
         ///

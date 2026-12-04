@@ -19,26 +19,36 @@
 
 | 执行顺序 | 实现入口 | 阶段结果 |
 | --- | --- | --- |
-| 1. 曲面撒点 | `sample_reconstruction_mesh` | 调整参考种子密度，逐轮分片平滑与翻边，映射到物理曲面并恢复固定点坐标 |
+| 1. 曲面撒点 | `sample_mesh` | 调整参考种子密度，逐轮分片平滑与翻边，映射到物理曲面并恢复固定点坐标 |
 | 2. 应用实例对称约束 | `apply_sample_symmetry` | 切出主区、复制网格、缝合接缝，生成控制点对应表 |
 | 3. 参数化 | `SurfaceBuilder::build` | 按候选网格的连接建立参考域，登记固定点及群作用对应表 |
 | 4. 全域翻边 | `SurfaceSymmetry::optimize_reconstruction_edges` | 按物理质量选取对角线，连接改变后重建参考域和支撑索引 |
-| 5. 最小化匹配误差 | `fit_control_points`、`fit_primary` | 按拟合开关求解自由控制点位移，对称分支求解主区轨道自由度 |
+| 5. 最小化匹配误差 | `fit_control_points` | 按拟合开关求解自由控制点位移，对称分支求解主区轨道自由度 |
 
-普通撒点在 `refine_reference_mesh` 中先调用 `adapt_seed_density`。每轮密度调整按物理边长排列候选边，由 `apply_seed_edits` 收缩短边、分裂长边。随后每轮构造分片，调用 `run_patch_sweep` 最小化势能，待各分片提交后翻边。普通模型与对称模型共用此采样阶段。实例的生成元决定采样后的切割、复制与缝合操作。
+独立采样和重建共用 `sample_mesh` 与 `sample_reference_mesh`。独立采样默认允许所有种子移动。重建传入曲面保存的固定控制点索引，将对应种子放在前缀。两条入口默认沿用源控制网格的半边连接，自定义参考种子使用球面三角剖分。
+
+采样在 `refine_reference_mesh` 中先调用 `adapt_seed_density`。每轮密度调整按物理边长排列候选边，由 `apply_seed_edits` 收缩短边、分裂长边。随后每轮构造分片，调用 `run_patch_sweep` 最小化势能，待各分片提交后翻边。普通模型与对称模型共用此采样阶段。实例的生成元决定采样后的切割、复制与缝合操作。
 
 ## 从采样网格到控制网格
 
-设 $h$ 为目标物理边长。密度调整按映射后的位置量取边长。两个自由端点间短于 $0.5h$ 的边进入收缩队列，长于 $1.5h$ 且含自由端点的边进入分裂队列。两类操作都以参考球端点向量之和的单位方向作为中点。平滑时将可动节点移入局部球极参数图。设 $X_i$ 为第 $i$ 个参考点映射后的物理位置，每片按 $E=\sum_{(i,j)\in E_{\rm patch}}\lVert X_i-X_j\rVert^4$ 优化图上坐标，再提升到参考球。翻边使用映射后的物理坐标计分，连接关系仍索引同一批参考节点。物理采样沿用这组连接，将顶点替换为源曲面的求值结果。
+设 $h$ 为目标物理边长。密度调整按映射后的位置量取边长。两个自由端点间短于 $0.5h$ 的边进入收缩队列，长于 $1.5h$ 且含自由端点的边进入分裂队列。两类操作都以参考球端点向量之和的单位方向作为中点。
 
-重建器在平滑结束后遍历整个候选网格的内边。翻边改变连接时，构建器按选定的半边拓扑重新生成参考球节点、支撑半径及邻域索引。启用控制点拟合时，设 $B_{ij}$ 为候选曲面在参考节点 $i$ 处对控制点 $j$ 的归一化权重，$P_0$ 为初始控制位置，$Y$ 为目标位置。三个坐标分量分别求解
+平滑时将可动节点移入局部球极参数图。设 $X_i$ 为第 $i$ 个弹簧端点的物理位置，每片按 $E=\sum_{(i,j)\in E_{\rm patch}}\lVert X_i-X_j\rVert^4$ 优化图上坐标，再提升到参考球。
+
+重建时，连接固定控制点的弹簧以该点的原始物理坐标为端点。自由端点取源曲面的映射坐标。独立采样时，两端均取映射坐标。含固定控制点的重建分片以本次分片优化开始时各弹簧的物理边长计算均方根。完整牛顿试步通过参考球定向和体积检查后，将各活动顶点映射回源曲面。所有活动顶点从当前物理位置到试步物理位置的直线距离均小于等于该均方根的 0.1% 时，触发小步停止。
+
+翻边使用映射后的物理坐标计分，连接关系仍索引同一批参考节点。物理采样沿用这组连接，将顶点替换为源曲面的求值结果。
+
+重建器在平滑结束后遍历整个候选网格的内边。翻边改变连接时，构建器按选定的半边拓扑重新生成参考球节点、支撑半径及邻域索引。启用拟合时，以 $P_0$ 表示候选控制点，$B$ 表示拟合查询行的稀疏基函数矩阵，$Y$ 表示查询行的目标位置。$R$ 将自由控制点位移 $d$ 展开为整张控制网格的位移，固定控制点在该映射中对应零行。两类曲面共用正则化共轭梯度最小二乘求解器（CGLS），目标为
 
 $$
-\min_{\Delta P}\;\lVert B(P_0+\Delta P)-Y\rVert_2^2+\alpha\lVert\Delta P\rVert_2^2,
-\qquad \Delta P_j=0\quad(j\text{ 属于固定前缀}).
+\min_d \; \lVert BRd-(Y-BP_0)\rVert_2^2 + \alpha\lVert d\rVert_2^2 .
 $$
 
-固定行的目标取源曲面的采样位置，其余行取初始控制位置。内核用稀疏权重分别计算 $Bv$ 和 $B^Tr$，沿共轭方向更新自由点的位移。
+| 曲面 | 查询行与目标 $Y$ | 自由度与位移提交 |
+| --- | --- | --- |
+| 普通曲面 | 全部参考节点。固定行取源曲面采样位置，其余行取候选控制点坐标。 | 按三个坐标分量分别求解，自由点直接施加位移。 |
+| 对称曲面 | 主区参考节点，各行均取相应主控制点的候选坐标。 | 自由主点的 XYZ 联合求解。固定轨道和接缝轨道锁定，各副本按对称变换的线性部分传递位移。提交前对复制后的网格做接缝有效性检查，按需折半回溯。 |
 
 样条拟合使用独立的参数分区。每张子片在两个参数方向上依次解一维插值系统，得到张量积三次 B 样条控制网。面片上的位置可写为 $S(u,v)=\sum_{i,j}N_{i,3}(u)N_{j,3}(v)P_{ij}$。实现沿共享边协调相邻片，并用采样误差选择细分位置。
 
@@ -60,24 +70,18 @@ class SurfaceReconstructor
 {
 public:
     SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_mapper);
-    [[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &p_source,
-                                                     const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
-    [[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &p_source,
-                                           const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
+    [[nodiscard]] TriangleMesh sample_reference_mesh(
+        const SurfaceState &p_source, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+        std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices = {}) const;
+    [[nodiscard]] TriangleMesh sample_mesh(
+        const SurfaceState &p_source, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+        std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices = {}) const;
     [[nodiscard]] SplineFit fit_spline_patches(const SurfaceState &p_source, const FitOptions &p_options) const;
     [[nodiscard]] SurfaceState reconstruct(const SurfaceState &p_source,
                                            const ReconstructionOptions &p_options) const;
 
 private:
-    struct ReconstructionSample
-    {
-        SymmetricMesh m_controls;
-        std::vector<Point3> m_fixed_targets;
-    };
-    static TriangleMesh order_fixed_seeds(const SurfaceSnapshot &p_geometry);
-    ReconstructionSample sample_reconstruction_mesh(const SurfaceState &p_source, const SamplingOptions &p_sampling) const;
     static void apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints);
-    void fit_primary(SurfaceState &p_candidate, double p_alpha) const;
     struct SmoothingPatch
     {
         std::vector<Index> m_vertex_indices;
@@ -106,7 +110,8 @@ private:
         Point3 m_tangent_v;
     };
     void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
-                                                     TriangleMesh &p_mesh, std::size_t p_fixed) const;
+                               TriangleMesh &p_mesh, std::size_t p_fixed,
+                               std::span<const Index> p_fixed_control_indices) const;
     using SeedEdge = std::tuple<double, Index, Index>;
     enum class DensityChange { none, collapsed, split };
     static std::vector<SeedEdge> rank_seed_edges(const TriangleMesh &p_mesh, std::span<const Point3> p_positions,
@@ -117,11 +122,14 @@ private:
     [[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> p_reference_vertices,
                                                                              const HalfEdgeMesh &p_topology, std::size_t p_fixed_count);
     [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &p_source,
-                                                      std::span<const SmoothingPatch> p_patches, std::vector<Point3> p_reference_vertices) const;
+                                                      std::span<const SmoothingPatch> p_patches,
+                                                      std::vector<Point3> p_reference_vertices,
+                                                      std::span<const Index> p_fixed_control_indices) const;
     [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &p_source, const SmoothingPatch &p_patch,
-                                                   std::vector<Point3> p_local_vertices) const;
-    [[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
-                                                         std::span<const Point3> p_fixed_targets, double p_matching_alpha) const;
+                                                   std::vector<Point3> p_local_vertices,
+                                                   std::span<const Index> p_fixed_control_indices) const;
+    void fit_control_points(SurfaceState &p_candidate, std::span<const Point3> p_fixed_targets,
+                            double p_matching_alpha) const;
     [[nodiscard]] std::vector<SplineTile> partition_spline_tiles(const SurfaceState &p_source,
                                                                  const std::optional<AxialChart> &p_chart, const FitOptions &p_options) const;
     [[nodiscard]] SplineFit fit_spline_tiles(const SurfaceState &p_source, std::vector<SplineTile> p_tiles,
@@ -192,15 +200,16 @@ SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_map
 
 ### 采样与分片平滑
 
-有序种子的球面连接关系由 [`utils::triangulate_unit_sphere`](triangulation.md#fn-cpgeo-utils-triangulate-unit-sphere) 生成。采样器按物理边长调整种子密度，并在密度调整和分片平滑中保留固定种子的坐标和索引。每轮平滑开始时，把重叠三角面的体积额度分给涉及它的分片。独立分片可以并行，存在读写冲突的分片按序提交。所有分片提交后再翻边，进入下一轮。整轮 5% 的体积约束按轮次入口的参考球连接关系计算。
+显式传入的有序种子的球面连接关系由 [`utils::triangulate_unit_sphere`](triangulation.md#fn-cpgeo-utils-triangulate-unit-sphere) 生成。采样器按物理边长调整种子密度，并在密度调整和分片平滑中保留固定种子的坐标和索引。每轮平滑开始时，把重叠三角面的体积额度分给涉及它的分片。独立分片可以并行，存在读写冲突的分片按序提交。所有分片提交后再翻边，进入下一轮。整轮 5% 的体积约束按轮次入口的参考球连接关系计算。
 
 <a id="fn-cpgeo-detail-surfacereconstructor-sample-reference-mesh"></a>
 
 #### `sample_reference_mesh`
 
 ```cpp
-[[nodiscard]] TriangleMesh sample_reference_mesh(const SurfaceState &p_source,
-                                                 const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
+[[nodiscard]] TriangleMesh sample_reference_mesh(
+    const SurfaceState &p_source, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+    std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices = {}) const;
 ```
 
 **功能**　在参考球上调整种子密度并执行指定轮数的分片平滑。
@@ -214,17 +223,19 @@ SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_map
 | `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
 | `p_options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
 | `p_initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
-| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 显式锁定参考坐标的种子前缀长度。默认普通采样取零。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 重建传入的源控制点索引，顺序决定固定前缀。此时采用源网格，`p_fixed_count` 取零。独立采样使用空视图。 |
 
-**返回值**　`TriangleMesh`。拥有顶点和连接关系的参考球网格。前 `p_fixed_count` 个种子保留原坐标和索引。
+**返回值**　`TriangleMesh`。拥有顶点和连接关系的参考球网格。固定参考种子或指定控制点占据输出网格的固定前缀。
 
 <a id="fn-cpgeo-detail-surfacereconstructor-sample-mesh"></a>
 
 #### `sample_mesh`
 
 ```cpp
-[[nodiscard]] TriangleMesh sample_mesh(const SurfaceState &p_source,
-                                       const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes, std::size_t p_fixed_count) const;
+[[nodiscard]] TriangleMesh sample_mesh(
+    const SurfaceState &p_source, const SamplingOptions &p_options, std::span<const Point3> p_initial_nodes,
+    std::size_t p_fixed_count, std::span<const Index> p_fixed_control_indices = {}) const;
 ```
 
 **功能**　把参考采样网格映射到物理空间。
@@ -238,7 +249,8 @@ SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_map
 | `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
 | `p_options` | 输入 | `const SamplingOptions &` | 物理目标边长与分片平滑轮数。 |
 | `p_initial_nodes` | 输入 | `std::span<const Point3>` | 单位参考球上的有序种子。空视图表示采用曲面当前参考节点。 |
-| `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_fixed_count` | 输入 | `std::size_t` | 显式锁定参考坐标的种子前缀长度。默认普通采样取零。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 重建传入的源控制点索引，顺序决定固定前缀。此时采用源网格，`p_fixed_count` 取零。独立采样使用空视图。 |
 
 **返回值**　`TriangleMesh`。物理采样网格，相同输入产生与 `sample_reference_mesh` 相同的顶点顺序和连接关系。
 
@@ -329,7 +341,8 @@ $$
 
 ```cpp
 void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p_options,
-                           TriangleMesh &p_mesh, std::size_t p_fixed) const;
+                           TriangleMesh &p_mesh, std::size_t p_fixed,
+                           std::span<const Index> p_fixed_control_indices) const;
 ```
 
 **功能**　按物理边长调整参考网格密度，依次完成分片调和优化与整体翻边。全部阶段原地复用候选坐标和半边拓扑。
@@ -342,6 +355,7 @@ void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p
 | `p_options` | 输入 | `const SamplingOptions &` | 目标间距与分片优化轮数。 |
 | `p_mesh` | 输入/输出 | `TriangleMesh &` | 原地编辑的参考球坐标和半边拓扑。 |
 | `p_fixed` | 输入 | `std::size_t` | 保留原坐标的固定点前缀长度。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 重建时按固定种子顺序排列的源控制点索引，用于读取原始物理坐标。独立采样使用空视图。 |
 
 **返回值**　`void`，结果保存在借用的网格对象中。
 
@@ -398,7 +412,9 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 
 ```cpp
 [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &p_source,
-                                                  std::span<const SmoothingPatch> p_patches, std::vector<Point3> p_reference_vertices) const;
+                                                  std::span<const SmoothingPatch> p_patches,
+                                                  std::vector<Point3> p_reference_vertices,
+                                                  std::span<const Index> p_fixed_control_indices) const;
 ```
 
 **功能**　在翻边前执行一轮平滑。独立片共享线程预算，冲突片按序提交。以轮次入口的连接关系计量参考网格体积相对变化，整轮上限为 5%。
@@ -412,6 +428,7 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 | `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
 | `p_patches` | 输入 | `std::span<const SmoothingPatch>` | 按提交顺序排列的平滑分片，包含读写邻域及体积额度。 |
 | `p_reference_vertices` | 输入 | `std::vector<Point3>` | 轮次入口处按网格顶点索引排列的单位球坐标。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 重建时按固定种子顺序排列的源控制点索引，用于读取原始物理坐标。独立采样使用空视图。 |
 
 **返回值**　`std::vector<Point3>`。按原网格顶点顺序排列的一轮更新结果。
 
@@ -455,7 +472,8 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 
 ```cpp
 [[nodiscard]] std::vector<Point3> smooth_patch(const SurfaceState &p_source, const SmoothingPatch &p_patch,
-                                               std::vector<Point3> p_local_vertices) const;
+                                               std::vector<Point3> p_local_vertices,
+                                               std::span<const Index> p_fixed_control_indices) const;
 ```
 
 **功能**　在分片自身的投影图中，用带回溯的牛顿迭代优化活动顶点。
@@ -469,6 +487,7 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 | `p_source` | 输入 | `const SurfaceState &` | 提供本次操作所需几何和映射的原曲面。 |
 | `p_patch` | 输入 | `const SmoothingPatch &` | 本片的活动种子、固定邻域、关联边与面以及体积额度。 |
 | `p_local_vertices` | 输入 | `std::vector<Point3>` | 按分片局部顺序排列的单位球顶点，可移动顶点位于前缀。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 重建时按固定种子顺序排列的源控制点索引，用于读取原始物理坐标。独立采样使用空视图。 |
 
 **返回值**　`std::vector<Point3>`。按局部顺序排列的可移动顶点坐标，供调度器提交。
 
@@ -479,8 +498,8 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 #### `fit_control_points`
 
 ```cpp
-[[nodiscard]] std::vector<Point3> fit_control_points(const SurfaceState &p_candidate,
-                                                     std::span<const Point3> p_fixed_targets, double p_matching_alpha) const;
+void fit_control_points(SurfaceState &p_candidate, std::span<const Point3> p_fixed_targets,
+                        double p_matching_alpha) const;
 ```
 
 **功能**　在候选基函数上进行正则化最小二乘拟合，并精确保持固定控制点位置。
@@ -491,11 +510,11 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_candidate` | 输入 | `const SurfaceState &` | 提供拟合基函数的候选曲面状态。 |
-| `p_fixed_targets` | 输入 | `std::span<const Point3>` | 固定前缀各行在原曲面上的采样位置。其余行使用候选网格的初始控制点坐标作为目标。 |
+| `p_candidate` | 输入/输出 | `SurfaceState &` | 提供基函数、控制点与轨道映射，接收本次拟合的控制点坐标。 |
+| `p_fixed_targets` | 输入 | `std::span<const Point3>` | 普通曲面固定前缀在源曲面上的采样位置。对称曲面各查询行的目标取初始主控制点坐标。 |
 | `p_matching_alpha` | 输入 | `double` | 正则化权重（取值 ≥ 0）。0 表示普通最小二乘。 |
 
-**返回值**　`std::vector<Point3>`。按候选网格索引排列的物理控制点，固定前缀保持候选网格中的指定坐标。
+**返回值**　`void`。拟合结果保存在候选状态的物理控制网格中。
 
 ### B 样条面片拟合
 

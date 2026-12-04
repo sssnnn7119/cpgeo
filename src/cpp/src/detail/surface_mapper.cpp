@@ -8,16 +8,17 @@
 
 namespace cpgeo::detail
 {
-    BasisValue SurfaceMapper::compute_basis_row(const SurfaceSnapshot &p_geometry, const Point3 &p_point,
-                                                std::vector<Index> p_controls, const SphereFrame &p_frame,
+    BasisValue SurfaceMapper::compute_basis_row(const SurfaceState &p_state, const Point3 &p_point,
+                                                const SphereFrame &p_frame,
                                                 const EvaluationOrder p_order)
     {
         utils::validate_query(p_point, p_order);
         const bool first = p_order >= EvaluationOrder::first, second = p_order == EvaluationOrder::second;
         if (first && p_point == p_frame.m_pole)
             throw std::invalid_argument("Chart derivative at the projection pole");
-        const auto support_count = p_controls.size();
-        BasisValue row{{0, support_count}, std::move(p_controls), std::vector<double>(support_count), {}, {}};
+        auto controls = p_state.m_support_index.candidates(p_point);
+        const auto support_count = controls.size();
+        BasisValue row{{0, support_count}, std::move(controls), std::vector<double>(support_count), {}, {}};
         if (support_count == 0)
             return row;
         const auto jacobian = first ? utils::chart_first(p_point, p_frame) : FirstDerivative{};
@@ -31,8 +32,8 @@ namespace cpgeo::detail
         std::array<double, 4> total_second{};
         for (std::size_t support_index = 0; support_index < support_count; ++support_index) {
             const auto index = row.m_control_indices[support_index];
-            const auto &knot = p_geometry.m_reference_nodes[index];
-            const double radius = p_geometry.m_thresholds[index];
+            const auto &knot = p_state.m_geometry.m_reference_nodes[index];
+            const double radius = p_state.m_geometry.m_thresholds[index];
             const Point3 delta{p_point[0] - knot[0], p_point[1] - knot[1], p_point[2] - knot[2]};
             const double relative_radius = std::hypot(delta[0], delta[1], delta[2]) / radius;
             const double remaining_radius = 1 - relative_radius,
@@ -106,14 +107,13 @@ namespace cpgeo::detail
         return row;
     }
 
-    BasisValue SurfaceMapper::assemble_basis(const SurfaceState &p_state, const std::span<const Point3> p_points,
-                                             const SphereFrame &p_frame, const EvaluationOrder p_order) const
+    BasisValue SurfaceMapper::basis_reference(const SurfaceState &p_state, const std::span<const Point3> p_points,
+                                            const EvaluationOrder p_order) const
     {
         if (p_order < EvaluationOrder::position || p_order > EvaluationOrder::second)
             throw std::invalid_argument("Invalid derivative order");
         const auto rows = utils::map_rows(p_points.size(), [&](const auto p_query_index) {
-            return compute_basis_row(p_state.m_geometry, p_points[p_query_index],
-                                     p_state.m_support_index.candidates(p_points[p_query_index]), p_frame, p_order);
+            return compute_basis_row(p_state, p_points[p_query_index], {}, p_order);
         });
         BasisValue basis;
         basis.m_query_point_offsets.reserve(p_points.size() + 1);
@@ -153,9 +153,7 @@ namespace cpgeo::detail
         if (p_order == EvaluationOrder::second)
             result.m_second.resize(p_points.size());
         result.m_positions = utils::map_rows(p_points.size(), [&](const auto p_query_index) {
-            const auto row =
-                compute_basis_row(p_state.m_geometry, p_points[p_query_index],
-                                  p_state.m_support_index.candidates(p_points[p_query_index]), p_frame, p_order);
+            const auto row = compute_basis_row(p_state, p_points[p_query_index], p_frame, p_order);
             Point3 position{};
             for (std::size_t support_index = 0; support_index < row.m_value.size(); ++support_index) {
                 const auto &control = p_state.m_geometry.m_control_mesh.m_vertices[row.m_control_indices[support_index]];
@@ -193,12 +191,6 @@ namespace cpgeo::detail
                                                 const EvaluationOrder p_order) const
     {
         return evaluate_reference(p_state, uv_to_reference(p_uv_points).m_positions, p_order);
-    }
-
-    BasisValue SurfaceMapper::basis_reference(const SurfaceState &p_state, const std::span<const Point3> p_points,
-                                              const EvaluationOrder p_order) const
-    {
-        return assemble_basis(p_state, p_points, {}, p_order);
     }
 
     BasisValue SurfaceMapper::basis_uv(const SurfaceState &p_state, const std::span<const Point2> p_uv_points,

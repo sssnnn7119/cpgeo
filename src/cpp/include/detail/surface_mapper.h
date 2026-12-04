@@ -76,31 +76,16 @@ namespace cpgeo::detail
                                                          EvaluationOrder p_order = EvaluationOrder::position) const;
 
     private:
-        /// Assembles the sparse basis for a batch of chart queries.
-        ///
-        /// @param[in] p_state Surface geometry and its matching reference-domain support index.
-        /// @param[in] p_reference_points Unit-sphere coordinates, one (x,y,z) vector per query.
-        /// @param[in] p_frame Orthonormal axes and projection pole defining the local
-        ///     stereographic chart.
-        /// @param[in] p_order Highest derivative order to include in the result.
-        /// @return One CSR row per query with weights and all derivatives through order.
-        [[nodiscard]] BasisValue assemble_basis(const SurfaceState &p_state, std::span<const Point3> p_reference_points,
-                                                const SphereFrame &p_frame, EvaluationOrder p_order) const;
-
         /// Evaluates the normalized compact-support basis for a single query.
         ///
-        /// @param[in] p_geometry Snapshot containing reference nodes and their support
-        ///     thresholds.
+        /// @param[in] p_state Reference nodes, thresholds and their support index.
         /// @param[in] p_reference_point One query direction on the unit reference sphere.
-        /// @param[in] p_control_indices Owned indices of the control points contributing to this query,
-        ///     in result order.
         /// @param[in] p_frame Orthonormal axes and projection pole defining the local
         ///     stereographic chart.
         /// @param[in] p_order Highest derivative order to include in the result.
-        /// @return One CSR row containing weights and chart derivatives through order in the
-        ///     supplied control-index order.
-        [[nodiscard]] static BasisValue compute_basis_row(const SurfaceSnapshot &p_geometry,
-                                                          const Point3 &p_reference_point, std::vector<Index> p_control_indices,
+        /// @return One CSR row of weights and chart derivatives in support-index order.
+        [[nodiscard]] static BasisValue compute_basis_row(const SurfaceState &p_state,
+                                                          const Point3 &p_reference_point,
                                                           const SphereFrame &p_frame, EvaluationOrder p_order);
     };
 } // namespace cpgeo::detail
