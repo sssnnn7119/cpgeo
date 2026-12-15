@@ -1051,6 +1051,19 @@ CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 
 <a id="example"></a>
 
+## 交互式 HTML 导出
+
+```python
+from cpgeo import CPGEO
+
+with CPGEO.load("surface.npz") as surface:
+    surface.export_html("surface.html")
+```
+
+浏览器可离线打开此文件。左侧沿单位球大圆弧绘制参考网格，右侧默认显示物理控制网格。选择“映射曲面”时，右侧顶点取参考节点处的曲面求值，三角面按原拓扑连接。点击任一侧的点或输入从零开始的编号，两侧同步标红，页底列出参考坐标、物理控制点坐标和映射位置。两侧各自采用正交投影和 VTK TrackballCamera 的鼠标操作。左键拖动绕当前焦点旋转，中键或 Shift + 左键平移焦点，滚轮或右键上下拖动缩放，Ctrl + 左键绕视线滚转。触屏上轻点选点，单指拖动旋转。双指间距控制以模型中心为基准的缩放，两指中点的位移控制屏幕平移。两种操作可以同时进行。查看器按动画帧平滑更新缩放与位置，平移后捏合时模型中心保持在平移后的屏幕位置。
+
+C 接口 `cpgeo_surface_export_html(surface, &html)` 生成同一文档。`html->m_data` 指向 `html->m_size` 字节 UTF-8 数据。调用方按字节数写出文件，再调用 `cpgeo_html_destroy(html)` 释放文档。
+
 ## STEP 导出示例（Python）
 
 从仓库安装 `python -m pip install '.[step]'` 后，Python 接口通过 OCP 将拟合面片按毫米写成闭合实体。

@@ -11,14 +11,16 @@ cpgeo/
 ├── .github/workflows/release.yml
 ├── cmake/                      # C SDK 安装包配置模板
 ├── include/cpgeo.h             # 公共 C99 接口
+├── tools/generate_bindings.py  # C99 头文件到 ctypes 绑定的生成入口
 ├── src/
 │   ├── cpgeo.cpp               # C ABI 实现
-│   ├── cpp/include/            # C++ 内核声明
-│   ├── cpp/src/                # 对应的 C++ 实现
-│   └── python/cpgeo/
-│       ├── capi.py             # ctypes 声明与动态库加载
-│       ├── surface.py          # Python CPGEO 类
-│       └── bin/                # 当前平台的构建产物
+│   ├── include/                # C++ 内核声明
+│   └── kernel/                 # 对应的 C++ 实现
+├── python/cpgeo/
+│   ├── _bindings.py            # 从 cpgeo.h 生成的类型、枚举和函数签名
+│   ├── _native.py              # 动态库加载、NumPy 数组、状态码与资源管理
+│   ├── surface.py              # Python CPGEO 类
+│   └── lib/                    # 当前平台的构建产物
 ├── tests/
 │   ├── cpp/                    # C99 与 C++ 验收
 │   ├── python/                 # Python 接口、数值和 STEP 验收
@@ -28,7 +30,19 @@ cpgeo/
 
 `pyproject.toml` 集中维护项目名称、版本、Python 范围、依赖及多平台配置。`setup.py` 负责调用 CMake，并向 wheel 交付动态库。CMake 负责 C++20 编译、OpenMP、目标架构与 C SDK 安装。Python 通过 ctypes 调用 `cpgeo.h` 对应的接口。
 
-类专用类型和算法位于各 C++ 类的私有部分。`src/cpp/include/types/` 承载模块间交换的数据，`utils/` 承载跨模块复用的方法。
+类专用类型和算法位于各 C++ 类的私有部分。`src/include/types/` 承载模块间交换的数据，`utils/` 承载跨模块复用的方法。
+
+## Python 绑定生成
+
+在 Linux 开发环境中，使用 GCC 的 C99 预处理器和 ctypesgen 读取 `include/cpgeo.h`，再用 Ruff 整理生成文件。两个 Python 工具的版本固定在 `tools/requirements-bindings.txt`。
+
+```bash
+python -m pip install -r tools/requirements-bindings.txt
+python tools/generate_bindings.py
+python tools/generate_bindings.py --check
+```
+
+头文件与生成的 `python/cpgeo/_bindings.py` 一同提交。源码发行任务检查生成结果，每个平台的验收任务用本机 C 编译器核对结构体大小与字段偏移。源码包和 wheel 都携带生成文件，安装依赖由 `pyproject.toml` 管理。`CPGEO_*_INIT` 聚合初始化宏用于 C 调用方，Python 的便捷参数由封装层提供。
 
 ## 发行物
 
@@ -56,15 +70,15 @@ python -m pip install -e ".[test,step]"
 python -m pytest tests/python -q
 ```
 
-开发安装将当前平台动态库放入 `src/python/cpgeo/bin/`。C++ 修改后再次执行安装命令，CMake 完成增量编译。
+开发安装将当前平台动态库放入 `python/cpgeo/lib/`。C++ 修改后再次执行安装命令，CMake 完成增量编译。
 
 | 平台 | CPGEO 动态库 |
 | --- | --- |
-| Linux | `cpgeo/bin/libcpgeo.so` |
-| Windows | `cpgeo/bin/cpgeo.dll` |
-| macOS | `cpgeo/bin/libcpgeo.dylib` |
+| Linux | `cpgeo/lib/libcpgeo.so` |
+| Windows | `cpgeo/lib/cpgeo.dll` |
+| macOS | `cpgeo/lib/libcpgeo.dylib` |
 
-`CPGEO_LIBRARY` 指定完整动态库路径，用于调试专门的 CMake 构建。默认加载位置为已安装包的 `bin/`。加载过程校验 C ABI 版本 1。
+`CPGEO_LIBRARY` 指定完整动态库路径，用于调试专门的 CMake 构建。默认加载位置为已安装包的 `lib/`。加载过程校验 C ABI 版本 1。
 
 ## 本地发行包
 
@@ -118,7 +132,6 @@ python -m pip install -e .
 | Linux AArch64 | `ubuntu-24.04-arm` | `manylinux_2_28_aarch64` | 原生 ARM Runner、manylinux 容器与 auditwheel |
 | Windows x86-64 | `windows-2022` | `win_amd64` | MSVC 与 delvewheel |
 | Windows ARM64 | `windows-11-arm` | `win_arm64` | 原生 ARM Runner、MSVC ARM64 与 delvewheel |
-| macOS Intel | `macos-15-intel` | `macosx_15_0_x86_64` | Apple Clang、Homebrew libomp 与 delocate |
 | macOS Apple Silicon | `macos-15` | `macosx_15_0_arm64` | Apple Clang、Homebrew libomp 与 delocate |
 
 Linux 发布基线为 glibc 2.28。manylinux 构建镜像提供 C++20 编译环境。[C++ 标准与 manylinux 镜像](https://cibuildwheel.pypa.io/en/stable/cpp_standards/)
@@ -129,11 +142,11 @@ OpenMP 在构建环境可用时启用，其他环境沿用内核的线程与串�
 
 ## GitHub Actions 流程
 
-工作流文件为 `.github/workflows/release.yml`。
+工作流文件为 `.github/workflows/release.yml`。原生验收、可编辑安装及各平台 wheel 构建统一使用 Ninja 和 Release 配置，`CMAKE_BUILD_PARALLEL_LEVEL=4` 限制同时执行的构建任务数。Windows 任务先按 Runner 架构加载 MSVC 开发环境，由开发环境选择 x64 或 ARM64 目标。
 
 1. **原生验收**：Linux、Windows x86-64、Windows ARM64、macOS 分别运行 C99/C++ 测试及 Python 开发安装测试。
 2. **源码包**：检查版本号，生成源码发行包，执行元数据检查并保存 artifact。
-3. **平台 wheel**：六个平台下载同一源码包，执行编译、依赖修复和安装测试。
+3. **平台 wheel**：五个平台下载同一源码包，执行编译、依赖修复和安装测试。
 4. **wheel 验收**：检查 `py3-none-<平台>` 标签、动态库格式及包内平台一致性，保存 artifact。
 5. **发布任务**：各项验收通过后，由触发方式选择 PyPI、TestPyPI 或构建产物下载。
 

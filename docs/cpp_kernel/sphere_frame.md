@@ -2,7 +2,7 @@
 
 # 局部球极参数图
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/sphere_frame.h) · [实现](../../src/cpp/src/utils/sphere_frame.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/sphere_frame.h) · [实现](../../src/kernel/utils/sphere_frame.cpp)
 
 切向基与极点构成局部正交标架。投影和提升在同一标架中互为逆映射。
 

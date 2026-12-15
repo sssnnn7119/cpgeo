@@ -147,15 +147,17 @@ int main()
     const auto &[positions, first, second] = uv_second;
     CHECK(positions.size() == 1 && first.size() == 1 && second.size() == 1);
     CHECK(uv_value.m_first.empty() && uv_value.m_second.empty() && uv_first.m_second.empty());
-    CHECK(uv_first.m_positions == positions && uv_value.m_positions == positions && uv_first.m_first == first);
+    CHECK(uv_value.m_positions == positions);
+    CHECK(uv_first.m_positions == positions);
+    CHECK(uv_first.m_first == first);
     const std::array<Point3, 1> expected{reference_position(surface.snapshot(), sphere.at(0))};
     check_points(positions, expected, 1e-9);
     const auto ref_value = surface.evaluate_reference(sphere);
     const auto ref_first_order = surface.evaluate_reference(sphere, EvaluationOrder::first);
     const auto reference_evaluation = surface.evaluate_reference(sphere, EvaluationOrder::second);
     CHECK(ref_value.m_first.empty() && ref_value.m_second.empty() && ref_first_order.m_second.empty());
-    CHECK(ref_first_order.m_positions == reference_evaluation.m_positions &&
-          ref_value.m_positions == reference_evaluation.m_positions);
+    CHECK(ref_value.m_positions == reference_evaluation.m_positions);
+    CHECK(ref_first_order.m_positions == reference_evaluation.m_positions);
     CHECK(ref_first_order.m_first == reference_evaluation.m_first);
     check_points(reference_evaluation.m_positions, positions, 1e-10);
     const auto &ref_first = reference_evaluation.m_first;

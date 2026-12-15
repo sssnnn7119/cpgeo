@@ -1,6 +1,6 @@
 # 参数图微分
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/chart_derivatives.h) · [实现](../../src/cpp/src/utils/chart_derivatives.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/chart_derivatives.h) · [实现](../../src/kernel/utils/chart_derivatives.cpp)
 
 在指定正交标架下计算逆球极投影的一阶及二阶导数，供基函数与物理映射应用链式法则。
 

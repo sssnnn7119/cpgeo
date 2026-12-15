@@ -1,5 +1,6 @@
 #include "check.h"
 #include <cpgeo.h>
+#include <string.h>
 
 // Checks that snapshots taken before and after an update retain independent data after
 // surface destruction.
@@ -78,7 +79,12 @@ static void test_snapshot_lifetime(void)
     CHECK(cpgeo_snapshot_create(surface, &after) == CPGEO_OK && after);
     const cpgeo_basis_value *persistent = NULL;
     CHECK(cpgeo_surface_basis_uv(surface,uv_point,1,CPGEO_BASIS_SECOND,&persistent) == CPGEO_OK);
+    const cpgeo_html *html = NULL;
+    CHECK(cpgeo_surface_export_html(NULL, &html) == CPGEO_INVALID_ARGUMENT && html == NULL);
+    CHECK(cpgeo_surface_export_html(surface, &html) == CPGEO_OK && html);
     cpgeo_surface_destroy(surface);
+    CHECK(html->m_size >= 15 && memcmp(html->m_data, "<!doctype html>", 15) == 0);
+    cpgeo_html_destroy(html);
     CHECK(persistent->m_query_count == 1 && persistent->m_nonzero_count > 0);
     double sum = 0;
     for (size_t entry_index = 0; entry_index < persistent->m_nonzero_count; ++entry_index)
@@ -130,6 +136,7 @@ int main(void)
     test_symmetry_generators();
     cpgeo_surface_destroy(NULL);
     cpgeo_snapshot_destroy(NULL);
+    cpgeo_html_destroy(NULL);
     cpgeo_mesh_destroy(NULL);
     cpgeo_symmetric_mesh_destroy(NULL);
     cpgeo_basis_value_destroy(NULL);

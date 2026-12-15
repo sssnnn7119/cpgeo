@@ -4,7 +4,7 @@
 
 # 曲面映射与基函数
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/detail/surface_mapper.h) · [实现](../../src/cpp/src/detail/surface_mapper.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/detail/surface_mapper.h) · [实现](../../src/kernel/detail/surface_mapper.cpp)
 
 映射器对活跃支撑域计算归一化权重，并按控制点坐标的加权和求物理位置及导数。
 
@@ -20,6 +20,8 @@
 class SurfaceMapper
 {
 public:
+    [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+
     [[nodiscard]] EvaluationResult evaluate_reference(
         const SurfaceState &p_state, std::span<const Point3> p_reference_points,
         EvaluationOrder p_order = EvaluationOrder::position) const;
@@ -42,11 +44,8 @@ public:
 
 private:
 
-    [[nodiscard]] BasisValue assemble_basis(const SurfaceState &p_state, std::span<const Point3> p_reference_points,
-                                            const SphereFrame &p_frame, EvaluationOrder p_order) const;
-
-    [[nodiscard]] static BasisValue compute_basis_row(const SurfaceSnapshot &p_geometry,
-                                                      const Point3 &p_reference_point, std::vector<Index> p_control_indices,
+    [[nodiscard]] static BasisValue compute_basis_row(const SurfaceState &p_state,
+                                                      const Point3 &p_reference_point,
                                                       const SphereFrame &p_frame, EvaluationOrder p_order);
 };
 ```
@@ -59,6 +58,7 @@ private:
 
 | 成员函数 | 访问级别 | 用途 |
 | --- | --- | --- |
+| [`evaluate_position`](#fn-cpgeo-detail-surfacemapper-evaluate-position) | 公有（`public`） | 计算一个参考球查询点的物理位置。 |
 | [`evaluate_reference`](#fn-cpgeo-detail-surfacemapper-evaluate-reference) | 公有（`public`） | 按单位球坐标一次计算物理位置及截至指定阶数的固定 UV 导数。 |
 | [`basis_reference`](#fn-cpgeo-detail-surfacemapper-basis-reference) | 公有（`public`） | 计算归一化权重与截至指定阶数的固定 UV 导数。 |
 | [`evaluate_uv`](#fn-cpgeo-detail-surfacemapper-evaluate-uv) | 公有（`public`） | 按固定 UV 坐标一次计算物理位置及截至指定阶数的固定 UV 导数。 |
@@ -66,6 +66,25 @@ private:
 | [`evaluate_in_chart`](#fn-cpgeo-detail-surfacemapper-evaluate-in-chart) | 公有（`public`） | 使用分片自身的球极投影标架求值。 |
 
 ### 参考球查询
+
+<a id="fn-cpgeo-detail-surfacemapper-evaluate-position"></a>
+
+#### `evaluate_position`
+
+```cpp
+[[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+```
+
+**功能**　计算一个单位球查询点的物理位置。样条拟合通过此接口逐点计算配点和误差检查点的目标位置。
+
+**访问级别**　`SurfaceMapper` 的公有静态函数。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_state` | 输入 | `const SurfaceState &` | 曲面几何及其支撑域索引。 |
+| `p_point` | 输入 | `const Point3 &` | 单位球上的查询坐标。 |
+
+**返回值**　`Point3`，模型坐标系中的物理位置。
 
 <a id="fn-cpgeo-detail-surfacemapper-evaluate-reference"></a>
 
@@ -103,7 +122,7 @@ private:
     EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
-**功能**　计算归一化权重与截至指定阶数的固定 UV 导数。
+**功能**　计算归一化权重与截至指定阶数的固定 UV 导数，并按查询点顺序装配 CSR 行。
 
 **所属类**　`cpgeo::detail::SurfaceMapper`。
 
@@ -181,7 +200,7 @@ private:
                                                  EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
-**功能**　使用分片自身的球极投影标架求值。
+**功能**　使用分片自身的球极投影标架求值。各阶批量求值共用位置累加循环，按指定阶数同步累加一阶和二阶导数。
 
 **所属类**　`cpgeo::detail::SurfaceMapper`。
 
@@ -202,42 +221,17 @@ private:
 
 | 成员函数 | 访问级别 | 用途 |
 | --- | --- | --- |
-| [`assemble_basis`](#fn-cpgeo-detail-surfacemapper-assemble-basis) | 私有（`private`） | 按指定阶次装配一批参考点的稀疏基函数。 |
 | [`compute_basis_row`](#fn-cpgeo-detail-surfacemapper-compute-basis-row) | 私有（`private`），静态（`static`） | 在一个参考球点计算归一化权重与截至指定阶数的局部导数。 |
 
 ### 稀疏权重装配
-
-<a id="fn-cpgeo-detail-surfacemapper-assemble-basis"></a>
-
-#### `assemble_basis`
-
-```cpp
-[[nodiscard]] BasisValue assemble_basis(const SurfaceState &p_state, std::span<const Point3> p_reference_points,
-                                        const SphereFrame &p_frame, EvaluationOrder p_order) const;
-```
-
-**功能**　按指定阶次装配一批参考点的稀疏基函数。
-
-**所属类**　`cpgeo::detail::SurfaceMapper`。
-
-**访问级别**　私有（`private`）。
-
-| 参数 | 方向 | C++ 类型 | 说明 |
-| --- | --- | --- | --- |
-| `p_state` | 输入 | `const SurfaceState &` | 同一版曲面的几何及配套的参考域搜索索引。 |
-| `p_reference_points` | 输入 | `std::span<const Point3>` | 参考球查询点 `[N,3]`，每个点为单位向量。 |
-| `p_frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
-| `p_order` | 输入 | `EvaluationOrder` | 最高阶数，包含零阶至该阶的全部结果。 |
-
-**返回值**　`BasisValue`。每个查询点占一行，权重与各阶导数共享稀疏索引。
 
 <a id="fn-cpgeo-detail-surfacemapper-compute-basis-row"></a>
 
 #### `compute_basis_row`
 
 ```cpp
-[[nodiscard]] static BasisValue compute_basis_row(const SurfaceSnapshot &p_geometry,
-                                                  const Point3 &p_reference_point, std::vector<Index> p_control_indices,
+[[nodiscard]] static BasisValue compute_basis_row(const SurfaceState &p_state,
+                                                  const Point3 &p_reference_point,
                                                   const SphereFrame &p_frame, EvaluationOrder p_order);
 ```
 
@@ -249,10 +243,9 @@ private:
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
-| `p_geometry` | 输入 | `const SurfaceSnapshot &` | 提供参考节点和支撑半径的曲面快照。 |
+| `p_state` | 输入 | `const SurfaceState &` | 参考节点、支撑半径及支撑域索引。 |
 | `p_reference_point` | 输入 | `const Point3 &` | 单位参考球上的一个查询方向。 |
-| `p_control_indices` | 输入 | `std::vector<Index>` | 移入结果行的候选控制点索引，顺序决定结果的排列。 |
 | `p_frame` | 输入 | `const SphereFrame &` | 指定切向基和投影极点的局部球极投影标架。 |
 | `p_order` | 输入 | `EvaluationOrder` | 最高阶数，包含零阶至该阶的全部结果。 |
 
-**返回值**　`BasisValue`。单行结果，权重和导数按 `p_control_indices` 顺序排列。
+**返回值**　`BasisValue`。单行结果，权重和导数按支撑域索引返回的控制点顺序排列。

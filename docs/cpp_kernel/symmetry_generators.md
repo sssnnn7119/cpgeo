@@ -1,6 +1,6 @@
 # 对称生成元
 
-[内核目录](../cpp_kernel.md) · [声明](../../src/cpp/include/utils/symmetry_generators.h) · [实现](../../src/cpp/src/utils/symmetry_generators.cpp)
+[内核目录](../cpp_kernel.md) · [声明](../../src/include/utils/symmetry_generators.h) · [实现](../../src/kernel/utils/symmetry_generators.cpp)
 
 镜面法向或旋转轴确定单个物理空间等距变换，矩阵采用行优先齐次坐标格式。
 

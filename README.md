@@ -39,13 +39,13 @@ For a source checkout, `python -m pip install .` invokes CMake through `setup.py
 and installs the Python package together with the shared library. Source builds
 require a C++20 compiler; the Python build environment supplies CMake.
 Use `python -m pip install -e ".[test,step]"` for development. Editable installation
-also builds the native library into `src/python/cpgeo/bin/`.
+also builds the native library into `python/cpgeo/lib/`.
 
 Python calls the C99 interface through `ctypes`. Each wheel contains the native
 library for one OS and architecture and uses the `py3-none-<platform>` tag.
-The release workflow builds Linux x86-64/AArch64, Windows x86-64/ARM64, and macOS
-Intel/Apple Silicon wheels. Windows ARM64 artifacts are tested on Python 3.12
-and 3.14; other platforms use Python 3.10, 3.12, and 3.14.
+The release workflow builds wheels for Linux (x86-64 and AArch64), Windows
+(x86-64 and ARM64), and macOS (Apple Silicon). Windows ARM64 wheels are tested
+on Python 3.12 and 3.14. Other platforms use Python 3.10, 3.12, and 3.14.
 Set `CPGEO_LIBRARY` to select an explicit development build.
 
 ```python
@@ -53,10 +53,14 @@ from cpgeo import CPGEO, set_max_threads
 
 set_max_threads(4)
 with CPGEO.load("surface.npz") as surface:
+    surface.export_html("surface.html")
     vertices, faces = surface.sample_mesh(seed_size=1.0, smoothing_sweeps=2)
     fit = surface.fit_spline_patches(tolerance=0.01, target_nodes=64)
     fit.write_step("surface.stp")
 ```
+
+Open `surface.html` locally to inspect the reference sphere and physical surface.
+Click a point in either view to highlight its matching index and read its coordinates.
 
 `surface.save("surface.npz")` writes a compressed archive containing
 `control_points`, `cp_faces`, and `knot_influence_num`. `CPGEO.save` and
@@ -82,9 +86,9 @@ Each relation maps one primary control to its image using the indexed matrix.
 
 The position tolerance uses model units. STEP export interprets coordinates as
 millimetres. The Python exporter loads `cadquery-ocp` on the first export,
-sews the fitted faces into a solid, and validates the temporary STEP file
-before replacing the destination. Native builds only require the geometry
-kernel's C++ toolchain.
+sews the fitted faces into a solid and replaces the destination after a
+successful write. Self-intersection assessment is left to the caller. Native
+builds only require the geometry kernel's C++ toolchain.
 
 The Python acceptance suite uses pytest and SciPy for independent numerical checks.
 To run the C99, C++ and Python suites, use
@@ -135,10 +139,11 @@ cmake --install build/native --config Release --prefix ./build/install
 | [`CMakeLists.txt`](CMakeLists.txt) | Shared-library target and standalone C SDK installation |
 | [`include/cpgeo.h`](include/cpgeo.h) | Public C99 interface, surface handles, options, and result types |
 | [`src/cpgeo.cpp`](src/cpgeo.cpp) | C99 adapter for the public header |
-| [`src/cpp/include/`](src/cpp/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |
-| [`src/cpp/include/types/`](src/cpp/include/types/) | Shared kernel types; private stage data is nested in its owning class |
-| [`src/cpp/src/`](src/cpp/src/) | C++ translation units mirroring the kernel header tree |
-| [`src/python/cpgeo/`](src/python/cpgeo/) | NumPy surface class and typed C ABI bindings |
+| [`src/include/`](src/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |
+| [`src/include/types/`](src/include/types/) | Shared kernel types; private stage data is nested in its owning class |
+| [`src/kernel/`](src/kernel/) | C++ translation units mirroring the kernel header tree |
+| [`python/cpgeo/`](python/cpgeo/) | NumPy surface class and typed C ABI bindings |
+| [`tools/generate_bindings.py`](tools/generate_bindings.py) | Regenerate the ctypes declarations from `include/cpgeo.h` ([developer instructions](docs/releasing.md#python-绑定生成)) |
 | [`tests/cpp/`](tests/cpp/) | C++ kernel tests, C99 interface tests, and geometric fixtures |
 | [`tests/python/`](tests/python/) | Python binding and STEP round-trip tests |
 | [`tests/packaging/`](tests/packaging/) | Wheel layout, native binary format, and installed-library checks |

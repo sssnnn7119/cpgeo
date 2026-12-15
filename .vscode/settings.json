@@ -2,6 +2,11 @@
     "python-envs.defaultEnvManager": "ms-python.python:conda",
     "python-envs.defaultPackageManager": "ms-python.python:conda",
     "editor.formatOnSave": true,
+    "[python]": {
+        "editor.codeActionsOnSave": {
+            "source.organizeImports.ruff": "explicit"
+        }
+    },
     "cmake.sourceDirectory": "${workspaceFolder}/tests",
     "cmake.buildDirectory": "${workspaceFolder}/build/acceptance",
     "cmake.ctest.debugLaunchTarget": "CPGEO: Debug selected CTest",

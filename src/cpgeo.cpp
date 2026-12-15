@@ -53,6 +53,11 @@ namespace
         cpgeo::BasisValue m_storage;
     };
 
+    struct OwnedHtml : cpgeo_html
+    {
+        std::string m_document;
+    };
+
     /// Translates a complete adapter operation into a public status.
     /// @param[in] p_operation Validates input, performs the call and commits its output.
     /// @return C status corresponding to the operation's result.
@@ -334,6 +339,25 @@ cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_s
 void cpgeo_snapshot_destroy(const cpgeo_snapshot *p_snapshot)
 {
     delete static_cast<const OwnedSnapshot *>(p_snapshot);
+}
+
+cpgeo_status cpgeo_surface_export_html(const cpgeo_surface *p_surface, const cpgeo_html **p_out_html)
+{
+    return guarded([&] {
+        require(p_out_html);
+        *p_out_html = nullptr;
+        require(p_surface);
+        auto result = std::make_unique<OwnedHtml>();
+        result->m_document = p_surface->m_model.export_html();
+        result->m_size = result->m_document.size();
+        result->m_data = result->m_document.data();
+        *p_out_html = result.release();
+    });
+}
+
+void cpgeo_html_destroy(const cpgeo_html *p_html)
+{
+    delete static_cast<const OwnedHtml *>(p_html);
 }
 
 void cpgeo_basis_value_destroy(const cpgeo_basis_value *p_basis)
