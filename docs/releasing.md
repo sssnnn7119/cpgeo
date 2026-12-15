@@ -132,7 +132,6 @@ python -m pip install -e .
 | Linux AArch64 | `ubuntu-24.04-arm` | `manylinux_2_28_aarch64` | 原生 ARM Runner、manylinux 容器与 auditwheel |
 | Windows x86-64 | `windows-2022` | `win_amd64` | MSVC 与 delvewheel |
 | Windows ARM64 | `windows-11-arm` | `win_arm64` | 原生 ARM Runner、MSVC ARM64 与 delvewheel |
-| macOS Intel | `macos-15-intel` | `macosx_15_0_x86_64` | Apple Clang、Homebrew libomp 与 delocate |
 | macOS Apple Silicon | `macos-15` | `macosx_15_0_arm64` | Apple Clang、Homebrew libomp 与 delocate |
 
 Linux 发布基线为 glibc 2.28。manylinux 构建镜像提供 C++20 编译环境。[C++ 标准与 manylinux 镜像](https://cibuildwheel.pypa.io/en/stable/cpp_standards/)
@@ -147,7 +146,7 @@ OpenMP 在构建环境可用时启用，其他环境沿用内核的线程与串�
 
 1. **原生验收**：Linux、Windows x86-64、Windows ARM64、macOS 分别运行 C99/C++ 测试及 Python 开发安装测试。
 2. **源码包**：检查版本号，生成源码发行包，执行元数据检查并保存 artifact。
-3. **平台 wheel**：六个平台下载同一源码包，执行编译、依赖修复和安装测试。
+3. **平台 wheel**：五个平台下载同一源码包，执行编译、依赖修复和安装测试。
 4. **wheel 验收**：检查 `py3-none-<平台>` 标签、动态库格式及包内平台一致性，保存 artifact。
 5. **发布任务**：各项验收通过后，由触发方式选择 PyPI、TestPyPI 或构建产物下载。
 

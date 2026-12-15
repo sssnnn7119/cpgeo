@@ -43,9 +43,9 @@ also builds the native library into `python/cpgeo/lib/`.
 
 Python calls the C99 interface through `ctypes`. Each wheel contains the native
 library for one OS and architecture and uses the `py3-none-<platform>` tag.
-The release workflow builds Linux x86-64/AArch64, Windows x86-64/ARM64, and macOS
-Intel/Apple Silicon wheels. Windows ARM64 artifacts are tested on Python 3.12
-and 3.14; other platforms use Python 3.10, 3.12, and 3.14.
+The release workflow builds wheels for Linux (x86-64 and AArch64), Windows
+(x86-64 and ARM64), and macOS (Apple Silicon). Windows ARM64 wheels are tested
+on Python 3.12 and 3.14. Other platforms use Python 3.10, 3.12, and 3.14.
 Set `CPGEO_LIBRARY` to select an explicit development build.
 
 ```python
