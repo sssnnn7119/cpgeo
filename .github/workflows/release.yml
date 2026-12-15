@@ -24,6 +24,9 @@ jobs:
   native-tests:
     name: Native tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      CMAKE_GENERATOR: Ninja
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
     strategy:
       fail-fast: false
       matrix:
@@ -34,19 +37,27 @@ jobs:
         with:
           python-version: "3.12"
           architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - &msvc
+        name: Configure MSVC for Ninja
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
+          $original = $env:PATH -split ';'
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch $arch -SkipAutomaticLocation
+          $target = $env:VSCMD_ARG_TGT_ARCH -replace '^amd64$', 'x64'
+          if ($target -ne $env:RUNNER_ARCH) { throw "Unexpected MSVC target $target" }
+          $env:PATH -split ';' | Where-Object { $_ -and $_ -notin $original } | Add-Content $env:GITHUB_PATH
+          "CC=cl.exe", "CXX=cl.exe" | Add-Content $env:GITHUB_ENV
+          "INCLUDE=$env:INCLUDE", "LIB=$env:LIB", "LIBPATH=$env:LIBPATH" | Add-Content $env:GITHUB_ENV
+      - name: Install Ninja
+        run: python -m pip install ninja
       - name: C and C++ acceptance tests
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            target_architecture=x64
-            if [[ "$RUNNER_ARCH" == "ARM64" ]]; then
-              target_architecture=ARM64
-            fi
-            cmake -S tests -B build/acceptance -A "$target_architecture" -DCMAKE_CONFIGURATION_TYPES=Release
-          else
-            cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
-          fi
-          cmake --build build/acceptance --config Release --parallel 4
-          ctest --test-dir build/acceptance -C Release --output-on-failure
+          cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/acceptance
+          ctest --test-dir build/acceptance --output-on-failure
       - name: Editable installation
         run: python -m pip install -e ".[test]"
       - name: Check ctypes layouts against the native C compiler
@@ -122,6 +133,7 @@ jobs:
         with:
           python-version: "3.12"
           architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+      - *msvc
       - uses: actions/download-artifact@v7
         with:
           name: source-distribution

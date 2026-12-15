@@ -75,7 +75,7 @@ private:
 [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
 ```
 
-**功能**　计算一个单位球查询点的物理位置。批量位置求值和样条拟合共用此接口。
+**功能**　计算一个单位球查询点的物理位置。样条拟合通过此接口逐点计算配点和误差检查点的目标位置。
 
 **访问级别**　`SurfaceMapper` 的公有静态函数。
 
@@ -200,7 +200,7 @@ private:
                                                  EvaluationOrder p_order = EvaluationOrder::position) const;
 ```
 
-**功能**　使用分片自身的球极投影标架求值。
+**功能**　使用分片自身的球极投影标架求值。各阶批量求值共用位置累加循环，按指定阶数同步累加一阶和二阶导数。
 
 **所属类**　`cpgeo::detail::SurfaceMapper`。
 

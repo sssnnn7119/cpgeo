@@ -143,7 +143,7 @@ OpenMP 在构建环境可用时启用，其他环境沿用内核的线程与串�
 
 ## GitHub Actions 流程
 
-工作流文件为 `.github/workflows/release.yml`。
+工作流文件为 `.github/workflows/release.yml`。原生验收、可编辑安装及各平台 wheel 构建统一使用 Ninja 和 Release 配置，`CMAKE_BUILD_PARALLEL_LEVEL=4` 限制同时执行的构建任务数。Windows 任务先按 Runner 架构加载 MSVC 开发环境，由开发环境选择 x64 或 ARM64 目标。
 
 1. **原生验收**：Linux、Windows x86-64、Windows ARM64、macOS 分别运行 C99/C++ 测试及 Python 开发安装测试。
 2. **源码包**：检查版本号，生成源码发行包，执行元数据检查并保存 artifact。

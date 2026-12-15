@@ -160,15 +160,11 @@ namespace cpgeo::detail
         if (p_order < EvaluationOrder::position || p_order > EvaluationOrder::second)
             throw std::invalid_argument("Invalid derivative order");
         EvaluationResult result;
-        if (p_order == EvaluationOrder::position) {
-            result.m_positions = utils::map_rows(p_points.size(), [&](const std::size_t p_index) {
-                return evaluate_position(p_state, p_points[p_index]);
-            });
-            return result;
-        }
-        result.m_first.resize(p_points.size());
+        if (p_order >= EvaluationOrder::first)
+            result.m_first.resize(p_points.size());
         if (p_order == EvaluationOrder::second)
             result.m_second.resize(p_points.size());
+        // Keep the position sum in the same loop for every order so rounding is consistent.
         result.m_positions = utils::map_rows(p_points.size(), [&](const auto p_query_index) {
             const auto row = compute_basis_row(p_state, p_points[p_query_index], p_frame, p_order);
             Point3 position{};
@@ -176,9 +172,10 @@ namespace cpgeo::detail
                 const auto &control = p_state.m_geometry.m_control_mesh.m_vertices[row.m_control_indices[support_index]];
                 for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis) {
                     position[coordinate_axis] += control[coordinate_axis] * row.m_value[support_index];
-                    for (int first_parameter_axis = 0; first_parameter_axis < 2; ++first_parameter_axis)
-                        result.m_first[p_query_index][coordinate_axis][first_parameter_axis] +=
-                            control[coordinate_axis] * row.m_first[2 * support_index + first_parameter_axis];
+                    if (p_order >= EvaluationOrder::first)
+                        for (int first_parameter_axis = 0; first_parameter_axis < 2; ++first_parameter_axis)
+                            result.m_first[p_query_index][coordinate_axis][first_parameter_axis] +=
+                                control[coordinate_axis] * row.m_first[2 * support_index + first_parameter_axis];
                     if (p_order == EvaluationOrder::second)
                         for (int first_parameter_axis = 0; first_parameter_axis < 2; ++first_parameter_axis)
                             for (int second_parameter_axis = 0; second_parameter_axis < 2;

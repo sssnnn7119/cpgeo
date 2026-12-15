@@ -38,6 +38,8 @@ where = ["python"]
 build = ["cp310-*", "cp312-*", "cp314-*"]
 # Windows ARM64 test dependencies use the Python 3.12 and 3.14 builds.
 skip = ["*-musllinux*", "*-win32", "cp310-win_arm64", "*-manylinux_i686"]
+before-build = "python -m pip install ninja"
+environment = { CMAKE_GENERATOR = "Ninja", CMAKE_BUILD_PARALLEL_LEVEL = "4" }
 test-extras = ["test"]
 test-command = [
     "python {project}/tests/packaging/check_install.py",
@@ -50,8 +52,8 @@ manylinux-aarch64-image = "manylinux_2_28"
 
 [tool.cibuildwheel.macos]
 before-all = "brew install libomp"
-environment = { MACOSX_DEPLOYMENT_TARGET = "15.0", CMAKE_ARGS = "-DOpenMP_CXX_FLAGS='-Xpreprocessor -fopenmp' -DOpenMP_CXX_INCLUDE_DIR=$(brew --prefix libomp)/include -DOpenMP_CXX_LIB_NAMES=omp -DOpenMP_omp_LIBRARY=$(brew --prefix libomp)/lib/libomp.dylib" }
+environment = { CMAKE_GENERATOR = "Ninja", CMAKE_BUILD_PARALLEL_LEVEL = "4", MACOSX_DEPLOYMENT_TARGET = "15.0", CMAKE_ARGS = "-DOpenMP_CXX_FLAGS='-Xpreprocessor -fopenmp' -DOpenMP_CXX_INCLUDE_DIR=$(brew --prefix libomp)/include -DOpenMP_CXX_LIB_NAMES=omp -DOpenMP_omp_LIBRARY=$(brew --prefix libomp)/lib/libomp.dylib" }
 
 [tool.cibuildwheel.windows]
-before-build = "python -m pip install delvewheel"
+before-build = "python -m pip install ninja delvewheel"
 repair-wheel-command = "delvewheel repair --analyze-existing --wheel-dir {dest_dir} {wheel}"
