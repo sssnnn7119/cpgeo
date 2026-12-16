@@ -32,6 +32,10 @@ def check_wheel(path):
         filename, signatures = "libcpgeo.so", (b"\x7fELF",)
     with ZipFile(path) as archive:
         members = set(archive.namelist())
+        if platform.startswith("macosx"):
+            assert not any(Path(name).name.startswith("libomp") for name in members), (
+                "macOS wheels must use standard C++ threads alongside PyTorch"
+            )
         assert {"cpgeo/_bindings.py", "cpgeo/_native.py"} <= members, (
             "Missing ctypes bindings"
         )

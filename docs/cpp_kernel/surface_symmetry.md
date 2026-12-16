@@ -69,15 +69,16 @@ $C$ 包含当前面的质量代价及其与已有邻面的法向代价。$C_N$ �
 ### `build_group`
 
 ```cpp
-[[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source, const SymmetryGroup &p_options) const;
+[[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source, const SymmetryGroup &p_options, bool p_refine_sample = false) const;
 ```
 
-**功能**　对镜面、旋转和组合生成元求有限闭包。保留主区域的原控制点和完整三角形，按群元素复制。镜面两侧用三角带连接对应边，周期边界用有序边界链缝合，交汇处使用已有边界点封口。创建副本顶点的同时写入主点、目标点和变换编号。最终按固定前缀排列顶点，同步重编号三角面和对应三元组。保留的主侧固定点与全部副本组成输出固定前缀。
+**功能**　对镜面、旋转和组合生成元求有限闭包。保留主区域的原控制点和完整三角形，按群元素复制。镜面两侧用三角带连接对应边，周期边界用有序边界链缝合，交汇处使用已有边界点封口。创建副本顶点的同时写入主点、目标点和变换编号。最终按固定前缀排列顶点，同步重编号三角面和对应三元组。保留的主侧固定点与全部副本组成输出固定前缀。重建采样调用可启用一次边中点细分回退。原搜索全部失败后，细分跨越有效切面的边，再执行切割和缝合搜索。固定点之间的边保留原连接。
 
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_source` | 输入 | `const SurfaceSnapshot &` | 原物理曲面。 |
 | `p_options` | 输入 | `const SymmetryGroup &` | 生成元、主区域和固定点选项。 |
+| `p_refine_sample` | 输入 | `bool` | 重建采样的边中点细分开关，默认 `false`。重建器传 `true`，在原搜索失败后尝试一次细分。 |
 
 **返回值**　`SymmetricMesh`，包含输出网格和共享变换表。
 
