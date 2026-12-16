@@ -27,7 +27,7 @@
 
 独立采样和重建共用 `sample_mesh` 与 `sample_reference_mesh`。独立采样默认允许所有种子移动。重建传入曲面保存的固定控制点索引，将对应种子放在前缀。两条入口默认沿用源控制网格的半边连接，自定义参考种子使用球面三角剖分。
 
-采样在 `refine_reference_mesh` 中先调用 `adapt_seed_density`。每轮密度调整按物理边长排列候选边，由 `apply_seed_edits` 收缩短边、分裂长边。随后每轮构造分片，调用 `run_patch_sweep` 最小化势能，待各分片提交后翻边。普通模型与对称模型共用此采样阶段。实例的生成元决定采样后的切割、复制与缝合操作。
+采样在 `refine_reference_mesh` 中先调用 `adapt_seed_density`。每轮密度调整按物理边长排列候选边，由 `apply_seed_edits` 收缩短边、分裂长边。随后每轮构造分片，调用 `run_patch_sweep` 最小化势能，待各分片提交后翻边。重建时，密度调整和每轮平滑后的翻边均采用固定点原物理坐标评价边长与三角形质量，其他种子使用曲面映射坐标。纯采样采用曲面映射坐标。普通模型与对称模型共用此采样阶段。实例的生成元决定采样后的切割、复制与缝合操作。
 
 ## 从采样网格到控制网格
 
@@ -132,7 +132,8 @@ private:
                                                  double p_size, std::size_t p_fixed);
     static DensityChange apply_seed_edits(TriangleMesh &p_mesh, std::span<const SeedEdge> p_candidates);
     void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_mesh,
-                                                  double p_seed_size, std::size_t p_fixed_count) const;
+                                                  double p_seed_size, std::size_t p_fixed_count,
+                            std::span<const Index> p_fixed_control_indices) const;
     [[nodiscard]] static std::vector<SmoothingPatch> build_smoothing_patches(std::span<const Point3> p_reference_vertices,
                                                                              const HalfEdgeMesh &p_topology, std::size_t p_fixed_count);
     [[nodiscard]] std::vector<Point3> run_patch_sweep(const SurfaceState &p_source,
@@ -382,7 +383,8 @@ void refine_reference_mesh(const SurfaceState &p_state, const SamplingOptions &p
 
 ```cpp
 void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_mesh,
-                                                      double p_seed_size, std::size_t p_fixed_count) const;
+                                                      double p_seed_size, std::size_t p_fixed_count,
+                            std::span<const Index> p_fixed_control_indices) const;
 ```
 
 **功能**　根据物理边长分裂长边、收缩短边，同时保留固定种子前缀。
@@ -397,6 +399,7 @@ void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_
 | `p_reference_mesh` | 输入/输出 | `TriangleMesh &` | 借用并原地更新坐标或半边连接，保留固定点约定。 |
 | `p_seed_size` | 输入 | `double` | 物理表面上的目标边长，采用模型单位。 |
 | `p_fixed_count` | 输入 | `std::size_t` | 种子序列中需要保留参考坐标和索引的前缀长度。 |
+| `p_fixed_control_indices` | 输入 | `std::span<const Index>` | 重建种子前缀对应的源控制点索引。边长与翻边评价采用这些点的原物理坐标。空数组采用曲面映射坐标。 |
 
 **返回值**　`void`。更新写入借用的网格对象。
 

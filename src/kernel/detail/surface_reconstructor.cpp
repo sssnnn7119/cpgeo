@@ -503,11 +503,16 @@ namespace cpgeo::detail
     }
 
     void SurfaceReconstructor::adapt_seed_density(const SurfaceState &p_state, TriangleMesh &p_mesh,
-                                                  double p_size, std::size_t p_fixed) const
+                                                  double p_size, std::size_t p_fixed,
+                                                  std::span<const Index> p_fixed_control_indices) const
     {
         for (int split_rounds = 0;;)
         {
-            const auto positions = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
+            auto positions = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
+            // Reconstruction restores these exact positions before stitching the control mesh.
+            for (std::size_t fixed_index = 0; fixed_index < p_fixed_control_indices.size(); ++fixed_index)
+                positions[fixed_index] =
+                    p_state.m_geometry.m_control_mesh.m_vertices[p_fixed_control_indices[fixed_index]];
             utils::optimize_edge_flips(positions, p_mesh.m_topology, 100, p_mesh.m_vertices,
                                        p_fixed, {.m_target_edge_length = p_size});
             if (split_rounds == 10)
@@ -952,13 +957,17 @@ namespace cpgeo::detail
                                                      TriangleMesh &p_mesh, std::size_t p_fixed,
                                                      std::span<const Index> p_fixed_control_indices) const
     {
-        adapt_seed_density(p_state, p_mesh, p_options.m_seed_size, p_fixed);
+        adapt_seed_density(p_state, p_mesh, p_options.m_seed_size, p_fixed, p_fixed_control_indices);
         for (std::size_t sweep_index = 0; sweep_index < p_options.m_smoothing_sweeps; ++sweep_index)
         {
             // Minimize patch energy on the current connectivity before scoring edge flips.
             const auto patches = build_smoothing_patches(p_mesh.m_vertices, p_mesh.m_topology, p_fixed);
             p_mesh.m_vertices = run_patch_sweep(p_state, patches, std::move(p_mesh.m_vertices), p_fixed_control_indices);
-            const auto positions = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
+            auto positions = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
+            // Reconstruction restores these exact positions before stitching the control mesh.
+            for (std::size_t fixed_index = 0; fixed_index < p_fixed_control_indices.size(); ++fixed_index)
+                positions[fixed_index] =
+                    p_state.m_geometry.m_control_mesh.m_vertices[p_fixed_control_indices[fixed_index]];
             utils::optimize_edge_flips(positions, p_mesh.m_topology, 10000, p_mesh.m_vertices, p_fixed,
                                        {.m_target_edge_length = p_options.m_seed_size});
         }
