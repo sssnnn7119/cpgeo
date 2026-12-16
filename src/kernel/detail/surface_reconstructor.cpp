@@ -1189,7 +1189,7 @@ namespace cpgeo::detail
     {
         SurfaceSnapshot sampled;
         sampled.m_control_mesh = std::move(p_controls.m_mesh);
-        auto stitched = SurfaceSymmetry{}.build_group(sampled, p_constraints);
+        auto stitched = SurfaceSymmetry{}.build_group(sampled, p_constraints, true);
         if (stitched.m_correspondence.m_fixed_count != p_constraints.m_fixed_control_indices.size())
             throw NumericalError("The cut removes an established fixed orbit");
         SurfaceSymmetry::validate_seams(stitched.m_mesh, 0);

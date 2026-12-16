@@ -1,6 +1,7 @@
 """Replay archived symmetry models and check each family's geometric regression."""
 
 from contextlib import contextmanager
+from pathlib import Path
 
 import numpy
 import pytest
@@ -346,3 +347,61 @@ def test_zipper_can_close_same_side_ears(recessed_nodes):
         assert incident.sum() == 2 and (incident & ear_faces).sum() == 1
         (bridge,) = result.triangles[incident & ~ear_faces]
         assert numpy.ptp(numpy.sign(result.control_points[bridge, 1])) == 2
+
+
+def test_combined_reconstruction_refines_a_coarse_chamber():
+    """Replay MorphOpt seed 10 through two reconstructions with 24-way cap symmetry."""
+    path = Path(__file__).parent / "data/symmetry/coarse_combined_reconstruction.npz"
+    with CPGEO.load(path) as surface:
+        fixed = surface.control_points[surface.fixed_control_indices]
+        assert len(surface.control_points) == 192
+        assert len(fixed) == 48
+        for _ in range(2):
+            surface.reconstruct(seed_size=0.9, smoothing_sweeps=4, matching_alpha=0.1)
+            state = surface.snapshot()
+            check_orbits(
+                (
+                    state.control_points,
+                    state.triangles,
+                    state.correspondence,
+                    state.transforms,
+                    state.fixed_count,
+                ),
+                24,
+            )
+            # Check the final fitted controls against every wall of the primary chamber.
+            direction = state.primary_direction
+            direction = direction / numpy.linalg.norm(direction)
+            normals = direction - numpy.einsum(
+                "nij,j->ni", state.transforms[1:, :3, :3], direction
+            )
+            normals /= numpy.linalg.norm(normals, axis=1, keepdims=True)
+            center = state.transforms[:, :3, 3].mean(axis=0)
+            primary_indices = numpy.unique(state.correspondence[:, 0])
+            clearance = (state.control_points[primary_indices] - center) @ normals.T
+            assert clearance.min() > state.symmetry_spacing * 1e-8
+            assert state.fixed_count == len(fixed)
+            distance, indices = cKDTree(fixed).query(
+                state.control_points[state.fixed_control_indices]
+            )
+            assert distance.max() < 1e-10
+            assert len(numpy.unique(indices)) == len(fixed)
+            corners = state.control_points[state.triangles]
+            double_areas = numpy.linalg.norm(
+                numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
+                axis=1,
+            )
+            assert (double_areas > 1e-12).all()
+            queries = state.reference_nodes[state.triangles].mean(axis=1)
+            queries /= numpy.linalg.norm(queries, axis=1, keepdims=True)
+            support_counts = numpy.diff(
+                surface.basis_reference(queries).query_point_offsets
+            )
+            assert support_counts.min() >= 3
+            positions, derivatives = surface.evaluate_reference(queries, 1)
+            assert numpy.isfinite(positions).all() and numpy.isfinite(derivatives).all()
+            assert (
+                numpy.linalg.norm(
+                    numpy.cross(derivatives[:, :, 0], derivatives[:, :, 1]), axis=1
+                ) > 0
+            ).all()

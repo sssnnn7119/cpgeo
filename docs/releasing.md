@@ -132,11 +132,11 @@ python -m pip install -e .
 | Linux AArch64 | `ubuntu-24.04-arm` | `manylinux_2_28_aarch64` | 原生 ARM Runner、manylinux 容器与 auditwheel |
 | Windows x86-64 | `windows-2022` | `win_amd64` | MSVC 与 delvewheel |
 | Windows ARM64 | `windows-11-arm` | `win_arm64` | 原生 ARM Runner、MSVC ARM64 与 delvewheel |
-| macOS Apple Silicon | `macos-15` | `macosx_15_0_arm64` | Apple Clang、Homebrew libomp 与 delocate |
+| macOS Apple Silicon | `macos-15` | `macosx_15_0_arm64` | Apple Clang、标准 C++ 线程与 delocate |
 
 Linux 发布基线为 glibc 2.28。manylinux 构建镜像提供 C++20 编译环境。[C++ 标准与 manylinux 镜像](https://cibuildwheel.pypa.io/en/stable/cpp_standards/)
 
-OpenMP 在构建环境可用时启用，其他环境沿用内核的线程与串行实现。macOS wheel 构建显式配置 libomp，发布基线与 macOS 15 Runner 及其运行库对应。Windows 的 DLL 依赖由 delvewheel 检查并收集，包初始化代码配置对应搜索路径。[delvewheel 运行库处理](https://github.com/adang1345/delvewheel#usage)
+OpenMP 在构建环境可用时启用，其他环境沿用内核的线程与串行实现。macOS wheel 显式设置 `CPGEO_ENABLE_OPENMP=OFF`，采用标准 C++ 线程后端，与 PyTorch 同进程运行。发布基线为 macOS 15。Windows 的 DLL 依赖由 delvewheel 检查并收集，包初始化代码配置对应搜索路径。[delvewheel 运行库处理](https://github.com/adang1345/delvewheel#usage)
 
 每个平台构建一个 Python ABI 独立的 wheel。Windows ARM64 使用 Python 3.12、3.14 安装及测试，其余平台使用 Python 3.10、3.12、3.14。Windows ARM64 的 Python 3.10 构建项按测试依赖的二进制支持范围排除。测试包含动态库加载验收和 Python 数值测试。Linux 原生测试任务额外执行 STEP 导出验收。[cibuildwheel Windows ARM64 构建与原生测试](https://cibuildwheel.pypa.io/en/v4.3.0/platforms/#windows-arm64-builds)
 

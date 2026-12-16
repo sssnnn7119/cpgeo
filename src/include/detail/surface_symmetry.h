@@ -24,9 +24,10 @@ namespace cpgeo::detail
         /// Builds a symmetric control mesh with a fixed prefix and copy-time correspondence.
         /// @param[in] p_source Original physical control mesh.
         /// @param[in] p_options Finite generators, primary direction, spacing and fixed controls.
+        /// @param[in] p_refine_sample Permit one chamber-edge refinement for a reconstructed sample mesh.
         /// @return Closed mesh and indexed homogeneous transformations.
         [[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source,
-                                                const SymmetryGroup &p_options) const;
+                                                const SymmetryGroup &p_options, bool p_refine_sample = false) const;
 
         static void validate_restored(const SurfaceSnapshot &p_snapshot);
         [[nodiscard]] static bool optimize_reconstruction_edges(SurfaceSnapshot &p_geometry, double p_spacing);

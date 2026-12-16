@@ -2321,19 +2321,47 @@ namespace cpgeo::detail
         }
     }
 
-    SymmetricMesh SurfaceSymmetry::build_group(const SurfaceSnapshot &p_source, const SymmetryGroup &p_options) const
+    SymmetricMesh SurfaceSymmetry::build_group(const SurfaceSnapshot &p_source,
+                                                const SymmetryGroup &p_options, const bool p_refine_sample) const
     {
         auto domain = prepare_cut_domain(p_source.m_control_mesh, p_options);
         std::exception_ptr last_failure;
-        // Try alternative alignments and cuts before branching on intersecting faces.
-        for (const int path_budget : {1, 256})
+        for (const bool refine_cut : {false, true})
         {
-            domain.m_strip_path_budget = path_budget;
-            auto selected = select_stitched_cut(p_source.m_control_mesh, p_options, domain, last_failure);
-            if (!selected) continue;
-            validate_cut_clearance(selected->m_stitched.m_mesh, domain, p_options.m_spacing * 1e-8);
-            index_fixed_orbits(selected->m_stitched, selected->m_source_indices, domain.m_fixed);
-            return std::move(selected->m_stitched);
+            if (refine_cut && !p_refine_sample) break;
+            std::optional<TriangleMesh> refined;
+            if (refine_cut)
+            {
+                // A coarse whole-face cut can leave a junction without a visible pole.
+                // Refine crossing edges on the existing linear geometry before retrying.
+                // Fixed-to-fixed edges retain their original connectivity.
+                BoundaryRefinement refinement;
+                const auto &mesh = p_source.m_control_mesh;
+                for (const auto &face : mesh.m_topology.triangles())
+                    for (std::size_t corner_index = 0; corner_index < 3; ++corner_index)
+                    {
+                        const auto first_vertex = face[corner_index], second_vertex = face[(corner_index + 1) % 3];
+                        if (domain.m_fixed[first_vertex] && domain.m_fixed[second_vertex]) continue;
+                        for (std::size_t plane_index = 0; plane_index < domain.m_planes.size(); ++plane_index)
+                            if (domain.m_active_planes[plane_index] &&
+                                domain.m_planes[plane_index].signed_distance(mesh.m_vertices[first_vertex]) *
+                                domain.m_planes[plane_index].signed_distance(mesh.m_vertices[second_vertex]) <= 0.)
+                                refinement.m_edge_fractions.try_emplace(std::minmax(first_vertex, second_vertex), .5);
+                    }
+                refined.emplace(subdivide_boundary_edges(mesh, refinement));
+                domain = prepare_cut_domain(*refined, p_options);
+            }
+            const auto &mesh = refined ? *refined : p_source.m_control_mesh;
+            // Try alternative alignments and cuts before branching on intersecting faces.
+            for (const int path_budget : {1, 256})
+            {
+                domain.m_strip_path_budget = path_budget;
+                auto selected = select_stitched_cut(mesh, p_options, domain, last_failure);
+                if (!selected) continue;
+                validate_cut_clearance(selected->m_stitched.m_mesh, domain, p_options.m_spacing * 1e-8);
+                index_fixed_orbits(selected->m_stitched, selected->m_source_indices, domain.m_fixed);
+                return std::move(selected->m_stitched);
+            }
         }
         if (last_failure) std::rethrow_exception(last_failure);
         throw NumericalError("No valid symmetry candidate");
