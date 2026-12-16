@@ -1,6 +1,7 @@
 """Replay archived symmetry models and check each family's geometric regression."""
 
 from contextlib import contextmanager
+from html import escape
 from pathlib import Path
 
 import numpy
@@ -11,8 +12,49 @@ from symmetry_cases import SYMMETRY_CASES, check_orbits, check_primary_sources
 from cpgeo import CPGEO
 
 
+@pytest.fixture(scope="module")
+def symmetry_html_directory():
+    """Collect standalone viewers under build and write a browsable result index."""
+    directory = Path(__file__).resolve().parents[2] / "build/symmetry-reconstruction"
+    directory.mkdir(parents=True, exist_ok=True)
+    yield directory
+    links = "\n".join(
+        f'<li><a href="{escape(path.name, quote=True)}">{escape(path.stem)}</a></li>'
+        for path in sorted(directory.glob("test_*.html"))
+    )
+    (directory / "index.html").write_text(
+        '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+        '<title>对称重建测试结果</title><body>'
+        '<h1>对称重建测试结果</h1><p>各文件包含参考球和物理空间网格，可旋转、缩放及选取控制点。</p>'
+        f'<ul>{links}</ul></body></html>',
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def symmetry_html(request, symmetry_html_directory):
+    """Export each test instance using its pytest name and an optional stage suffix."""
+
+    def export_result(surface, suffix="", *, influence_count=20):
+        """Write a current surface or a symmetry preview with its exact output connectivity."""
+        name = request.node.name.replace("[", "__").replace("]", "")
+        if suffix:
+            name += "__" + suffix
+        path = symmetry_html_directory / f"{name}.html"
+        if isinstance(surface, CPGEO):
+            surface.export_html(path)
+        else:
+            with CPGEO(
+                surface.control_points, surface.triangles, influence_count
+            ) as preview:
+                preview.export_html(path)
+        return path
+
+    return export_result
+
+
 @contextmanager
-def replay_symmetry(case, *, apply=True, compare_preview=False):
+def replay_symmetry(case, export_result, *, apply=True, compare_preview=False):
     """Validate mesh closure, symmetry orbits and fixed controls on the archived input."""
     with numpy.load(case.path) as archive, CPGEO.load(case.path) as surface:
         before = surface.snapshot()
@@ -40,16 +82,19 @@ def replay_symmetry(case, *, apply=True, compare_preview=False):
                 preview.control_points, result.control_points
             )
             numpy.testing.assert_array_equal(preview.triangles, result.triangles)
+        export_result(
+            surface if apply else result, influence_count=before.influence_count
+        )
         yield surface, before, result, source_indices
 
 
 @pytest.mark.parametrize(
     "case_name", ["cavity90", "cavity150", "outer_first", "outer11"]
 )
-def test_twisted_seam_quality(case_name):
+def test_twisted_seam_quality(case_name, symmetry_html):
     """Check new seam faces against the specified angular and shape targets."""
     case = SYMMETRY_CASES[case_name]
-    with replay_symmetry(case) as (_, before, result, source_indices):
+    with replay_symmetry(case, symmetry_html) as (_, before, result, source_indices):
         points, triangles = result.control_points, result.triangles
     vectors = numpy.cross(
         points[triangles[:, 1]] - points[triangles[:, 0]],
@@ -109,9 +154,12 @@ def test_twisted_seam_quality(case_name):
         assert numpy.percentile(angles[new_faces], 5) > 15.0
 
 
-def test_combined_fixed_orbits():
+def test_combined_fixed_orbits(symmetry_html):
     case = SYMMETRY_CASES["combined"]
-    with replay_symmetry(case) as (_, _, result, _), numpy.load(case.path) as archive:
+    with (
+        replay_symmetry(case, symmetry_html) as (_, _, result, _),
+        numpy.load(case.path) as archive,
+    ):
         assert result.fixed_count == len(archive[case.fixed_key])
 
 
@@ -119,10 +167,10 @@ def test_combined_fixed_orbits():
     "case_name,stride",
     [("bending18", 16), ("workspace", 64), ("workspace5", 64), ("workspace11", 64)],
 )
-def test_mapping_after_symmetry(case_name, stride):
+def test_mapping_after_symmetry(case_name, stride, symmetry_html):
     case = SYMMETRY_CASES[case_name]
     with replay_symmetry(
-        case, compare_preview=case_name in ("bending18", "workspace5")
+        case, symmetry_html, compare_preview=case_name in ("bending18", "workspace5")
     ) as (surface, _, result, _):
         if case_name in ("workspace", "workspace5", "workspace11"):
             assert result.fixed_count == 444
@@ -139,9 +187,11 @@ def test_mapping_after_symmetry(case_name, stride):
         ).all()
 
 
-def test_workspace16_copies_primary_cap_connectivity():
+def test_workspace16_copies_primary_cap_connectivity(symmetry_html):
     """Cross-wall input cap faces must not reintroduce the discarded cap triangulation."""
-    with replay_symmetry(SYMMETRY_CASES["workspace16"]) as (_, before, result, _):
+    with replay_symmetry(SYMMETRY_CASES["workspace16"], symmetry_html) as (
+        _, before, result, _
+    ):
         points, triangles = result.control_points, result.triangles
         assert result.fixed_count == 444
         images = result.relations.reshape(-1, 2, 3)[:, :, 1]
@@ -181,11 +231,12 @@ def test_workspace16_copies_primary_cap_connectivity():
             numpy.load(case.path) as archive,
         ):
             check = changed.symmetry(**case.options(archive))
+        symmetry_html(check, "modified-source", influence_count=before.influence_count)
         numpy.testing.assert_array_equal(check.control_points, points)
         numpy.testing.assert_array_equal(check.triangles, triangles)
 
 
-def test_workspace_initial_outer_reconstruction():
+def test_workspace_initial_outer_reconstruction(symmetry_html):
     """Rebuild the perturbed cylinder from its original controls at optimization step zero."""
     case = SYMMETRY_CASES["workspace_initial"]
     with (
@@ -199,6 +250,7 @@ def test_workspace_initial_outer_reconstruction():
     ):
         fixed = surface.control_points[surface.fixed_control_indices]
         surface.reconstruct(seed_size=1.0, smoothing_sweeps=4, matching_alpha=0.1)
+        symmetry_html(surface)
         state = surface.snapshot()
         check_orbits(
             (
@@ -217,9 +269,11 @@ def test_workspace_initial_outer_reconstruction():
         assert numpy.max(distance) < 1e-10 and len(numpy.unique(nearest)) == len(fixed)
 
 
-def test_workspace_first_zipper_quality():
+def test_workspace_first_zipper_quality(symmetry_html):
     """First 3T outer wall after ordinary reconstruction, before mirror stitching."""
-    with replay_symmetry(SYMMETRY_CASES["workspace_first"]) as (_, _, result, _):
+    with replay_symmetry(SYMMETRY_CASES["workspace_first"], symmetry_html) as (
+        _, _, result, _
+    ):
         vertices = result.control_points[result.triangles]
         assert result.fixed_count == 444
     seam = vertices[
@@ -238,9 +292,11 @@ def test_workspace_first_zipper_quality():
     assert longest.max() < 3.5
 
 
-def test_workspace_cavity_upper_cap_seam():
+def test_workspace_cavity_upper_cap_seam(symmetry_html):
     """Preserve a smooth upper rim when stitching the archived unfitted cavity."""
-    with replay_symmetry(SYMMETRY_CASES["workspace_cavity"], apply=False) as (
+    with replay_symmetry(
+        SYMMETRY_CASES["workspace_cavity"], symmetry_html, apply=False
+    ) as (
         _,
         _,
         result,
@@ -266,7 +322,7 @@ def test_workspace_cavity_upper_cap_seam():
         assert numpy.dot(normals[first_face], normals[second_face]) > 0.0
 
 
-def test_wide_mirror_seam_uses_source_edges():
+def test_wide_mirror_seam_uses_source_edges(symmetry_html):
     """A 3.4-unit gap between cylinder rings needs new rails at unit target spacing."""
     from cpgeo import symmetry_mirror
 
@@ -295,6 +351,7 @@ def test_wide_mirror_seam_uses_source_edges():
         )
     with CPGEO(points, faces, 8) as surface:
         result = surface.symmetry([symmetry_mirror("xz")], seed_size=1.0, apply=True)
+        symmetry_html(surface)
     check_orbits(result, 2)
     primary = result.control_points[result.relations[::2, 0]]
     sources = check_primary_sources(points, faces, primary)
@@ -307,7 +364,7 @@ def test_wide_mirror_seam_uses_source_edges():
 
 
 @pytest.mark.parametrize("recessed_nodes", [1, 2])
-def test_zipper_can_close_same_side_ears(recessed_nodes):
+def test_zipper_can_close_same_side_ears(recessed_nodes, symmetry_html):
     """Successive ears shorten a rail on both copies before the cross-strip bridge."""
     from cpgeo import symmetry_mirror
 
@@ -334,6 +391,7 @@ def test_zipper_can_close_same_side_ears(recessed_nodes):
         )
     with CPGEO(points, faces, 8) as surface:
         result = surface.symmetry([symmetry_mirror("xz")], seed_size=0.8)
+        symmetry_html(result, influence_count=8)
     tree = cKDTree(result.control_points)
     for start in (count, 2 * count):
         distance, arc = tree.query(points[start + 1 : start + 3 + recessed_nodes])
@@ -349,15 +407,16 @@ def test_zipper_can_close_same_side_ears(recessed_nodes):
         assert numpy.ptp(numpy.sign(result.control_points[bridge, 1])) == 2
 
 
-def test_combined_reconstruction_refines_a_coarse_chamber():
+def test_combined_reconstruction_refines_a_coarse_chamber(symmetry_html):
     """Replay MorphOpt seed 10 through two reconstructions with 24-way cap symmetry."""
     path = Path(__file__).parent / "data/symmetry/coarse_combined_reconstruction.npz"
     with CPGEO.load(path) as surface:
         fixed = surface.control_points[surface.fixed_control_indices]
         assert len(surface.control_points) == 192
         assert len(fixed) == 48
-        for _ in range(2):
+        for iteration in range(2):
             surface.reconstruct(seed_size=0.9, smoothing_sweeps=4, matching_alpha=0.1)
+            symmetry_html(surface, f"iteration-{iteration + 1}")
             state = surface.snapshot()
             check_orbits(
                 (
@@ -405,3 +464,44 @@ def test_combined_reconstruction_refines_a_coarse_chamber():
                     numpy.cross(derivatives[:, :, 0], derivatives[:, :, 1]), axis=1
                 ) > 0
             ).all()
+
+
+def test_bending_step4_reconstruction_preserves_fixed_cap_orientation(symmetry_html):
+    """Keep planar fixed caps unfolded when rebuilding the archived 150-unit outer wall."""
+    path = Path(__file__).parent / "data/symmetry/bending_step4_outer_fixed_caps.npz"
+    with CPGEO.load(path) as surface:
+        before = surface.snapshot()
+        fixed = before.control_points[before.fixed_control_indices]
+        assert len(fixed) == 688
+        surface.reconstruct(seed_size=0.8, smoothing_sweeps=4, matching_alpha=0.1)
+        symmetry_html(surface)
+        state = surface.snapshot()
+        check_orbits(
+            (state.control_points, state.triangles, state.correspondence,
+             state.transforms, state.fixed_count), 2
+        )
+        assert state.fixed_count == len(fixed)
+        distance, nearest = cKDTree(fixed).query(
+            state.control_points[state.fixed_control_indices]
+        )
+        assert distance.max() < 1e-10
+        assert len(numpy.unique(nearest)) == len(fixed)
+        for height in (0.0, 150.0):
+            source_corners = before.control_points[before.triangles]
+            source_cap = source_corners[
+                (numpy.abs(source_corners[:, :, 2] - height) < 1e-10).all(axis=1)
+            ]
+            corners = state.control_points[state.triangles]
+            cap = corners[
+                (numpy.abs(corners[:, :, 2] - height) < 1e-10).all(axis=1)
+            ]
+            assert len(cap) > 0
+            source_normals = numpy.cross(
+                source_cap[:, 1] - source_cap[:, 0], source_cap[:, 2] - source_cap[:, 0]
+            )[:, 2]
+            normals = numpy.cross(cap[:, 1] - cap[:, 0], cap[:, 2] - cap[:, 0])[:, 2]
+            assert (normals * numpy.sign(source_normals.sum()) > 1e-12).all()
+            numpy.testing.assert_allclose(
+                numpy.abs(normals).sum(), numpy.abs(source_normals).sum(),
+                rtol=1e-10, atol=1e-10,
+            )

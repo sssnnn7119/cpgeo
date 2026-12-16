@@ -343,8 +343,18 @@ def test_reconstruction_springs_use_prescribed_positions(model):
         )
         assert numpy.max(numpy.abs(sampled[:fixed_count] - prescribed)) > 0.01
 
-        # Compare both outputs on the same spring graph at the start of the first sweep.
-        _, seed_faces = surface.sample_reference_mesh(0.35, 0, fixed_count=fixed_count)
+        # Use the reconstruction geometry for the density-adjusted spring graph.
+        # Its fixed coordinates can select different edge flips from ordinary sampling.
+        with CPGEO(
+            model.control_points,
+            model.triangles,
+            12,
+            fixed_control_indices=range(fixed_count),
+            reference_nodes=surface.reference_nodes,
+        ) as unrelaxed:
+            unrelaxed.reconstruct(0.35, 0, matching_alpha=None)
+            baseline = unrelaxed.control_points
+            seed_faces = unrelaxed.triangles
         edges = numpy.unique(
             numpy.sort(seed_faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1), axis=0
         )
@@ -353,11 +363,11 @@ def test_reconstruction_springs_use_prescribed_positions(model):
             edge_vectors = points[edges[:, 0]] - points[edges[:, 1]]
             return numpy.square(numpy.square(edge_vectors).sum(axis=1)).sum()
 
-        sampled[:fixed_count] = prescribed
         surface.reconstruct(0.35, 1, matching_alpha=None)
         reconstructed = surface.control_points
         numpy.testing.assert_array_equal(reconstructed[:fixed_count], prescribed)
-        assert spring_energy(reconstructed) < spring_energy(sampled) - 1e-4
+        assert reconstructed.shape == baseline.shape
+        assert spring_energy(reconstructed) < spring_energy(baseline) - 1e-4
 
 
 def test_failed_symmetry_cut_preserves_surface(model):

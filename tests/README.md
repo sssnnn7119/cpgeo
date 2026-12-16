@@ -58,6 +58,7 @@ python -m pytest -q tests/python
 | workspace 第 11 步外壁 | 重放下端盖与侧壁交界处回折的镜像边界，覆盖冲突路径扩展搜索，并检查闭合网格、444 个固定点及提交后的映射。 |
 | workspace 第 16 步外壁 | 检查固定端盖完全复制主侧连接，444 个固定点覆盖其完整镜像轨道。 |
 | workspace 内腔上端盖 | 检查镜面接缝两侧相邻三角形的法向，防止上沿翻折。 |
+| 弯曲驱动器第 4 步外壁 | `BendingActuator_T20261215_150021` 的 150 mm 外壁，688 个固定端盖控制点。检查重建闭合、镜像对应、固定坐标及两端盖三角形绕序和总面积。覆盖映射坐标评价翻边后恢复固定坐标引起端盖重叠的回归。 |
 | 24 重组合对称 | 使用归档中的生成元，检查固定点数量和坐标。 |
 | 粗网格的 24 重组合对称重建 | MorphOpt CI 中双镜面与六重旋转组合的 seed 10 失败输入，192 个控制点、48 个固定点。连续重建两次，检查流形闭合、24 重对应关系、固定点坐标、三角形正面积、逐面基函数支撑及映射一阶导数。 |
 
@@ -71,6 +72,8 @@ python -m pytest -q tests/python/test_reference_parameterization.py
 ```
 
 粗网格重建回归读取 [coarse_combined_reconstruction.npz](python/data/symmetry/coarse_combined_reconstruction.npz)。归档来自 MorphOpt 的 `test_cpgeo_replicates_primary_cap_with_axial_mirror_and_rotation`，保存失败前的完整 CPGEO 状态。重放参数为采样间距 0.9、4 轮平滑及匹配系数 0.1，测试直接调用 CPGEO。
+
+运行 `test_symmetry_reconstruction.py` 后，每个测试实例的交互 HTML 位于 `build/symmetry-reconstruction/`，入口为 `index.html`。文件名包含测试名及参数名，连续重建按迭代编号保存。查看器显示参考球、物理控制网格和控制点映射，支持旋转、缩放及点选编号。预览结果以输出控制点和三角形建立展示曲面，参考参数化由展示曲面重新计算。
 
 新增对称模型时，在 [symmetry_cases.py](python/symmetry_cases.py) 登记归档、生成元、固定点字段和角度参数，再把用例名加入对应的参数化测试。性能对照使用同一份配置。新增参考球模型时，在 [test_reference_parameterization.py](python/test_reference_parameterization.py) 的参数表中填写文件名和三角形质量上限。
 

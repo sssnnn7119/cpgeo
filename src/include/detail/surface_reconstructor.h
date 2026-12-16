@@ -171,8 +171,11 @@ namespace cpgeo::detail
         ///     units.
         /// @param[in] p_fixed_count Number of leading seeds whose reference coordinates and
         ///     indices are fixed.
+        /// @param[in] p_fixed_control_indices Source controls whose exact physical positions are used
+        ///     for the leading reconstruction seeds. An empty span uses mapped sample positions.
         void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_mesh,
-                                                      double p_seed_size, std::size_t p_fixed_count) const;
+                                double p_seed_size, std::size_t p_fixed_count,
+                                std::span<const Index> p_fixed_control_indices) const;
 
         /// Partitions a sweep into overlapping patches and divides each shared face allowance
         /// among its patches.
