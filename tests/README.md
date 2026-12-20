@@ -2,7 +2,7 @@
 
 [`cpp/`](cpp/) 存放 C++ 内核和 C99 接口的验收用例及几何夹具。[`python/`](python/) 存放 Python 绑定、独立样条求值和 STEP 往返测试。[`packaging/`](packaging/) 检查发行包内容、平台标签和已安装动态库。
 
-在仓库根目录运行以下命令，通过 CMake 和 CTest 编译和执行 C/C++ 验收用例。
+按照 [Gmsh 构建说明](../docs/releasing.md#gmsh)准备依赖。在仓库根目录运行以下命令，通过 CMake 和 CTest 编译和执行 C/C++ 验收用例。
 
 ```sh
 cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
@@ -37,11 +37,11 @@ ctest --test-dir build/tests --output-on-failure
 ## Python 绑定
 
 ```sh
-python -m pip install -e ".[test,step]"
+python -m pip install -e ".[test]"
 python -m pytest -q tests/python
 ```
 
-测试覆盖快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。对称曲面保存和加载后，`symmetry_generators` 和 `transforms` 中的每个矩阵均为 3 × 4。安装 Python 的 `step` 可选依赖后验证 STEP 实体和写出失败后的目标文件完整性。
+测试覆盖快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。对称曲面保存和加载后，`symmetry_generators` 和 `transforms` 中的每个矩阵均为 3 × 4。STEP 测试覆盖 Gmsh 会话恢复、壳体闭合性和文件替换。安装 `python -m pip install "cadquery-ocp>=7.8"` 后可额外使用独立读入器检查实体和面数。
 
 ### 归档模型回归
 

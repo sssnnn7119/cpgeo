@@ -154,6 +154,10 @@ int main(void)
     test_snapshot_lifetime();
     test_projection_arguments();
     test_symmetry_generators();
+    const cpgeo_spline_fit empty_fit = {0};
+    CHECK(cpgeo_spline_fit_write_step(NULL, "empty.stp") == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_spline_fit_write_step(&empty_fit, NULL) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_spline_fit_write_step(&empty_fit, "empty.stp") == CPGEO_INVALID_ARGUMENT);
     cpgeo_surface_destroy(NULL);
     cpgeo_snapshot_destroy(NULL);
     cpgeo_html_destroy(NULL);

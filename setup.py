@@ -61,6 +61,8 @@ class CMakeBuild(build_ext):
         configuration = "Debug" if self.debug else "Release"
         arguments = [
             "-DBUILD_TESTING=OFF",
+            "-DCPGEO_PYTHON_PACKAGE=ON",
+            f"-DPython3_EXECUTABLE={sys.executable}",
             "-DCMAKE_INSTALL_BINDIR=lib",
             "-DCMAKE_INSTALL_LIBDIR=lib",
         ]

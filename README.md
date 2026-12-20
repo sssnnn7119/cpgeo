@@ -23,7 +23,7 @@ The C++20 kernel exposes a C99 interface, a [header-only C++20 API](docs/cpp_api
 - **Mirror and rotational symmetry** with mesh previews and control-point
   correspondence between symmetric regions.
 - **CAD export** through bicubic B-spline patch fitting with a specified
-  geometric tolerance and STEP solid export through Python OCP.
+  geometric tolerance and native STEP solid export using Gmsh.
 
 ## Quick Start
 
@@ -31,15 +31,21 @@ Install the platform wheel from PyPI:
 
 ```bash
 python -m pip install cpgeo
-# Optional STEP export
-python -m pip install "cpgeo[step]"
 ```
 
 For a source checkout, `python -m pip install .` invokes CMake through `setup.py`
 and installs the Python package together with the shared library. Source builds
-require a C++20 compiler; the Python build environment supplies CMake.
-Use `python -m pip install -e ".[test,step]"` for development. Editable installation
+require a C++20 compiler. The Python build environment supplies CMake.
+Use `python -m pip install -e ".[test]"` for development. Editable installation
 also builds the native library into `python/cpgeo/lib/`.
+
+On Linux x86-64, Windows x86-64 and macOS Apple Silicon, pip installs
+[Gmsh 4.15.2](https://pypi.org/project/gmsh/4.15.2/) for both builds and runtime.
+Linux systems need the GLU and X11 runtime libraries used by Gmsh.
+Linux AArch64 and Windows ARM64 wheels provide the base library, including spline
+fitting. To enable STEP on these platforms, set `GMSH_ROOT` to a Gmsh 4.15 SDK
+for the target architecture and build CPGEO from source. Make the SDK shared
+library available to the system loader at runtime.
 
 Python calls the C99 interface through `ctypes`. Each wheel contains the native
 library for one OS and architecture and uses the `py3-none-<platform>` tag.
@@ -95,19 +101,20 @@ For a relation `(i, j, k)`, the matrix `T = result.transforms[k]` maps control
 point `i` to point `j` by `T[:, :3] @ result.control_points[i] + T[:, 3]`.
 
 The position tolerance uses model units. STEP export interprets coordinates as
-millimetres. The Python exporter loads `cadquery-ocp` on the first export,
-sews the fitted faces into a solid and replaces the destination after a
-successful write. Self-intersection assessment is left to the caller. Native
-builds only require the geometry kernel's C++ toolchain.
+millimetres. The C++ kernel uses Gmsh's OpenCASCADE interface to sew the fitted
+faces into a solid and replaces the destination after a successful write.
+Self-intersection assessment is left to the caller. The Python, C and C++ APIs
+share the same writer.
 
 The Python acceptance suite uses pytest and SciPy for independent numerical checks.
 To run the C99, C++ and Python suites, use
 
 ```bash
+python -m pip install -e ".[test]"
+python -m pip install "cadquery-ocp>=7.8"  # Independent STEP reader for round-trip tests
 cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/tests --parallel
 ctest --test-dir build/tests --output-on-failure
-python -m pip install -e ".[test,step]"
 python -m pytest -q tests/python
 ```
 
@@ -118,8 +125,9 @@ correspondence, independent spline evaluation and STEP round trips.
 ## Builds and Releases
 
 `pyproject.toml` owns package metadata, dependencies, and the wheel matrix.
-`setup.py` connects setuptools to the CMake target; CMake owns native compilation
-and OpenMP discovery. GitHub Actions builds wheels from the source distribution,
+`setup.py` connects setuptools to the CMake target. CMake discovers Gmsh through
+the selected Python interpreter or an explicit `-DGMSH_ROOT=/path/to/sdk`.
+GitHub Actions builds wheels from the source distribution,
 repairs runtime dependencies with auditwheel/delocate/delvewheel, and tests the
 installed wheels. Version tags trigger PyPI publication through Trusted Publishing.
 

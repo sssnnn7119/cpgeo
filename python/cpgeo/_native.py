@@ -35,6 +35,27 @@ class SymmetryProjection(NamedTuple):
     fixed_count: int
 
 
+def _gmsh_runtime() -> Path | None:
+    """Locate the SDK or pip runtime outside the Python package directory."""
+    from importlib.metadata import PackageNotFoundError, files
+
+    name = {"win32": "gmsh-4.15.dll", "darwin": "libgmsh.4.15.dylib"}.get(
+        sys.platform, "libgmsh.so.4.15"
+    )
+    if root := os.environ.get("GMSH_ROOT"):
+        for directory in ("lib", "lib64", "bin"):
+            runtime = Path(root) / directory / name
+            if runtime.is_file():
+                return runtime.resolve()
+    try:
+        for entry in files("gmsh") or ():
+            if entry.name == name:
+                return Path(entry.locate()).resolve()
+    except PackageNotFoundError:
+        pass
+    return None
+
+
 def _load():
     """Load the packaged C ABI library or the explicit development override."""
     name = {"win32": "cpgeo.dll", "darwin": "libcpgeo.dylib"}.get(
@@ -49,7 +70,15 @@ def _load():
             "run 'python -m pip install -e .' for development, or set CPGEO_LIBRARY."
         )
     try:
-        library = ctypes.CDLL(str(path))
+        try:
+            library = ctypes.CDLL(str(path))
+        except OSError:
+            # Windows and editable installations can place Gmsh outside the loader search path.
+            runtime = _gmsh_runtime()
+            if runtime is None:
+                raise
+            ctypes.CDLL(str(runtime))
+            library = ctypes.CDLL(str(path))
     except OSError as error:
         raise ImportError(f"Cannot load the CPGEO library {path}: {error}") from error
     try:
@@ -86,24 +115,35 @@ class SurfaceSnapshot(NamedTuple):
     max_normal_angle_degrees: float
 
 
-def _model_path(path: str | os.PathLike[str]) -> bytes:
-    """Encode a model path as a zero-terminated UTF-8 C string."""
+def _utf8_path(path: str | os.PathLike[str]) -> bytes:
+    """Encode a file path as a zero-terminated UTF-8 C string."""
     name = os.fspath(path)
     if "\0" in name:
-        raise ValueError("Embedded null character in model path")
+        raise ValueError("Embedded null character in file path")
     return name.encode("utf-8")
 
 
 def surface_save(handle: Handle, path: str | os.PathLike[str]) -> None:
     """Write one model through the native file API."""
-    library.cpgeo_surface_save(handle, _model_path(path))
+    library.cpgeo_surface_save(handle, _utf8_path(path))
 
 
 def surface_load(path: str | os.PathLike[str]) -> Handle:
     """Take ownership of the model opened by the native reader."""
     handle = Handle()
-    library.cpgeo_surface_load(_model_path(path), ctypes.byref(handle))
+    library.cpgeo_surface_load(_utf8_path(path), ctypes.byref(handle))
     return handle
+
+
+def spline_fit_write_step(handle: FitHandle, path: str | os.PathLike[str]) -> None:
+    """Write a STEP solid directly from the native fit handle."""
+    try:
+        library.cpgeo_spline_fit_write_step(handle, _utf8_path(path))
+    except NotImplementedError as error:
+        raise NotImplementedError(
+            "STEP export requires CPGEO built with Gmsh. Set GMSH_ROOT to the "
+            "Gmsh 4.15 SDK and rebuild CPGEO from source."
+        ) from error
 
 
 def surface_serialize(handle: Handle) -> bytes:

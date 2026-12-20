@@ -6,7 +6,7 @@
 
 ## 构建与安装
 
-在仓库根目录执行以下命令。保留默认开启的 `CPGEO_BUILD_CAPI`。
+在仓库根目录执行以下命令。保留默认开启的 `CPGEO_BUILD_CAPI`。CMake 优先使用 `GMSH_ROOT` 指定的 SDK，也可从当前 Python 环境定位 `gmsh==4.15.2` 的头文件与动态库。[构建说明](releasing.md#gmsh)列出平台差异。
 
 ```sh
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCPGEO_BUILD_EXAMPLES=ON -DBUILD_TESTING=ON
@@ -15,7 +15,7 @@ ctest --test-dir build/native -C Release -L cpp_api --output-on-failure
 cmake --install build/native --config Release --prefix build/sdk
 ```
 
-外部工程将 `CMAKE_PREFIX_PATH` 指向安装前缀 `build/sdk` 的绝对路径。运行时需让系统能找到 CPGEO 动态库。
+外部工程将 `CMAKE_PREFIX_PATH` 指向安装前缀 `build/sdk` 的绝对路径。运行时将 CPGEO 动态库和所链接的 Gmsh 动态库所在目录加入系统动态库搜索路径。
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
@@ -59,6 +59,16 @@ auto copy = cpgeo::api::CPGEO::load(bytes);
 ```
 
 无参 `save()` 返回独立的 `std::vector<std::uint8_t>`。`load` 在调用期间借用输入字节，返回持有独立句柄的曲面。二进制布局见[内核模型读写](cpp_kernel/surface.md#model-io)。
+
+## STEP 实体导出
+
+```cpp
+auto surface = cpgeo::api::CPGEO::load("surface.cpgeo");
+const auto fit = surface.fit_spline_patches({0.01});
+fit.write_step("surface.stp");
+```
+
+`SplineFit` 持有独立的拟合结果。`write_step` 借用该结果，将各片控制网和节点分段交给[内核导出器](cpp_kernel/step_export.md)。基础版通过 `cpgeo::api::Error::status()` 返回 `CPGEO_BACKEND_UNAVAILABLE`。
 
 ## 模块与生命周期
 

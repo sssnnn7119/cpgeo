@@ -92,19 +92,11 @@ class BSplinePatches:
             )
 
     def write_step(self, path):
-        """Write one millimetre STEP solid using the OCP Python bindings."""
+        """Sew the native patches and export one STEP solid in millimetres."""
         with self._lock:
             if not self._handle:
                 raise ValueError("Cannot export a closed spline fit")
-            try:
-                from ._step import write_step
-            except ModuleNotFoundError as error:
-                if error.name != "OCP":
-                    raise
-                raise ImportError(
-                    "STEP export requires OCP. Install 'cpgeo[step]'."
-                ) from error
-            write_step(self.poles, self.breaks, path)
+            _native.spline_fit_write_step(self._handle, path)
 
     def close(self):
         """Release the native fit. Previously copied arrays retain their data."""

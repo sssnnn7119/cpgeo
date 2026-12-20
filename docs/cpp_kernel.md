@@ -12,6 +12,7 @@
 | [参考球构建](cpp_kernel/surface_builder.md) | 构建器将闭合零亏格控制网格参数化到单位球，并按弦长计算支撑半径。 |
 | [曲面映射与基函数](cpp_kernel/surface_mapper.md) | 映射器对活跃支撑域计算归一化权重，并按控制点坐标的加权和求物理位置及导数。 |
 | [采样、重建与样条拟合](cpp_kernel/surface_reconstructor.md) | 重建器借用构建器与映射器，分别生成采样网格、候选控制网格和张量积样条面片。 |
+| [STEP 实体导出](cpp_kernel/step_export.md) | 内核从双三次面片恢复 B 样条曲面，缝合公共边界并写出闭合实体。 |
 | [对称重建](cpp_kernel/surface_symmetry.md) | 有限群确定主区域。内核复制主区域的控制点和面，在物理空间连接交口与条带，再按轨道整理固定点。 |
 | [支撑域索引](cpp_kernel/support_index.md) | 索引以单位球弦长为距离，利用八叉树定位查询点的叶块，返回支撑球覆盖该点的控制点编号。 |
 | [三角面与法向质量](cpp_kernel/mesh_quality.md) | 面内角、边长和相邻法向共同定义几何代价。条带搜索与翻边优化使用同一套评分函数。 |

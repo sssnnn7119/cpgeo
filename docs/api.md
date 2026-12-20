@@ -458,7 +458,7 @@ typedef struct cpgeo_spline_fit {
 - [对称处理](#symmetry)
 - [B 样条拟合](#spline)
 - [状态码与并发约定](#status)
-- [STEP 导出示例](#example)
+- [STEP 导出示例](#step-example)
 
 <a id="surface"></a>
 
@@ -1031,6 +1031,22 @@ CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface* p_s
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
+### `cpgeo_spline_fit_write_step`
+
+```c
+CPGEO_API cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit* p_fit,
+    const char* p_path);
+```
+
+**功能**　内核通过 Gmsh 的 OpenCASCADE 接口将双三次面片缝合为一个实体，按毫米写入 STEP 文件。文件写出成功后替换目标文件。算法见[STEP 实体导出](cpp_kernel/step_export.md)。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_fit` | 输入 | `const cpgeo_spline_fit*` | 调用期间借用的拟合结果，导出后仍由调用方持有。 |
+| `p_path` | 输入 | `const char*` | 以零字节结尾的 UTF-8 路径，支持 `.stp` 和 `.step`。 |
+
+**返回值**　成功返回 `CPGEO_OK`。参数或壳体拓扑错误返回 `CPGEO_INVALID_ARGUMENT`，文件操作失败返回 `CPGEO_IO_ERROR`，基础版返回 `CPGEO_BACKEND_UNAVAILABLE`。
+
 ### `cpgeo_spline_fit_destroy`
 
 ```c
@@ -1057,7 +1073,7 @@ CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 | `CPGEO_INVALID_ARGUMENT` | 参数校验错误 |
 | `CPGEO_NUMERICAL_FAILURE` | 数值计算失败 |
 | `CPGEO_OUT_OF_MEMORY` | 内存分配失败 |
-| `CPGEO_BACKEND_UNAVAILABLE` | 保留的后端不可用状态码 |
+| `CPGEO_BACKEND_UNAVAILABLE` | 请求的功能需要额外的构建依赖，例如基础版的 STEP 导出 |
 | `CPGEO_IO_ERROR` | 文件读写错误 |
 | `CPGEO_INTERNAL_ERROR` | 库内部错误 |
 
@@ -1080,9 +1096,11 @@ with CPGEO.load("surface.cpgeo") as surface:
 
 C 接口 `cpgeo_surface_export_html(surface, &html)` 生成同一文档。`html->m_data` 指向 `html->m_size` 字节 UTF-8 数据。调用方按字节数写出文件，再调用 `cpgeo_html_destroy(html)` 释放文档。
 
+<a id="step-example"></a>
+
 ## STEP 导出示例（Python）
 
-从仓库安装 `python -m pip install '.[step]'` 后，Python 接口通过 OCP 将拟合面片按毫米写成闭合实体。
+Python 将拟合句柄和文件路径传入 `cpgeo_spline_fit_write_step`。Linux AArch64 和 Windows ARM64 的基础包支持面片拟合，调用 STEP 导出时抛出 `NotImplementedError`。在这两个平台上使用 Gmsh SDK 构建的流程见[发行说明](releasing.md#gmsh)。
 
 ```python
 from cpgeo import CPGEO

@@ -486,5 +486,8 @@ def bind(library, check_status):
     ]
     library.cpgeo_surface_fit_spline_patches.restype = cpgeo_status
     library.cpgeo_surface_fit_spline_patches.errcheck = check_status
+    library.cpgeo_spline_fit_write_step.argtypes = [POINTER(cpgeo_spline_fit), c_char_p]
+    library.cpgeo_spline_fit_write_step.restype = cpgeo_status
+    library.cpgeo_spline_fit_write_step.errcheck = check_status
     library.cpgeo_spline_fit_destroy.argtypes = [POINTER(cpgeo_spline_fit)]
     library.cpgeo_spline_fit_destroy.restype = None

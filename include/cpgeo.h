@@ -533,6 +533,14 @@ extern "C"
     CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface,
                                                             const cpgeo_fit_options *p_options, const cpgeo_spline_fit **p_out_fit);
 
+    /// Writes a STEP solid from the bicubic patches using the Gmsh shared library.
+    /// @param[in] p_fit Library-owned or caller-provided fit. Its patch arrays are borrowed
+    ///     for this call. Each direction requires 2 to 129 break values.
+    /// @param[in] p_path Nonempty, null-terminated UTF-8 destination path.
+    /// @return CPGEO_OK on success, CPGEO_BACKEND_UNAVAILABLE for builds without Gmsh,
+    ///     CPGEO_IO_ERROR for file errors, or another cpgeo_status.
+    CPGEO_API cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit *p_fit, const char *p_path);
+
     /// Releases the patches, chart, and other storage owned by a fit.
     ///
     /// @param[in] p_fit Fit returned by cpgeo_surface_fit_spline_patches or NULL.

@@ -561,57 +561,115 @@ def test_patches(model):
     fit.close()
 
 
-def test_step_export(model, tmp_path, monkeypatch):
-    """Check the STEP solid, units, and preservation of existing files on failure."""
-    pytest.importorskip("OCP")
-    from OCP.IFSelect import IFSelect_RetError
-    from OCP.STEPControl import STEPControl_Reader
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
-    from OCP.TopExp import TopExp_Explorer
-
-    from cpgeo import _step
+def test_step_export(model, tmp_path):
+    """Keep the fitted grids native and preserve the destination after failed writes."""
+    from cpgeo import _native
 
     fit = model.fit_spline_patches(0.015, target_nodes=12)
     path = tmp_path / "曲面.stp"
-    fit.write_step(path)
+    try:
+        fit.write_step(path)
+    except NotImplementedError as error:
+        assert _native._gmsh_runtime() is None
+        assert "GMSH_ROOT" in str(error) and not path.exists()
+        assert len(fit.poles) > 0
+        fit.close()
+        return
+    assert "poles" not in vars(fit) and "breaks" not in vars(fit)
     content = path.read_bytes()
-    assert b"MANIFOLD_SOLID_BREP" in content
+    assert content.count(b"MANIFOLD_SOLID_BREP") == 1
     assert b"SI_UNIT(.MILLI.,.METRE.)" in content
+    with pytest.raises(OSError):
+        fit.write_step(tmp_path / "absent" / "model.stp")
+    fit.close()
+    with pytest.raises(ValueError):
+        fit.write_step(path)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == content
 
+
+def test_step_preserves_gmsh_session(model, tmp_path):
+    """Preserve caller geometry, the active model and the STEP length setting."""
+    gmsh = pytest.importorskip("gmsh", minversion="4.15")
+    initialized = gmsh.isInitialized()
+    if not initialized:
+        with model.fit_spline_patches(0.015, target_nodes=12) as fit:
+            fit.write_step(tmp_path / "standalone.step")
+        assert not gmsh.isInitialized()
+        gmsh.initialize(readConfigFiles=False, interruptible=False)
+    previous_model = gmsh.model.getCurrent()
+    previous_unit = gmsh.option.getString("Geometry.OCCTargetUnit")
+    try:
+        gmsh.model.add("caller")
+        box = gmsh.model.occ.addBox(0, 0, 0, 1, 2, 3)
+        gmsh.model.occ.synchronize()
+        gmsh.option.setString("Geometry.OCCTargetUnit", "M")
+        names = gmsh.model.list()
+        tolerance = gmsh.option.getNumber("Geometry.Tolerance")
+        terminal = gmsh.option.getNumber("General.Terminal")
+        with model.fit_spline_patches(0.015, target_nodes=12) as fit:
+            fit.write_step(tmp_path / "model.step")
+            # A directory at the destination forces the final rename to fail.
+            directory = tmp_path / "directory.step"
+            directory.mkdir()
+            with pytest.raises(OSError):
+                fit.write_step(directory)
+        assert directory.is_dir()
+        assert not list(tmp_path.glob(".cpgeo-step-*"))
+        assert gmsh.isInitialized()
+        assert gmsh.model.list() == names
+        assert gmsh.model.getCurrent() == "caller"
+        assert gmsh.model.getEntities(3) == [(3, box)]
+        assert gmsh.option.getString("Geometry.OCCTargetUnit") == "M"
+        assert gmsh.option.getNumber("Geometry.Tolerance") == tolerance
+        assert gmsh.option.getNumber("General.Terminal") == terminal
+    finally:
+        if initialized:
+            gmsh.model.setCurrent("caller")
+            gmsh.model.remove()
+            gmsh.model.setCurrent(previous_model)
+            gmsh.option.setString("Geometry.OCCTargetUnit", previous_unit)
+        elif gmsh.isInitialized():
+            gmsh.finalize()
+
+
+def test_step_solid_round_trip(model, tmp_path):
+    """Read the native STEP file with an independent STEP reader."""
+    pytest.importorskip("gmsh", minversion="4.15")
+    pytest.importorskip("OCP")
+    from OCP.BRep import BRep_Tool
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+
+    fit = model.fit_spline_patches(0.015, target_nodes=12)
+    path = tmp_path / "surface.stp"
+    fit.write_step(path)
     reader = STEPControl_Reader()
-    assert reader.ReadFile(str(path)) == _step.IFSelect_RetDone
+    assert reader.ReadFile(str(path)) == IFSelect_RetDone
     assert reader.TransferRoots() == 1
-    solids = TopExp_Explorer(reader.OneShape(), TopAbs_SOLID)
-    assert solids.More()
-    faces = TopExp_Explorer(solids.Current(), TopAbs_FACE)
+    solid = reader.OneShape()
+    assert solid.ShapeType() == TopAbs_SOLID
+    shells = TopExp_Explorer(solid, TopAbs_SHELL)
+    assert shells.More() and BRep_Tool.IsClosed_s(shells.Current())
+    shells.Next()
+    assert not shells.More()
+    faces = TopExp_Explorer(solid, TopAbs_FACE)
     face_count = 0
     while faces.More():
         face_count += 1
         faces.Next()
     assert face_count == len(fit.poles)
-    solids.Next()
-    assert not solids.More()
-
-    def fail_write(writer, filename):
-        with open(filename, "wb") as temporary:
-            temporary.write(b"partial STEP file")
-        return IFSelect_RetError
-
-    monkeypatch.setattr(_step.STEPControl_Writer, "Write", fail_write)
-    with pytest.raises(OSError, match="STEP write failed"):
-        fit.write_step(path)
-    assert list(tmp_path.iterdir()) == [path]
-    assert path.read_bytes() == content
-    fit.close()
-    with pytest.raises(ValueError):
-        fit.write_step(path)
-    assert path.read_bytes() == content
 
 
 def test_step_exports_self_intersecting_shell(tmp_path):
-    """Extruding a bow-tie outline gives a closed shell whose opposite sides cross."""
-    pytest.importorskip("OCP")
-    from cpgeo import _step
+    """Export a closed bow-tie shell and reject the same geometry with one face missing."""
+    import ctypes
+
+    pytest.importorskip("gmsh", minversion="4.15")
+    from cpgeo import _bindings as abi
+    from cpgeo import _native
 
     base = numpy.array([[-1, -1, 0], [2, 1, 0], [-1, 1, 0], [1, -1, 0]])
     vertices = numpy.vstack((base, base + [0, 0, 1]))
@@ -625,10 +683,22 @@ def test_step_exports_self_intersecting_shell(tmp_path):
         left = numpy.linspace(vertices[first], vertices[fourth], 4)
         right = numpy.linspace(vertices[second], vertices[third], 4)
         poles.append(numpy.linspace(left, right, 4))
-    breaks = [(numpy.array([0.0, 1.0]), numpy.array([0.0, 1.0]))] * len(faces)
+    knots = (ctypes.c_double * 2)(0.0, 1.0)
+    patches = (abi.cpgeo_spline_patch * len(faces))()
+    for index, grid in enumerate(poles):
+        patches[index] = abi.cpgeo_spline_patch(
+            2, knots, 2, knots, _native.array_data_pointer(grid)
+        )
+    fit = abi.cpgeo_spline_fit(len(faces), patches)
     path = tmp_path / "crossing.stp"
-    _step.write_step(poles, breaks, path)
-    assert b"MANIFOLD_SOLID_BREP" in path.read_bytes()
+    _native.spline_fit_write_step(ctypes.pointer(fit), path)
+    content = path.read_bytes()
+    assert b"MANIFOLD_SOLID_BREP" in content
+    fit.m_patch_count -= 1
+    with pytest.raises(ValueError):
+        _native.spline_fit_write_step(ctypes.pointer(fit), path)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == content
 
 
 def test_cluster_connectivity_and_winding():

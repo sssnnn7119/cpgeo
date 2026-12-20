@@ -129,7 +129,7 @@ int main(int p_argc, char **p_argv)
     require(decoded.fixed_control_indices() == restored.fixed_control_indices());
     require(decoded.evaluate_uv(uv).m_positions == surface.evaluate_uv(uv).m_positions);
     expect_invalid([] { (void)CPGEO::load(std::span<const std::uint8_t>{}); });
-    if (p_argc == 2)
+    if (p_argc >= 2)
     {
         surface.save(p_argv[1]);
         const auto loaded = CPGEO::load(p_argv[1]);
@@ -142,6 +142,10 @@ int main(int p_argc, char **p_argv)
     const auto seeds = sampled.sample_reference_mesh({0.5, 2});
     require(mesh->m_vertex_count == seeds->m_vertex_count);
     sampled.reconstruct({{0.5, 2}, false, 0.1});
-    require(sampled.fit_spline_patches({0.2, 16, 16})->m_patch_count > 0);
+    const auto patches = sampled.fit_spline_patches({0.2, 16, 16});
+    require(patches->m_patch_count > 0);
+    expect_invalid([&] { patches.write_step(""); });
+    if (p_argc == 3)
+        patches.write_step(p_argv[2]);
     set_max_threads(0);
 }
