@@ -53,6 +53,8 @@ def check_wheel(path):
         }
         assert native_files == {"cpgeo/lib/" + filename}, native_files
         assert archive.read("cpgeo/lib/" + filename).startswith(signatures)
+        if platform.startswith("win"):
+            assert "cpgeo/lib/cpgeo.lib" in members, "Missing Windows import library"
     print(f"Wheel OK: {path.name}")
 
 
