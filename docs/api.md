@@ -1,6 +1,6 @@
 # CPGEO 曲面 API 参考
 
-本手册对应 C ABI 第 2 版。C 和 C++ 调用方通过 `#include <cpgeo.h>` 引入公开声明。调用对称接口前请核对 `cpgeo_abi_version()` 与 `CPGEO_ABI_VERSION`。第 2 版按行存储 3 × 4 仿射矩阵，每个生成元和群元素各占 12 个 `double`。[公共头文件](../include/cpgeo.h)
+本手册对应 C ABI 第 2 版。C 程序直接包含 `cpgeo.h`，C++20 程序还可使用[纯头文件封装](cpp_api.md)。调用对称接口前请核对 `cpgeo_abi_version()` 与 `CPGEO_ABI_VERSION`。第 2 版按行存储 3 × 4 仿射矩阵，每个生成元和群元素各占 12 个 `double`。[公共头文件](../include/cpgeo.h)
 
 曲面类、内部组件和数值算法的声明与参数约定见 [C++ 内核参考](cpp_kernel.md)。
 

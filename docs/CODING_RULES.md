@@ -2,7 +2,7 @@
 
 ## 目录与依赖
 
-- `include/` 只发布 `cpgeo.h`，C 和 C++ 调用方都通过 `#include <cpgeo.h>` 使用 C99 ABI。共享库默认隐藏符号，使用 `CPGEO_API` 显式导出 C 函数。
+- `include/cpgeo.h` 定义公开的 C99 ABI。`include/cpgeo.hpp` 和 `include/cpgeo/` 提供 `cpgeo::api` 命名空间下的 C++20 纯头文件封装，仅依赖公开 C 头文件和标准库。`example/cpp/` 与 `tests/cpp_api/` 通过 `CPGEO::cpp` 使用这层接口。共享库默认隐藏符号，使用 `CPGEO_API` 显式导出 C 函数。
 - `src/include/` 存放内核头文件，作为内核的私有包含目录。`src/kernel/` 按同一相对路径和基本文件名逐一对应 `.cpp`，每个翻译单元首先包含自己的头文件。
 - 独立的 C++ 类和共享结构体使用各自的头文件。纯数据、枚举和前置声明对应的翻译单元包含本类型头文件，用于独立编译检查。内核算法与接口按模块分别成文，各模块入口见 [C++ 内核参考](cpp_kernel.md)。
 - `src/include/types/` 集中存放跨模块共享的结构体、算法选项、枚举和异常类型，包括在组件边界传递的阶段结果。结构体承载数据，成员函数限于计数、尺寸、只读访问等简单查询。几何算法、资源管理、并发协调和状态提交由类或公共函数负责。基础坐标、索引及导数数组的类型别名集中在 `types/coordinates.h`。曲面入口与半边网格类分别位于 `cpgeo/cpgeo.h` 和 `half_edge_mesh.h`。
@@ -19,7 +19,7 @@
 
 ## 命名与数据
 
-- C++ 类、结构、类型别名使用 `PascalCase`，例如 `SurfaceMapper`、`Point3`。函数、参数、局部变量、结构体字段和枚举值使用 `snake_case`。成员变量统一以 `m_` 开头，例如 `m_state`、`m_reference_nodes`。该规则覆盖公有、私有、静态数据成员，以及原生 C 接口的结构体字段。文件使用 `snake_case.h` 或 `.cpp`。
+- C++ 类、结构、类型别名使用 `PascalCase`，例如 `SurfaceMapper`、`Point3`。函数、参数、局部变量、结构体字段和枚举值使用 `snake_case`。成员变量统一以 `m_` 开头，例如 `m_state`、`m_reference_nodes`。该规则覆盖公有、私有、静态数据成员，以及原生 C 接口的结构体字段。内核文件使用 `snake_case.h` 或 `.cpp`，公开 C++ 封装使用 `.hpp`。
 - C++ 内核与原生 C 接口的具名函数形参统一以 `p_` 开头，例如 `p_control_mesh`、`p_out_surface`。C++ 构造函数和 lambda 采用相同规则。普通局部变量直接使用语义名称，例如 `vertex_index`。声明、实现、参数注释和接口文档使用对应的前缀。
 - Python 参数、关键字参数、结果字段和公开属性直接使用语义名称，例如 `seed_size`、`control_points` 和 `max_error`。实例方法和类方法分别使用 `self`、`cls`，私有属性使用单个前导下划线，例如 `_handle`。
 - C 类型和函数使用 `cpgeo_` 前缀。函数按对象和动作命名，例如 `cpgeo_surface_set_control_points`。C 常量、宏和头文件保护宏使用 `CPGEO_` 前缀。

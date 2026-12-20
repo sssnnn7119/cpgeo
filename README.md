@@ -10,7 +10,7 @@ to optimize the outer walls and internal cavities of pneumatic soft actuators.
 
 ## Features
 
-The C++20 kernel exposes a C99 interface and a NumPy-based Python class.
+The C++20 kernel exposes a C99 interface, a [header-only C++20 API](docs/cpp_api.md), and a NumPy-based Python class.
 
 - **Surface construction** from a closed control mesh, including spherical
   parameterization and control-point updates.
@@ -134,10 +134,12 @@ builds, the platform matrix, TestPyPI, publisher configuration, and version tags
 C++ projects can use `add_subdirectory` and link `cpgeo_kernel` directly.
 Set `CPGEO_BUILD_CAPI=OFF` to skip the shared library and `BUILD_TESTING=OFF`
 to skip the test executables. The `cpgeo_capi` target builds the shared library
-used by Python and the C SDK. Installed CMake clients use
-`find_package(cpgeo CONFIG REQUIRED)` and link `CPGEO::capi`.
+used by Python, C and C++ clients. Installed CMake clients use
+`find_package(cpgeo CONFIG REQUIRED)` and link `CPGEO::capi` for C or
+`CPGEO::cpp` for C++20. The [C++ example](example/cpp/basic.cpp) uses
+`<cpgeo.hpp>` and needs no private kernel headers.
 
-To install the shared library and public C header, run
+To install the shared library and public headers, run
 
 ```bash
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
@@ -152,8 +154,9 @@ cmake --install build/native --config Release --prefix ./build/install
 | [`setup.py`](setup.py) | CMake-backed setuptools build and Python-independent platform wheel tags |
 | [`pyproject.toml`](pyproject.toml) | Package metadata, build dependencies, extras, and cibuildwheel configuration |
 | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Native tests, six platform wheels, and PyPI/TestPyPI publication |
-| [`CMakeLists.txt`](CMakeLists.txt) | Static C++ kernel, optional C API and C SDK installation |
+| [`CMakeLists.txt`](CMakeLists.txt) | Static C++ kernel, optional shared library and C/C++ SDK installation |
 | [`include/cpgeo.h`](include/cpgeo.h) | Public C99 interface, surface handles, options, and result types |
+| [`include/cpgeo.hpp`](include/cpgeo.hpp) | [Header-only C++20 API](docs/cpp_api.md) and [interface tests](tests/cpp_api/) |
 | [`src/cpgeo.cpp`](src/cpgeo.cpp) | C99 adapter for the public header |
 | [`src/include/`](src/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |
 | [`src/include/types/`](src/include/types/) | Shared kernel types; private stage data is nested in its owning class |
