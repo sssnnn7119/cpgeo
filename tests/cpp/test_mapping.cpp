@@ -106,10 +106,15 @@ static void check_local_frame(const TriangleMesh &p_mesh)
 
     // Active sets vary between queries, including an empty support between two valid rows.
     const auto &nodes = state.m_geometry.m_reference_nodes;
-    const auto positions = mapper.evaluate_reference(state, nodes).m_positions;
+    const auto batch = mapper.evaluate_reference(state, nodes).m_positions;
+    std::vector<Point3> positions(nodes.size());
     detail::SurfaceMapper::PositionWorkspace workspace;
-    for (std::size_t index = 0; index < nodes.size(); ++index)
-        CHECK(mapper.evaluate_position(state, nodes[index], workspace) == positions[index]);
+    for (std::size_t index = 0; index < nodes.size(); ++index) {
+        positions[index] = mapper.evaluate_position(state, nodes[index], workspace);
+        CHECK(positions[index] == mapper.evaluate_position(state, nodes[index]));
+    }
+    // The single-point and batch loops can round multiply-adds differently.
+    check_points(positions, batch, 64 * std::numeric_limits<double>::epsilon());
     const detail::SurfaceState empty{{}, detail::SupportIndex({}, {})};
     CHECK(mapper.evaluate_position(empty, nodes.front(), workspace) == Point3{});
     CHECK(mapper.evaluate_position(state, nodes.front(), workspace) == positions.front());
