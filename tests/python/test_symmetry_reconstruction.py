@@ -432,10 +432,10 @@ def test_combined_reconstruction_refines_a_coarse_chamber(symmetry_html):
             direction = state.primary_direction
             direction = direction / numpy.linalg.norm(direction)
             normals = direction - numpy.einsum(
-                "nij,j->ni", state.transforms[1:, :3, :3], direction
+                "nij,j->ni", state.transforms[1:, :, :3], direction
             )
             normals /= numpy.linalg.norm(normals, axis=1, keepdims=True)
-            center = state.transforms[:, :3, 3].mean(axis=0)
+            center = state.transforms[:, :, 3].mean(axis=0)
             primary_indices = numpy.unique(state.correspondence[:, 0])
             clearance = (state.control_points[primary_indices] - center) @ normals.T
             assert clearance.min() > state.symmetry_spacing * 1e-8

@@ -17,7 +17,7 @@ static void test_snapshot_lifetime(void)
     size_t fixed_count = 1;
     CHECK(cpgeo_surface_fixed_control_indices(surface, NULL, 0, &fixed_count) == CPGEO_OK && fixed_count == 0);
     cpgeo_symmetry_group group = CPGEO_SYMMETRY_GROUP_INIT;
-    const double reflection[16] = {-1,0,0,-0.5, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    const double reflection[12] = {-1,0,0,-0.5, 0,1,0,0, 0,0,1,0};
     group.m_generators = reflection;
     group.m_generator_count = 1;
     const int32_t fixed_primary = 0;
@@ -27,6 +27,9 @@ static void test_snapshot_lifetime(void)
     CHECK(cpgeo_surface_symmetry_preview(surface, &group, &candidate) == CPGEO_OK);
     CHECK(candidate->m_mesh.m_vertex_count == 10 && candidate->m_correspondence.m_transform_count == 2);
     CHECK(candidate->m_correspondence.m_relation_count == 10 && candidate->m_correspondence.m_fixed_count == 2);
+    /* The reflection follows the identity at a stride of 12 doubles. */
+    for (size_t i = 0; i < 12; ++i)
+        CHECK(candidate->m_correspondence.m_transforms[12 + i] == reflection[i]);
     cpgeo_symmetric_mesh_destroy(candidate);
     const double uv_point[2] = {0.2, 0.4};
     double position[3], first[6], second[12], reference[3];
@@ -111,13 +114,13 @@ static void test_projection_arguments(void)
 /// Checks C99 axis helpers, finite input validation and caller-owned output buffers.
 static void test_symmetry_generators(void)
 {
-    double matrix[16];
+    double matrix[12];
     CHECK(cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Z, 40., matrix) == CPGEO_OK);
-    CHECK(matrix[10] == -1. && matrix[11] == 80. && matrix[15] == 1.);
+    CHECK(matrix[10] == -1. && matrix[11] == 80.);
     CHECK(cpgeo_symmetry_mirror_axis((cpgeo_axis)3, 0., matrix) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_symmetry_mirror_axis(CPGEO_AXIS_X, 0., NULL) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_symmetry_rotation_axis(CPGEO_AXIS_Z, NULL, 2, matrix) == CPGEO_OK);
-    CHECK(matrix[0] == -1. && matrix[5] == -1. && matrix[10] == 1. && matrix[15] == 1.);
+    CHECK(matrix[0] == -1. && matrix[5] == -1. && matrix[10] == 1.);
     const double direction[3] = {0., 0., 0.};
     CHECK(cpgeo_symmetry_mirror_plane(direction, 0., matrix) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_symmetry_rotation(direction, NULL, 4, matrix) == CPGEO_INVALID_ARGUMENT);

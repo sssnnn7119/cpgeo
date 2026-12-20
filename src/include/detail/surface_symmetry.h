@@ -25,7 +25,7 @@ namespace cpgeo::detail
         /// @param[in] p_source Original physical control mesh.
         /// @param[in] p_options Finite generators, primary direction, spacing and fixed controls.
         /// @param[in] p_refine_sample Permit one chamber-edge refinement for a reconstructed sample mesh.
-        /// @return Closed mesh and indexed homogeneous transformations.
+        /// @return Closed mesh and indexed affine transformations.
         [[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source,
                                                 const SymmetryGroup &p_options, bool p_refine_sample = false) const;
 

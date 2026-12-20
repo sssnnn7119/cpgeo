@@ -22,7 +22,7 @@
 | [共轭梯度求解](cpp_kernel/conjugate_gradient.md) | 迭代器从零向量出发，使用 CSR 矩阵与向量的乘积求解对称正定线性方程组。 |
 | [局部球极参数图](cpp_kernel/sphere_frame.md) | 切向基与极点构成局部正交标架。投影和提升在同一标架中互为逆映射。 |
 | [三角剖分与翻边](cpp_kernel/triangulation.md) | 平面点和参考球点生成有向三角网格。已有连接通过局部翻边降低物理空间中的几何代价。 |
-| [对称生成元](cpp_kernel/symmetry_generators.md) | 镜面法向或旋转轴确定单个物理空间等距变换，矩阵采用行优先齐次坐标格式。 |
+| [对称生成元](cpp_kernel/symmetry_generators.md) | 镜面法向或旋转轴确定单个物理空间等距变换，矩阵采用行优先的 3 × 4 仿射格式。 |
 
 <a id="section-overview"></a>
 

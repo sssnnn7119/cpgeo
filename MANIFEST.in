@@ -1,10 +1,10 @@
 include CMakeLists.txt
 include setup.py pyproject.toml README.md
-include cmake/cpgeoConfig.cmake.in
-recursive-include include *.h
+recursive-include include *.h *.hpp
 recursive-include src *.cpp *.h
 include tools/generate_bindings.py tools/requirements-bindings.txt
 recursive-include python/cpgeo *.py
+recursive-include example/cpp *.cpp
 recursive-include tests *.py *.cpp *.h *.c *.npz CMakeLists.txt *.md
 recursive-include docs *.md
 global-exclude *.so *.dll *.dylib *.py[cod]

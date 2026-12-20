@@ -233,7 +233,7 @@ struct_cpgeo_spline_fit._fields_ = [
     ("m_max_seam_angle_deg", c_double),
 ]
 cpgeo_spline_fit = struct_cpgeo_spline_fit
-CPGEO_ABI_VERSION = 1
+CPGEO_ABI_VERSION = 2
 cpgeo_surface = struct_cpgeo_surface
 cpgeo_symmetry_group = struct_cpgeo_symmetry_group
 cpgeo_symmetry_map = struct_cpgeo_symmetry_map

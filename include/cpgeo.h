@@ -24,7 +24,7 @@ extern "C"
 {
 #endif
 
-/* C99 surface ABI, revision 1. All counts are element counts. Arrays are
+/* C99 surface ABI. All counts are element counts. Arrays are
  * contiguous, row-major, zero-based, and borrowed only during a call unless
  * identified as library-owned results. A null array is valid at count zero.
  * No C++ exceptions escape. On failure, the surface retains its entry state,
@@ -41,14 +41,14 @@ extern "C"
  * other mutations. Distinct surfaces and result objects are independent.
  * The caller must finish all uses of an object before destroying it.
  */
-#define CPGEO_ABI_VERSION 1
+#define CPGEO_ABI_VERSION 2
     /// Reports the ABI revision of the loaded library.
     ///
     /// @return ABI revision, for comparison with CPGEO_ABI_VERSION.
     CPGEO_API uint32_t cpgeo_abi_version(void);
 
     typedef struct cpgeo_surface cpgeo_surface;
-    /* ABI revision 1 uses 32-bit enum storage for status returns. */
+    /* The ABI uses 32-bit enum storage for status returns. */
     typedef enum cpgeo_status
     {
         CPGEO_OK = 0,
@@ -116,7 +116,7 @@ extern "C"
     /// Finite physical symmetry group and its primary chamber. Cutting seams contain no output controls.
     typedef struct cpgeo_symmetry_group
     {
-        const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
+        const double *m_generators; ///< Row-major affine isometries [m_generator_count,3,4].
         size_t m_generator_count;
         double m_spacing; ///< Control spacing in model units.
         const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Retained primary labels propagate to every image.
@@ -140,7 +140,7 @@ extern "C"
         size_t m_relation_count;
         const int32_t *m_relations; ///< [m_relation_count,3]: primary, image, transform. Rows group by primary, then transform index.
         size_t m_transform_count;
-        const double *m_transforms; ///< [m_transform_count,4,4], row-major, identity first.
+        const double *m_transforms; ///< [m_transform_count,3,4], row-major, identity first.
         size_t m_fixed_count; ///< Leading fixed vertices in the associated mesh.
     } cpgeo_symmetry_map;
 
@@ -402,7 +402,7 @@ extern "C"
     /// Builds a mirror generator for a coordinate plane.
     /// @param[in] p_axis Plane normal axis. X selects YZ, Y selects XZ and Z selects XY.
     /// @param[in] p_offset Plane coordinate in model units.
-    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
+    /// @param[out] p_out_generator Required caller-owned row-major affine matrix [3,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
     CPGEO_API cpgeo_status cpgeo_symmetry_mirror_axis(cpgeo_axis p_axis, double p_offset,
                                                      double *p_out_generator);
@@ -410,7 +410,7 @@ extern "C"
     /// Builds a mirror generator for dot(unit(normal), point) = offset.
     /// @param[in] p_normal Required finite nonzero plane normal [3], normalized internally.
     /// @param[in] p_offset Signed physical distance from the origin along the unit normal.
-    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
+    /// @param[out] p_out_generator Required caller-owned row-major affine matrix [3,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
     CPGEO_API cpgeo_status cpgeo_symmetry_mirror_plane(const double *p_normal, double p_offset,
                                                       double *p_out_generator);
@@ -419,7 +419,7 @@ extern "C"
     /// @param[in] p_axis Positive coordinate-axis direction.
     /// @param[in] p_point Finite physical point [3] on the axis. NULL selects the origin.
     /// @param[in] p_periods Sector count, at least two. The angle is 2*pi/p_periods radians.
-    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
+    /// @param[out] p_out_generator Required caller-owned row-major affine matrix [3,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
     CPGEO_API cpgeo_status cpgeo_symmetry_rotation_axis(cpgeo_axis p_axis, const double *p_point,
                                                         size_t p_periods, double *p_out_generator);
@@ -428,7 +428,7 @@ extern "C"
     /// @param[in] p_direction Required finite nonzero axis direction [3], normalized internally.
     /// @param[in] p_point Finite physical point [3] on the axis. NULL selects the origin.
     /// @param[in] p_periods Sector count, at least two. The angle is 2*pi/p_periods radians.
-    /// @param[out] p_out_generator Required caller-owned row-major matrix [4,4].
+    /// @param[out] p_out_generator Required caller-owned row-major affine matrix [3,4].
     /// @return CPGEO_OK on success, or a cpgeo_status error code.
     CPGEO_API cpgeo_status cpgeo_symmetry_rotation(const double *p_direction, const double *p_point,
                                                   size_t p_periods, double *p_out_generator);

@@ -9,7 +9,7 @@ int main(void)
     const cpgeo_sampling_options sampling = CPGEO_SAMPLING_OPTIONS_INIT;
     const cpgeo_fit_options fit = CPGEO_FIT_OPTIONS_INIT;
     const cpgeo_symmetry_group group = CPGEO_SYMMETRY_GROUP_INIT;
-    CHECK(CPGEO_ABI_VERSION == 1 && CPGEO_OK == 0 && sizeof(cpgeo_status) == 4);
+    CHECK(CPGEO_ABI_VERSION == 2 && CPGEO_OK == 0 && sizeof(cpgeo_status) == 4);
     CHECK(surface.m_influence_count == 20);
     CHECK(cpgeo_abi_version() == CPGEO_ABI_VERSION);
     size_t limit = 99;

@@ -41,9 +41,9 @@ namespace
 
     struct OwnedSnapshot : cpgeo_snapshot
     {
-        std::unique_ptr<double[]> m_vertices, m_knots, m_transforms;
+        std::unique_ptr<double[]> m_vertices, m_knots, m_transforms, m_generators;
         std::unique_ptr<int32_t[]> m_faces, m_groups;
-        std::vector<double> m_radii, m_generators;
+        std::vector<double> m_radii;
         std::vector<int32_t> m_fixed;
         cpgeo_symmetry_group m_constraints = CPGEO_SYMMETRY_GROUP_INIT;
     };
@@ -257,7 +257,7 @@ cpgeo_status cpgeo_surface_create_with_reference(const cpgeo_mesh *p_control_mes
         {
             const auto &map = *p_options->m_restored_map;
             restored = {read_rows<3>(map.m_relations, map.m_relation_count),
-                        read_rows<16>(map.m_transforms, map.m_transform_count), map.m_fixed_count};
+                        read_rows<12>(map.m_transforms, map.m_transform_count), map.m_fixed_count};
         }
         auto nodes = read_rows<3>(p_reference_nodes, p_reference_nodes ? controls.m_vertices.size() : 0);
         *p_out_surface = new cpgeo_surface{cpgeo::CPGEO(std::move(controls), settings, std::move(restored), std::move(nodes))}; });
@@ -317,13 +317,9 @@ cpgeo_status cpgeo_snapshot_create(const cpgeo_surface *p_surface, const cpgeo_s
         result->m_thresholds = result->m_radii.data();
         auto &source = snapshot.m_options.m_constraints;
         auto &constraints = result->m_constraints;
-        for (const auto &matrix : source.m_generators)
-        {
-            result->m_generators.insert(result->m_generators.end(), matrix.begin(), matrix.end());
-            result->m_generators.insert(result->m_generators.end(), {0., 0., 0., 1.});
-        }
+        result->m_generators = flatten(source.m_generators);
         result->m_fixed = std::move(source.m_fixed_control_indices);
-        constraints.m_generators = result->m_generators.data();
+        constraints.m_generators = result->m_generators.get();
         constraints.m_generator_count = source.m_generators.size();
         constraints.m_fixed_control_indices = result->m_fixed.data();
         constraints.m_fixed_count = result->m_fixed.size();
@@ -516,14 +512,7 @@ namespace
         group.m_max_normal_angle_degrees = p_group.m_max_normal_angle_degrees;
         group.m_fixed_control_indices.assign(fixed.begin(), fixed.end());
         std::ranges::copy(p_group.m_primary_direction, group.m_primary_direction.begin());
-        for (const auto &matrix : read_rows<16>(p_group.m_generators, p_group.m_generator_count))
-        {
-            if (matrix[12] != 0 || matrix[13] != 0 || matrix[14] != 0 || matrix[15] != 1)
-                throw std::invalid_argument("Expected a homogeneous isometry");
-            cpgeo::AffineTransform transform{};
-            std::copy_n(matrix.begin(), 12, transform.begin());
-            group.m_generators.push_back(transform);
-        }
+        group.m_generators = read_rows<12>(p_group.m_generators, p_group.m_generator_count);
         return group;
     }
 

@@ -145,9 +145,9 @@ namespace cpgeo::detail
         /// @return Whether the coefficients agree within numerical tolerance.
         bool equivalent_transform(const AffineTransform &p_first, const AffineTransform &p_second)
         {
-            for (int component = 0; component < 12; ++component)
-                if (std::abs(p_first[component] - p_second[component]) >
-                    1e-9 * (1 + std::abs(p_first[component])))
+            for (std::size_t component = 0; component < p_first.size(); ++component)
+                if (!(std::abs(p_first[component] - p_second[component]) <=
+                      1e-9 * (1 + std::abs(p_first[component]))))
                     return false;
             return true;
         }
@@ -790,7 +790,7 @@ namespace cpgeo::detail
             FlipFaceIndex m_index;
             std::vector<char> m_fixed;
             std::vector<Index> m_actions, m_orbit;
-            std::vector<AffineTransform> m_group;
+            const std::vector<AffineTransform> &m_group;
             std::map<std::pair<Index, Index>, Index> m_products;
 
             /// Checks the fixed patch boundary, local quality, reference winding and physical intersections.
@@ -879,7 +879,7 @@ namespace cpgeo::detail
             ReconstructionFlipSweep(SurfaceSnapshot &p_geometry, double p_spacing)
                 : m_geometry(p_geometry), m_mesh(p_geometry.m_control_mesh), m_topology(m_mesh.m_topology),
                   m_map(p_geometry.m_symmetry), m_index(m_mesh), m_fixed(m_mesh.m_vertices.size()),
-                  m_actions(m_fixed.size()), m_orbit(m_fixed.size()), m_group(m_map.m_transforms.size())
+                  m_actions(m_fixed.size()), m_orbit(m_fixed.size()), m_group(m_map.m_transforms)
             {
                 const auto &constraints = p_geometry.m_options.m_constraints;
                 m_quality = {constraints.m_min_triangle_angle_degrees * std::numbers::pi / 180.,
@@ -891,8 +891,6 @@ namespace cpgeo::detail
                     m_actions[image] = action;
                     m_orbit[image] = static_cast<Index>(row - action);
                 }
-                for (std::size_t i = 0; i < m_group.size(); ++i)
-                    std::copy_n(m_map.m_transforms[i].begin(), m_group[i].size(), m_group[i].begin());
             }
 
             /// Collects a complete legal orbit, or a single diagonal inside a zipper.
@@ -1978,13 +1976,10 @@ namespace cpgeo::detail
         if (count < 2 || count > std::size_t(std::numeric_limits<Index>::max()) / p_group.size())
             throw std::invalid_argument("Primary region has too few controls or exceeds the index range");
         result.m_correspondence.m_relations.resize(count * p_group.size());
+        result.m_correspondence.m_transforms.assign(p_group.begin(), p_group.end());
         for (std::size_t tile = 0; tile < p_group.size(); ++tile)
         {
             const auto &transform = p_group[tile];
-            std::array<double, 16> matrix{};
-            std::ranges::copy(transform, matrix.begin());
-            matrix[15] = 1.;
-            result.m_correspondence.m_transforms.push_back(matrix);
             for (std::size_t primary = 0; primary < count; ++primary)
             {
                 const Index image = static_cast<Index>(tile * count + primary);
@@ -2124,16 +2119,8 @@ namespace cpgeo::detail
         if (group.size() != map.m_transforms.size() || map.m_relations.size() != points.size() ||
             points.size() % group.size() || map.m_fixed_count != options.m_fixed_control_indices.size())
             throw std::invalid_argument("Invalid checkpoint dimensions");
-        for (std::size_t a = 0; a < group.size(); ++a)
-        {
-            const auto &m = map.m_transforms[a];
-            for (unsigned j = 0; j < 16; ++j)
-            {
-                const double expected = j < 12 ? group[a][j] : double(j == 15);
-                if (!(std::abs(m[j]-expected) <= 1e-9*(1.+std::abs(expected))))
-                    throw std::invalid_argument("Checkpoint transform differs from generator closure");
-            }
-        }
+        if (!std::ranges::equal(group, map.m_transforms, equivalent_transform))
+            throw std::invalid_argument("Checkpoint transform differs from generator closure");
         for (std::size_t i = 0; i < map.m_fixed_count; ++i)
             if (options.m_fixed_control_indices[i] != static_cast<Index>(i))
                 throw std::invalid_argument("Invalid fixed prefix");

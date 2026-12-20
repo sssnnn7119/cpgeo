@@ -155,7 +155,7 @@ namespace cpgeo
 
         /// Computes the stitched control mesh for a finite group of physical symmetries.
         /// @param[in] p_options Group generators, primary region and fixed controls.
-        /// @return Mesh, fixed prefix and indexed homogeneous transformations.
+        /// @return Mesh, fixed prefix and indexed affine transformations.
         [[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
 
         /// Publishes the stitched mesh, reference parameterization and correspondence together.

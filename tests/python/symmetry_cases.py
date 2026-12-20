@@ -99,8 +99,8 @@ SYMMETRY_CASES = {
 def check_orbits(result, order):
     vertices, faces, relations, transforms, fixed_count = result
     rows = relations.reshape(-1, order, 3)
-    assert transforms.shape == (order, 4, 4)
-    numpy.testing.assert_allclose(transforms[0], numpy.eye(4))
+    assert transforms.shape == (order, 3, 4)
+    numpy.testing.assert_allclose(transforms[0], numpy.eye(3, 4))
     numpy.testing.assert_array_equal(
         rows[:, :, 2], numpy.tile(numpy.arange(order), (len(rows), 1))
     )
@@ -108,8 +108,8 @@ def check_orbits(result, order):
     assert (rows[:, :, 0] == rows[:, :1, 0]).all()
     primary, image, action = relations.T
     expected = (
-        numpy.einsum("nij,nj->ni", transforms[action, :3, :3], vertices[primary])
-        + transforms[action, :3, 3]
+        numpy.einsum("nij,nj->ni", transforms[action, :, :3], vertices[primary])
+        + transforms[action, :, 3]
     )
     numpy.testing.assert_allclose(vertices[image], expected, atol=1e-9)
     numpy.testing.assert_array_equal(numpy.sort(image), numpy.arange(len(vertices)))

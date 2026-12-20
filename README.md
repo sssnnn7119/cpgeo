@@ -10,7 +10,7 @@ to optimize the outer walls and internal cavities of pneumatic soft actuators.
 
 ## Features
 
-The C++20 kernel exposes a C99 interface and a NumPy-based Python class.
+The C++20 kernel exposes a C99 interface, a [header-only C++20 API](docs/cpp_api.md), and a NumPy-based Python class.
 
 - **Surface construction** from a closed control mesh, including spherical
   parameterization and control-point updates.
@@ -46,7 +46,9 @@ library for one OS and architecture and uses the `py3-none-<platform>` tag.
 The release workflow builds wheels for Linux (x86-64 and AArch64), Windows
 (x86-64 and ARM64), and macOS (Apple Silicon). Windows ARM64 wheels are tested
 on Python 3.12 and 3.14. Other platforms use Python 3.10, 3.12, and 3.14.
-Set `CPGEO_LIBRARY` to select an explicit development build.
+Set `CPGEO_LIBRARY` to select an explicit development build. The Python bindings
+require C ABI 2. C clients should check `cpgeo_abi_version()` against
+`CPGEO_ABI_VERSION` before passing symmetry buffers to the shared library.
 
 ```python
 from cpgeo import CPGEO, set_max_threads
@@ -63,26 +65,33 @@ Open `surface.html` locally to inspect the reference sphere and physical surface
 Click a point in either view to highlight its matching index and read its coordinates.
 
 `surface.save("surface.npz")` writes a compressed archive containing
-`control_points`, `cp_faces`, and `knot_influence_num`. `CPGEO.save` and
-`CPGEO.load` support paths and binary streams. Loading also accepts legacy
-CPGEO and MorphOpt geometry archives and rebuilds the reference parameterization.
+`control_points`, `cp_faces`, `reference_nodes`, and `knot_influence_num`.
+Symmetric surfaces also store `symmetry_generators` with shape `(N, 3, 4)`,
+`transforms` with shape `(M, 3, 4)`, and the control point correspondence.
+`CPGEO.save` and `CPGEO.load` support paths and binary streams.
 
 Python uses NumPy for C buffer layout and result ownership. Geometry operations
 run in the shared library. Use the native generator helpers for mirrors and
 cyclic rotations, including offset planes and arbitrary rotation axes.
 
 ```python
-from cpgeo import symmetry_mirror, symmetry_rotation
+from cpgeo import CPGEO, symmetry_mirror, symmetry_rotation
 
 generators = [symmetry_mirror("xz"), symmetry_rotation("z", periods=6)]
-result = surface.symmetry(generators, seed_size=1., apply=True)
+with CPGEO.load("surface.npz") as surface:
+    result = surface.symmetry(generators, seed_size=1., apply=True)
+    surface.save("symmetric.npz")
+
 primary, image, transform = result.relations.T
 fixed_points = result.control_points[:result.fixed_count]
 ```
 
 The default previews the stitched mesh. With `apply=True`, the surface snapshot
-also stores the correspondence and its shared table of 4 × 4 transformations.
-Each relation maps one primary control to its image using the indexed matrix.
+also stores the correspondence and the full group of transformations.
+Each generator and group element is a row-major 3 × 4 affine matrix. The
+first three columns form the linear part and the last column is the translation.
+For a relation `(i, j, k)`, the matrix `T = result.transforms[k]` maps control
+point `i` to point `j` by `T[:, :3] @ result.control_points[i] + T[:, 3]`.
 
 The position tolerance uses model units. STEP export interprets coordinates as
 millimetres. The Python exporter loads `cadquery-ocp` on the first export,
@@ -94,9 +103,9 @@ The Python acceptance suite uses pytest and SciPy for independent numerical chec
 To run the C99, C++ and Python suites, use
 
 ```bash
-cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
-cmake --build build/acceptance --parallel
-ctest --test-dir build/acceptance --output-on-failure
+cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/tests --parallel
+ctest --test-dir build/tests --output-on-failure
 python -m pip install -e ".[test,step]"
 python -m pytest -q tests/python
 ```
@@ -121,10 +130,19 @@ python -m twine check dist/*
 
 [Build and PyPI publication guide (Chinese)](docs/releasing.md) covers local
 builds, the platform matrix, TestPyPI, publisher configuration, and version tags.
-For a standalone native library and C header installation:
+
+C++ projects can use `add_subdirectory` and link `cpgeo_kernel` directly.
+Set `CPGEO_BUILD_CAPI=OFF` to skip the shared library and `BUILD_TESTING=OFF`
+to skip the test executables. The `cpgeo_capi` target builds the shared library
+used by Python, C and C++ clients. Installed CMake clients use
+`find_package(cpgeo CONFIG REQUIRED)` and link `CPGEO::capi` for C or
+`CPGEO::cpp` for C++20. The [C++ example](example/cpp/basic.cpp) uses
+`<cpgeo.hpp>` and needs no private kernel headers.
+
+To install the shared library and public headers, run
 
 ```bash
-cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/native --config Release --parallel
 cmake --install build/native --config Release --prefix ./build/install
 ```
@@ -136,8 +154,9 @@ cmake --install build/native --config Release --prefix ./build/install
 | [`setup.py`](setup.py) | CMake-backed setuptools build and Python-independent platform wheel tags |
 | [`pyproject.toml`](pyproject.toml) | Package metadata, build dependencies, extras, and cibuildwheel configuration |
 | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Native tests, six platform wheels, and PyPI/TestPyPI publication |
-| [`CMakeLists.txt`](CMakeLists.txt) | Shared-library target and standalone C SDK installation |
+| [`CMakeLists.txt`](CMakeLists.txt) | Static C++ kernel, optional shared library and C/C++ SDK installation |
 | [`include/cpgeo.h`](include/cpgeo.h) | Public C99 interface, surface handles, options, and result types |
+| [`include/cpgeo.hpp`](include/cpgeo.hpp) | [Header-only C++20 API](docs/cpp_api.md) and [interface tests](tests/cpp_api/) |
 | [`src/cpgeo.cpp`](src/cpgeo.cpp) | C99 adapter for the public header |
 | [`src/include/`](src/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |
 | [`src/include/types/`](src/include/types/) | Shared kernel types; private stage data is nested in its owning class |

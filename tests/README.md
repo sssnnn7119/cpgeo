@@ -5,20 +5,20 @@
 在仓库根目录运行以下命令，通过 CMake 和 CTest 编译和执行 C/C++ 验收用例。
 
 ```sh
-cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
-cmake --build build/acceptance --parallel
-ctest --test-dir build/acceptance -L baseline --output-on-failure
-ctest --test-dir build/acceptance --output-on-failure
+cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/tests --parallel
+ctest --test-dir build/tests -L baseline --output-on-failure
+ctest --test-dir build/tests --output-on-failure
 ```
 
-普通构建编译并链接每组测试。CTest 直接启动对应的可执行文件，断言失败会打印文件、行号和表达式。全部组通过即满足本阶段标准。单独运行一组可用 `ctest --test-dir build/acceptance -R '^sampling$' --output-on-failure`。多配置生成器使用 `--config Release` 构建，使用 `-C Release` 运行 CTest。
+普通构建编译并链接每组测试。CTest 直接启动对应的可执行文件，断言失败会打印文件、行号和表达式。全部组通过即满足本阶段标准。单独运行一组可用 `ctest --test-dir build/tests -R '^sampling$' --output-on-failure`。多配置生成器使用 `--config Release` 构建，使用 `-C Release` 运行 CTest。
 
 在 VS Code 中单步调试时，使用 Debug 配置构建，在测试源码或内核实现中设置断点，然后在 Testing 面板中点击对应测试旁的“调试测试”。
 
 | 测试组 | 验收条件 |
 | --- | --- |
-| `types`、`c99_defaults`、`mesh_fixture` | 空数据与非空数据的计数正确。C99 默认值和状态码符合 ABI。两种密度的收腰网格经径向投影后均为覆盖一次的闭合单位球。这三组与 `runtime`、`half_edge_mesh` 组成 `baseline`。 |
-| `runtime` | C 与 C++ 接口跨线程共享上限，配置值 0 产生正数预算，指定值 1 和 4 分别用于对应调用。 |
+| `types`、`c99_defaults`、`mesh_fixture` | 空数据与非空数据的计数正确。C99 默认值、状态码和线程上限的读写符合 ABI。两种密度的收腰网格经径向投影后均为覆盖一次的闭合单位球。这三组与 `runtime`、`half_edge_mesh` 组成 `baseline`。 |
+| `runtime` | C++ 内核跨线程共享上限，配置值 0 产生正数预算，指定值 1 和 4 分别用于对应调用。 |
 | `half_edge_mesh` | 验证闭合一环、边界一环、孤立顶点、双边界环的方向、局部翻边后的面绕序及对偶半边。退化面、绕序冲突、非流形边和分离顶点扇触发参数异常。 |
 | `cg` | 对已知解的正定方程验证解向量；一步迭代上限和零曲率分别返回对应停止原因及最后的有限解。 |
 | `triangulation`、`projection` | 平面四边形选取 Delaunay 对角线，近共圆纬度环在十二种插入顺序下得到闭合有向球面网格。球面三角剖分及翻边保持闭合定向，开孔得到对应边界环。投影通过已知坐标、往返、一阶和二阶解析值、北极及空批次检查。 |
@@ -28,7 +28,7 @@ ctest --test-dir build/acceptance --output-on-failure
 | `mapping` | 物理位置与旧版权重公式的独立稠密计算一致。按最高阶返回从位置起的连续结果，高阶数组按需分配。参考球与 UV 查询一致，同一份 CSR 索引用于权重、一阶导和二阶导，按请求阶数验证各字段并还原物理位置和导数，中心差分校验各导数分量。 |
 | `sampling` | 一轮分片平滑保留固定种子，参考网格的有向体积相对变化至多 5%。用轮次入口的连接关系分别计算平滑前后体积，以单独测量顶点移动的贡献。同一曲面在全局线程上限 1 和 4 下得到相同连接关系，顶点逐分量误差至多 `1e-9`。物理采样点与映射结果一致。 |
 | `reconstruction` | 收腰曲面以两种物理绕序分别重建。三个乱序指定的固定控制点按输入顺序返回新索引，物理坐标逐值相等，物理有向体积符号保持，参考球面逐面正向且总立体角为 `4π`。 |
-| `symmetry` | 镜面、旋转、双镜面加旋转及半转组合；预览、提交、固定对应、物理定向与网格闭合。 |
+| `symmetry` | 检查镜面、旋转、双镜面加旋转及半转组合的 3 × 4 仿射变换、预览、提交、固定对应、物理定向与网格闭合。 |
 | `seam_network` | 内部近切面凹陷保留、删除条带连通、三/四/六臂组合对称的完整交口、闭合流形及并发确定性。 |
 | `spline_fit` | 六个根面均有面片，节点区间严格递增，控制点阵尺寸正确且坐标有限，拟合器报告的最大采样误差满足指定公差。 |
 | `c_abi` | 用 C99 调用版本查询、创建、更新、投影和销毁接口。错误点数返回参数错误并保留原几何；两个快照在曲面销毁后仍分别持有更新前后的数据。 |
@@ -41,7 +41,7 @@ python -m pip install -e ".[test,step]"
 python -m pytest -q tests/python
 ```
 
-测试覆盖 快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。安装 Python 的 `step` 可选依赖后验证 STEP 实体和写出失败后的目标文件完整性。
+测试覆盖快照往返、句柄释放后的结果所有权、固定控制点、对称预览与提交，以及独立随机点上的 B 样条位置误差。对称曲面保存和加载后，`symmetry_generators` 和 `transforms` 中的每个矩阵均为 3 × 4。安装 Python 的 `step` 可选依赖后验证 STEP 实体和写出失败后的目标文件完整性。
 
 ### 归档模型回归
 

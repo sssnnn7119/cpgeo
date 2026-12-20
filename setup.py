@@ -60,10 +60,9 @@ class CMakeBuild(build_ext):
         library_path.parent.mkdir(parents=True, exist_ok=True)
         configuration = "Debug" if self.debug else "Release"
         arguments = [
-            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={library_path.parent}",
-            f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={library_path.parent}",
-            f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_{configuration.upper()}={library_path.parent}",
-            f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_{configuration.upper()}={library_path.parent}",
+            "-DBUILD_TESTING=OFF",
+            "-DCMAKE_INSTALL_BINDIR=lib",
+            "-DCMAKE_INSTALL_LIBDIR=lib",
         ]
         generator = os.environ.get("CMAKE_GENERATOR", "")
         multi_configuration = (
@@ -108,13 +107,34 @@ class CMakeBuild(build_ext):
             "--config",
             configuration,
             "--target",
-            "cpgeo",
+            "cpgeo_capi",
         ]
         if "CMAKE_BUILD_PARALLEL_LEVEL" not in os.environ:
             build_command.extend(
                 ["--parallel", str(self.parallel or min(os.cpu_count() or 1, 8))]
             )
         subprocess.run(build_command, check=True)
+        # Use one SDK layout for both the native install and the Python package.
+        prefixes = [library_path.parents[1]]
+        if self.editable_mode or self.inplace:
+            prefixes.append(
+                Path(
+                    self.get_finalized_command("build_py").get_package_dir("cpgeo")
+                ).resolve()
+            )
+        for prefix in dict.fromkeys(prefixes):
+            subprocess.run(
+                [
+                    "cmake",
+                    "--install",
+                    str(build_directory),
+                    "--config",
+                    configuration,
+                    "--prefix",
+                    str(prefix),
+                ],
+                check=True,
+            )
         if not library_path.is_file():
             raise RuntimeError(
                 f"CMake did not produce the expected library: {library_path}"

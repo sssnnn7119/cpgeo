@@ -1,6 +1,6 @@
 # CPGEO 曲面 API 参考
 
-本手册对应 C ABI 第 1 版。C 和 C++ 调用方通过 `#include <cpgeo.h>` 引入公开声明。当前版本处于接口定义阶段。[公共头文件](../include/cpgeo.h)
+本手册对应 C ABI 第 2 版。C 程序直接包含 `cpgeo.h`，C++20 程序还可使用[纯头文件封装](cpp_api.md)。调用对称接口前请核对 `cpgeo_abi_version()` 与 `CPGEO_ABI_VERSION`。第 2 版按行存储 3 × 4 仿射矩阵，每个生成元和群元素各占 12 个 `double`。[公共头文件](../include/cpgeo.h)
 
 曲面类、内部组件和数值算法的声明与参数约定见 [C++ 内核参考](cpp_kernel.md)。
 
@@ -85,7 +85,7 @@ typedef enum cpgeo_status {
 } cpgeo_status;
 ```
 
-操作结果枚举。值 0（`CPGEO_OK`）表示成功，值 1–6 表示具体错误。曲面创建、求值、采样等函数通过返回值报告状态，通过输出参数交付结果。ABI 第 1 版要求库与调用方均使用 32 位枚举存储。[状态码表](#status)
+操作结果枚举。值 0（`CPGEO_OK`）表示成功，值 1–6 表示具体错误。曲面创建、求值、采样等函数通过返回值报告状态，通过输出参数交付结果。ABI 第 2 版要求库与调用方均使用 32 位枚举存储。[状态码表](#status)
 
 <a id="type-surface_options"></a>
 
@@ -156,7 +156,7 @@ typedef enum cpgeo_axis
 ```c
 typedef struct cpgeo_symmetry_group
 {
-    const double *m_generators; ///< Row-major homogeneous isometries [m_generator_count,4,4].
+    const double *m_generators; ///< Row-major affine isometries [m_generator_count,3,4].
     size_t m_generator_count;
     double m_spacing; ///< Control spacing in model units.
     const int32_t *m_fixed_control_indices; ///< Input indices [m_fixed_count]. Retained primary labels propagate to every image.
@@ -171,7 +171,7 @@ typedef struct cpgeo_symmetry_group
 
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
-| `m_generators` | `const double*` | 行优先数组 `[m_generator_count,4,4]`。矩阵左乘齐次列向量，最后一行为 `[0,0,0,1]`。平移列给出偏置镜面或偏置旋转轴的位置。 |
+| `m_generators` | `const double*` | 行优先数组 `[m_generator_count,3,4]`。每个矩阵的前三列表示镜面反射或旋转，第四列表示平移。 |
 | `m_generator_count` | `size_t` | 输入矩阵数。仅指定固定点时取 0。所有生成元的复合须形成有限群，当前支持上限为 1024 个群元素。 |
 | `m_spacing` | `double` | 正的标称控制点间距，单位为模型长度，用于选择接缝带和匹配重合顶点。 |
 | `m_fixed_control_indices` | `const int32_t*` | 源网格固定顶点编号。主区域保留点的标记复制到整个轨道，空集合可传 `NULL`。 |
@@ -190,7 +190,7 @@ typedef struct cpgeo_symmetry_map
     size_t m_relation_count;
     const int32_t *m_relations; ///< [m_relation_count,3]: primary, image, transform. Rows group by primary, then transform index.
     size_t m_transform_count;
-    const double *m_transforms; ///< [m_transform_count,4,4], row-major, identity first.
+    const double *m_transforms; ///< [m_transform_count,3,4], row-major, identity first.
     size_t m_fixed_count; ///< Leading fixed vertices in the associated mesh.
 } cpgeo_symmetry_map;
 ```
@@ -202,10 +202,10 @@ typedef struct cpgeo_symmetry_map
 | `m_relation_count` | `size_t` | 对应表行数，等于主控制点数乘以群阶。 |
 | `m_relations` | `const int32_t*` | 整数数组 `[m_relation_count,3]`，三列依次为主点编号、目标点编号、矩阵编号。按主点分组，组内按矩阵编号递增排列。 |
 | `m_transform_count` | `size_t` | 去重后的群元素数。单个镜面为 2，单个 n 重旋转为 n。 |
-| `m_transforms` | `const double*` | 行优先数组 `[m_transform_count,4,4]`。第 0 项为恒等矩阵。 |
+| `m_transforms` | `const double*` | 行优先数组 `[m_transform_count,3,4]`。第 0 项为恒等变换，前三列为单位矩阵，第四列为零。 |
 | `m_fixed_count` | `size_t` | 输出顶点的固定前缀长度，固定顶点编号为 `[0,m_fixed_count)`。 |
 
-例如 `(7,19,2)` 表示 `[x19,y19,z19,1]ᵀ = T[2] · [x7,y7,z7,1]ᵀ`。每个目标编号恰好出现一次，对应表行数等于输出顶点数。每个群元素在矩阵表中只占一项。
+例如 `(7,19,2)` 表示 `[x19,y19,z19]ᵀ = T[2] · [x7,y7,z7,1]ᵀ`。每个目标编号恰好出现一次，对应表行数等于输出顶点数。每个群元素在矩阵表中只占一项。
 
 <a id="type-symmetric_mesh"></a>
 
@@ -224,7 +224,7 @@ typedef struct cpgeo_symmetric_mesh
 | 字段 | C 类型 | 含义与约定 |
 | --- | --- | --- |
 | `m_mesh` | `cpgeo_mesh` | 固定顶点在前的三角网格，镜像副本采用与源曲面一致的物理绕序。 |
-| `m_correspondence` | `cpgeo_symmetry_map` | 该网格的对应三元组、共享齐次变换和固定前缀长度。 |
+| `m_correspondence` | `cpgeo_symmetry_map` | 该网格的对应三元组、共享仿射变换和固定前缀长度。 |
 
 ### 曲面求值与基函数权重
 
@@ -474,7 +474,7 @@ CPGEO_API uint32_t cpgeo_abi_version(void);
 
 **参数**　`void`（空参数列表）。
 
-**返回值**　`uint32_t`，当前声明对应 ABI 第 1 版。
+**返回值**　`uint32_t`，当前声明对应 ABI 第 2 版。
 
 ### `cpgeo_set_max_threads`
 
@@ -840,13 +840,13 @@ CPGEO_API cpgeo_status cpgeo_symmetry_mirror_axis(cpgeo_axis p_axis, double p_of
                                                      double *p_out_generator);
 ```
 
-**功能**　生成坐标镜面的齐次反射矩阵。指定轴为镜面法向，X 对应 YZ 平面，Y 对应 XZ 平面，Z 对应 XY 平面。偏置为对应坐标分量的值。
+**功能**　生成坐标镜面的3 × 4 反射矩阵。指定轴为镜面法向，X 对应 YZ 平面，Y 对应 XZ 平面，Z 对应 XY 平面。偏置为对应坐标分量的值。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_axis` | 输入 | `cpgeo_axis` | 镜面法向所属坐标轴。 |
 | `p_offset` | 输入 | `double` | 平面坐标，单位为模型长度。 |
-| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配 12 个 `double`，按行接收 `[3,4]` 矩阵。 |
 
 **返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
@@ -857,13 +857,13 @@ CPGEO_API cpgeo_status cpgeo_symmetry_mirror_plane(const double *p_normal, doubl
                                                       double *p_out_generator);
 ```
 
-**功能**　生成任意平面的齐次反射矩阵。平面方程为 dot(unit(normal), position) = offset，输入法向在内核归一化。
+**功能**　生成任意平面的3 × 4 反射矩阵。平面方程为 dot(unit(normal), position) = offset，输入法向在内核归一化。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_normal` | 输入 | `const double*` | 有限、非零的法向 [3]。 |
 | `p_offset` | 输入 | `double` | 沿单位法向从原点量取的有符号距离，单位为模型长度。 |
-| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配 12 个 `double`，按行接收 `[3,4]` 矩阵。 |
 
 **返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
@@ -881,7 +881,7 @@ CPGEO_API cpgeo_status cpgeo_symmetry_rotation_axis(cpgeo_axis p_axis, const dou
 | `p_axis` | 输入 | `cpgeo_axis` | 旋转轴的正方向。 |
 | `p_point` | 输入 | `const double*` | 旋转轴上一点的物理坐标 [3]，NULL 选取原点。 |
 | `p_periods` | 输入 | `size_t` | 整周等分数，至少为 2。 |
-| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配 12 个 `double`，按行接收 `[3,4]` 矩阵。 |
 
 **返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
@@ -899,14 +899,14 @@ CPGEO_API cpgeo_status cpgeo_symmetry_rotation(const double *p_direction, const 
 | `p_direction` | 输入 | `const double*` | 有限、非零的轴方向 [3]，内核自动归一化。 |
 | `p_point` | 输入 | `const double*` | 旋转轴上一点的物理坐标 [3]，NULL 选取原点。 |
 | `p_periods` | 输入 | `size_t` | 整周等分数，至少为 2。 |
-| `p_out_generator` | 输出 | `double*` | 调用方分配的行优先数组 [4,4]。 |
+| `p_out_generator` | 输出 | `double*` | 调用方分配 12 个 `double`，按行接收 `[3,4]` 矩阵。 |
 
 **返回值**　成功返回 `CPGEO_OK`，参数及矩阵系数范围错误返回 `CPGEO_INVALID_ARGUMENT`。
 
-辅助函数返回单个生成元。多个生成元按 [N,4,4] 连续排列后交给对称接口，内核计算其复合变换。
+辅助函数返回单个生成元。多个生成元按 `[N,3,4]` 连续排列后交给对称接口，内核计算其复合变换。
 
 ```c
-double generators[3][16];
+double generators[3][12];
 cpgeo_status status = cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Y, 0., generators[0]);
 if (status != CPGEO_OK) return status;
 status = cpgeo_symmetry_mirror_axis(CPGEO_AXIS_Z, 40., generators[1]);
@@ -921,7 +921,7 @@ group.m_spacing = 1.;
 return cpgeo_surface_symmetry_apply(surface, &group);
 ```
 
-Python 辅助函数调用相同的 C 接口，返回独立 NumPy 矩阵。
+Python 辅助函数调用相同的 C 接口，返回形状为 `(3, 4)` 的独立 NumPy 矩阵。对称曲面的 NPZ 存档中，`symmetry_generators` 按输入顺序存储生成元，数组形状为 `(N, 3, 4)`，`transforms` 按变换编号存储完整的 `(M, 3, 4)` 群元素表。
 
 ```python
 from cpgeo import symmetry_mirror, symmetry_rotation
