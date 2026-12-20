@@ -2,6 +2,13 @@
 #include "surface_viewer.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -10,10 +17,38 @@
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace cpgeo
 {
+    namespace
+    {
+        namespace fs = std::filesystem;
+
+        // Fixed-width little-endian arrays. Only the coordinate and index rows cross the file boundary.
+        constexpr std::array<std::uint8_t, 8> signature{'C', 'P', 'G', 'E', 'O', 1, '\r', '\n'};
+        static_assert(std::endian::native == std::endian::little);
+        static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
+        static_assert(sizeof(Point3) == 24 && sizeof(Triangle) == 12 && sizeof(AffineTransform) == 96);
+
+        /// Normalizes the model suffix while preserving the directory and dotted names.
+        /// @param[in] p_path Requested file path in the native filesystem encoding.
+        /// @return Destination of a newly saved model.
+        fs::path model_path(fs::path p_path)
+        {
+            const auto name = p_path.filename();
+            if (name.empty() || name == "." || name == ".." ||
+                p_path.native().find(fs::path::value_type{}) != fs::path::string_type::npos)
+                throw std::invalid_argument("Expected a model file name");
+            if (p_path.extension() == ".npz")
+                p_path.replace_extension(".cpgeo");
+            else if (p_path.extension() != ".cpgeo" && name != ".cpgeo")
+                p_path += ".cpgeo";
+            return p_path;
+        }
+    } // namespace
+
     CPGEO::CPGEO(const MeshView p_mesh, const SurfaceOptions &p_options)
         : CPGEO(TriangleMesh{{p_mesh.m_vertices.begin(), p_mesh.m_vertices.end()}, p_mesh.m_topology}, p_options)
     {
@@ -39,6 +74,160 @@ namespace cpgeo
     {
         const std::shared_lock lock(m_state_mutex);
         return m_state.m_geometry;
+    }
+
+    void CPGEO::save(const fs::path &p_path) const
+    {
+        const auto destination = model_path(p_path);
+        const auto data = save();
+
+        // Exclusive creation keeps concurrent writers on distinct files, even across processes.
+        auto sequence = std::chrono::steady_clock::now().time_since_epoch().count();
+        fs::path temporary;
+        std::FILE *output = nullptr;
+        do
+        {
+            temporary = destination.parent_path() / (".cpgeo-" + std::to_string(sequence++) + ".tmp");
+#ifdef _WIN32
+            const auto error = ::_wfopen_s(&output, temporary.c_str(), L"wbx");
+#else
+            output = std::fopen(temporary.c_str(), "wbx");
+            const int error = output ? 0 : errno;
+#endif
+            if (error && error != EEXIST)
+                throw fs::filesystem_error("Create model file", temporary, {error, std::generic_category()});
+        } while (!output);
+
+        // Closing flushes the archive before the directory entry changes.
+        const auto written = std::fwrite(data.data(), 1, data.size(), output);
+        const auto failed = std::ferror(output);
+        const auto closed = std::fclose(output);
+        try
+        {
+            if (written != data.size() || failed || closed)
+                throw fs::filesystem_error("Write model file", temporary, std::make_error_code(std::errc::io_error));
+            fs::rename(temporary, destination);
+        }
+        catch (...)
+        {
+            std::error_code ignored;
+            fs::remove(temporary, ignored);
+            throw;
+        }
+    }
+
+    CPGEO CPGEO::load(const fs::path &p_path)
+    {
+        const auto source = model_path(p_path);
+        if (fs::is_directory(source))
+            throw fs::filesystem_error("Read model file", source, std::make_error_code(std::errc::is_a_directory));
+
+        std::ifstream input;
+        input.exceptions(std::ios::badbit | std::ios::failbit);
+        input.open(source, std::ios::binary | std::ios::ate);
+        const auto length = static_cast<std::streamoff>(input.tellg());
+        std::vector<std::uint8_t> data;
+        if (!std::in_range<std::streamsize>(length) || !std::in_range<std::size_t>(length) ||
+            static_cast<std::size_t>(length) > data.max_size())
+            throw std::length_error("Model file exceeds the addressable size");
+        data.resize(static_cast<std::size_t>(length));
+        input.seekg(0);
+        if (!data.empty())
+            input.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(length));
+        return load(data);
+    }
+
+    std::vector<std::uint8_t> CPGEO::save() const
+    {
+        std::vector<std::uint8_t> data(signature.begin(), signature.end());
+        const auto append = [&](const auto &p_values) {
+            const auto bytes = std::as_bytes(std::span(p_values));
+            if (bytes.size() > data.max_size() - data.size())
+                throw std::length_error("Model exceeds addressable size");
+            if (!bytes.empty())
+            {
+                const auto offset = data.size();
+                data.resize(offset + bytes.size());
+                std::memcpy(data.data() + offset, bytes.data(), bytes.size());
+            }
+        };
+        const auto rows = [&](const auto &p_values) {
+            append(std::array<std::uint64_t, 1>{p_values.size()});
+            append(p_values);
+        };
+
+        // Copy all arrays from the same locked surface state.
+        const std::shared_lock lock(m_state_mutex);
+        const auto &geometry = m_state.m_geometry;
+        const auto &mesh = geometry.m_control_mesh;
+        const auto &group = geometry.m_options.m_constraints;
+        const auto &map = geometry.m_symmetry;
+        append(std::array<std::uint64_t, 2>{geometry.m_options.m_influence_count, map.m_fixed_count});
+        append(std::array{group.m_spacing, group.m_min_triangle_angle_degrees, group.m_max_normal_angle_degrees});
+        append(group.m_primary_direction);
+        rows(mesh.m_vertices);
+        rows(mesh.m_topology.triangles());
+        rows(geometry.m_reference_nodes);
+        rows(group.m_fixed_control_indices);
+        rows(group.m_generators);
+        rows(map.m_relations);
+        rows(map.m_transforms);
+        return data;
+    }
+
+    CPGEO CPGEO::load(std::span<const std::uint8_t> p_data)
+    {
+        if (p_data.size() < signature.size() || !std::ranges::equal(signature, p_data.first(signature.size())))
+            throw std::invalid_argument("Invalid CPGEO model signature");
+        p_data = p_data.subspan(signature.size());
+        const auto read = [&](auto &p_values) {
+            auto bytes = std::as_writable_bytes(std::span(p_values));
+            if (bytes.size() > p_data.size())
+                throw std::invalid_argument("Truncated model");
+            if (!bytes.empty())
+                std::memcpy(bytes.data(), p_data.data(), bytes.size());
+            p_data = p_data.subspan(bytes.size());
+        };
+        const auto rows = [&]<class Row>(std::vector<Row> &p_values) {
+            std::array<std::uint64_t, 1> count;
+            read(count);
+            if (count[0] > p_data.size() / sizeof(Row) || count[0] > p_values.max_size())
+                throw std::invalid_argument("Invalid model array length");
+            p_values.resize(static_cast<std::size_t>(count[0]));
+            read(p_values);
+        };
+
+        // Restore the construction parameters before importing the mesh.
+        SurfaceOptions options;
+        auto &group = options.m_constraints;
+        SymmetryMap map;
+        std::array<std::uint64_t, 2> counts;
+        std::array<double, 3> settings;
+        read(counts);
+        read(settings);
+        if (!std::in_range<std::size_t>(counts[0]) || !std::in_range<std::size_t>(counts[1]))
+            throw std::invalid_argument("Invalid model counts");
+        options.m_influence_count = static_cast<std::size_t>(counts[0]);
+        map.m_fixed_count = static_cast<std::size_t>(counts[1]);
+        group.m_spacing = settings[0];
+        group.m_min_triangle_angle_degrees = settings[1];
+        group.m_max_normal_angle_degrees = settings[2];
+        read(group.m_primary_direction);
+
+        std::vector<Point3> vertices, reference;
+        std::vector<Triangle> faces;
+        rows(vertices);
+        rows(faces);
+        rows(reference);
+        rows(group.m_fixed_control_indices);
+        rows(group.m_generators);
+        rows(map.m_relations);
+        rows(map.m_transforms);
+        if (!p_data.empty() || reference.size() != vertices.size() || map.m_fixed_count > vertices.size())
+            throw std::invalid_argument("Inconsistent CPGEO model dimensions");
+
+        // Rebuild half-edge connectivity, support thresholds and the spatial index.
+        return CPGEO(TriangleMesh(std::move(vertices), std::move(faces)), options, std::move(map), std::move(reference));
     }
 
     std::string CPGEO::export_html() const

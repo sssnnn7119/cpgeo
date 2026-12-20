@@ -21,8 +21,7 @@ class _SymmetryOptions(TypedDict):
 class SymmetryCase:
     filename: str
     order: int
-    generators: tuple | None = None  # None uses the generators stored in the archive.
-    fixed_key: str | None = None
+    generators: tuple
     minimum_angle: float = 0.1
     normal_limit: float = 150.0
 
@@ -30,13 +29,11 @@ class SymmetryCase:
     def path(self):
         return Path(__file__).parent / "data" / "symmetry" / self.filename
 
-    def options(self, archive) -> _SymmetryOptions:
+    def options(self, fixed_indices: numpy.ndarray) -> _SymmetryOptions:
         return _SymmetryOptions(
-            generators=self.generators
-            if self.generators is not None
-            else archive["generators"],
+            generators=self.generators,
             seed_size=1.0,
-            fixed_control_indices=archive[self.fixed_key] if self.fixed_key else None,
+            fixed_control_indices=fixed_indices if len(fixed_indices) else None,
             min_triangle_angle_degrees=self.minimum_angle,
             max_normal_angle_degrees=self.normal_limit,
         )
@@ -45,53 +42,51 @@ class SymmetryCase:
 mirror_xz = (symmetry_mirror("xz"),)
 rotation_z3 = (symmetry_rotation("z", 3),)
 SYMMETRY_CASES = {
-    "workspace": SymmetryCase(
-        "workspace_outer_before_symmetry.npz", 2, mirror_xz, "cap_indices"
-    ),
+    "workspace": SymmetryCase("workspace_outer_before_symmetry.cpgeo", 2, mirror_xz),
     "workspace_initial": SymmetryCase(
-        "workspace3t_step0_initial_outer.npz", 2, mirror_xz, "cap_indices"
+        "workspace3t_step0_initial_outer.cpgeo", 2, mirror_xz
     ),
     "workspace_first": SymmetryCase(
-        "workspace_outer_first_before_symmetry.npz", 2, mirror_xz, "cap_indices"
+        "workspace_outer_first_before_symmetry.cpgeo", 2, mirror_xz
     ),
     "workspace5": SymmetryCase(
-        "workspace_outer_iter5_before_symmetry.npz", 2, mirror_xz, "cap_indices"
+        "workspace_outer_iter5_before_symmetry.cpgeo", 2, mirror_xz
     ),
     "workspace11": SymmetryCase(
-        "workspace_outer_iter11_before_symmetry.npz", 2, mirror_xz, "cap_indices"
+        "workspace_outer_iter11_before_symmetry.cpgeo", 2, mirror_xz
     ),
     "workspace16": SymmetryCase(
-        "workspace_outer_iter16_before_symmetry.npz", 2, mirror_xz, "cap_indices"
+        "workspace_outer_iter16_before_symmetry.cpgeo", 2, mirror_xz
     ),
     "workspace_cavity": SymmetryCase(
-        "workspace_cavity_cap_before_symmetry.npz", 2, mirror_xz
+        "workspace_cavity_cap_before_symmetry.cpgeo", 2, mirror_xz
     ),
     "bending18": SymmetryCase(
-        "bending_cavity_iteration18_symmetry.npz",
+        "bending_cavity_iteration18_symmetry.cpgeo",
         4,
         (*mirror_xz, symmetry_mirror("xy", 40.0)),
     ),
     "combined": SymmetryCase(
-        "combined_symmetry_reconstruction.npz",
+        "combined_symmetry_reconstruction.cpgeo",
         24,
-        fixed_key="fixed_control_indices",
+        (*mirror_xz, symmetry_mirror("xy", 40.0), symmetry_rotation("z", 6)),
         minimum_angle=1.0,
     ),
     "outer_first": SymmetryCase(
-        "twisted_outer_first_reconstruction.npz", 3, rotation_z3, "cap_indices"
+        "twisted_outer_first_reconstruction.cpgeo", 3, rotation_z3
     ),
     "outer11": SymmetryCase(
-        "twisted_outer_step11_reconstruction.npz", 3, rotation_z3, "cap_indices"
+        "twisted_outer_step11_reconstruction.cpgeo", 3, rotation_z3
     ),
     "cavity90": SymmetryCase(
-        "twisted_cavity_reconstruction.npz",
+        "twisted_cavity_reconstruction.cpgeo",
         3,
         rotation_z3,
         minimum_angle=1.0,
         normal_limit=90.0,
     ),
     "cavity150": SymmetryCase(
-        "twisted_cavity_reconstruction.npz", 3, rotation_z3, minimum_angle=1.0
+        "twisted_cavity_reconstruction.cpgeo", 3, rotation_z3, minimum_angle=1.0
     ),
 }
 

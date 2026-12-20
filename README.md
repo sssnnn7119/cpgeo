@@ -54,7 +54,7 @@ require C ABI 2. C clients should check `cpgeo_abi_version()` against
 from cpgeo import CPGEO, set_max_threads
 
 set_max_threads(4)
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
     surface.export_html("surface.html")
     vertices, faces = surface.sample_mesh(seed_size=1.0, smoothing_sweeps=2)
     fit = surface.fit_spline_patches(tolerance=0.01, target_nodes=64)
@@ -64,11 +64,12 @@ with CPGEO.load("surface.npz") as surface:
 Open `surface.html` locally to inspect the reference sphere and physical surface.
 Click a point in either view to highlight its matching index and read its coordinates.
 
-`surface.save("surface.npz")` writes a compressed archive containing
-`control_points`, `cp_faces`, `reference_nodes`, and `knot_influence_num`.
-Symmetric surfaces also store `symmetry_generators` with shape `(N, 3, 4)`,
-`transforms` with shape `(M, 3, 4)`, and the control point correspondence.
-`CPGEO.save` and `CPGEO.load` support paths and binary streams.
+`surface.save("surface")` writes `surface.cpgeo`. The C++ kernel saves the
+indexed control mesh, reference nodes, influence count, fixed indices, symmetry
+settings and orbit table in an uncompressed binary file. C, C++ and Python share
+this format. Python also accepts binary streams such as `io.BytesIO`.
+The native reader accepts only the new model format. Renaming a legacy NumPy
+archive leaves its contents in the original format.
 
 Python uses NumPy for C buffer layout and result ownership. Geometry operations
 run in the shared library. Use the native generator helpers for mirrors and
@@ -78,9 +79,9 @@ cyclic rotations, including offset planes and arbitrary rotation axes.
 from cpgeo import CPGEO, symmetry_mirror, symmetry_rotation
 
 generators = [symmetry_mirror("xz"), symmetry_rotation("z", periods=6)]
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
     result = surface.symmetry(generators, seed_size=1., apply=True)
-    surface.save("symmetric.npz")
+    surface.save("symmetric.cpgeo")
 
 primary, image, transform = result.relations.T
 fixed_points = result.control_points[:result.fixed_count]

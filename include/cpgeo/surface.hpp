@@ -3,7 +3,12 @@
 #include "evaluation.hpp"
 #include "symmetry.hpp"
 
+#include <cstdint>
+#include <filesystem>
+#include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace cpgeo::api
 {
@@ -62,6 +67,23 @@ namespace cpgeo::api
         using Surface = detail::Handle<cpgeo_surface, cpgeo_surface_destroy>;
         Surface m_surface;
 
+        /// Adopts the independent native handle returned by model restoration.
+        /// @param[in] p_surface Unique ownership of a loaded or deserialized surface.
+        explicit CPGEO(Surface p_surface) noexcept : m_surface(std::move(p_surface)) {}
+
+        /// Encodes the complete native path for a null-terminated C argument.
+        /// @param[in] p_path Filesystem path in the platform's native encoding.
+        /// @return UTF-8 bytes of the file path.
+        [[nodiscard]] static std::string model_path(const std::filesystem::path &p_path)
+        {
+            const auto path = p_path.u8string();
+            if (path.find(u8'\0') != std::u8string::npos)
+            {
+                throw Error(CPGEO_INVALID_ARGUMENT, "Embedded null in model path");
+            }
+            return {path.begin(), path.end()};
+        }
+
     public:
         /// Construct from control coordinates and optional reference knots.
         /// @param[in] p_control_mesh Oriented closed mesh.
@@ -106,6 +128,41 @@ namespace cpgeo::api
         /// Borrow the native surface until destruction or ownership transfer.
         /// @return Native handle, or null after a move.
         [[nodiscard]] cpgeo_surface *get() const noexcept { return this->m_surface.get(); }
+
+        /// Saves the current model with the .cpgeo suffix.
+        /// @param[in] p_path Destination path in the native filesystem encoding.
+        void save(const std::filesystem::path &p_path) const
+        {
+            const auto path = model_path(p_path);
+            detail::call(__func__, cpgeo_surface_save, this->get(), path.c_str());
+        }
+
+        /// Loads a binary .cpgeo model.
+        /// @param[in] p_path Source path in the native filesystem encoding.
+        /// @return Independent surface restored from the file.
+        [[nodiscard]] static CPGEO load(const std::filesystem::path &p_path)
+        {
+            const auto path = model_path(p_path);
+            return CPGEO(detail::acquire<Surface>(__func__, cpgeo_surface_load, path.c_str()));
+        }
+
+        /// Serializes a consistent state in the file format used by save().
+        /// @return Independent model bytes.
+        [[nodiscard]] std::vector<std::uint8_t> save() const
+        {
+            using Buffer = detail::Handle<const cpgeo_buffer, cpgeo_buffer_destroy>;
+            const auto buffer = detail::acquire<Buffer>(__func__, cpgeo_surface_serialize, this->get());
+            const auto *bytes = static_cast<const std::uint8_t *>(buffer->m_data);
+            return {bytes, bytes + buffer->m_size};
+        }
+
+        /// Restores a model from memory.
+        /// @param[in] p_data Complete model bytes, borrowed for this call.
+        /// @return Independent surface restored from the buffer.
+        [[nodiscard]] static CPGEO load(std::span<const std::uint8_t> p_data)
+        {
+            return CPGEO(detail::acquire<Surface>(__func__, cpgeo_surface_deserialize, p_data.data(), p_data.size()));
+        }
 
         /// Capture all control mesh and symmetry data.
         /// @return Independent result valid after mutation or destruction.

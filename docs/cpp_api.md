@@ -47,6 +47,19 @@ int main()
 }
 ```
 
+## 模型读写
+
+文件和内存形式共用 `save` 与 `load`。以下示例中的 `surface` 是已构建的 `cpgeo::api::CPGEO` 实例。
+
+```cpp
+surface.save("surface.cpgeo");
+auto restored = cpgeo::api::CPGEO::load("surface.cpgeo");
+auto bytes = restored.save();
+auto copy = cpgeo::api::CPGEO::load(bytes);
+```
+
+无参 `save()` 返回独立的 `std::vector<std::uint8_t>`。`load` 在调用期间借用输入字节，返回持有独立句柄的曲面。二进制布局见[内核模型读写](cpp_kernel/surface.md#model-io)。
+
 ## 模块与生命周期
 
 | 头文件 | 功能 |

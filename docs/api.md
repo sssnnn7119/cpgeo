@@ -521,6 +521,22 @@ CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* p_control_mesh,
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
+### 模型文件与内存缓冲区
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_save(const cpgeo_surface *p_surface, const char *p_path);
+CPGEO_API cpgeo_status cpgeo_surface_load(const char *p_path, cpgeo_surface **p_out_surface);
+CPGEO_API cpgeo_status cpgeo_surface_serialize(const cpgeo_surface *p_surface,
+    const cpgeo_buffer **p_out_buffer);
+CPGEO_API cpgeo_status cpgeo_surface_deserialize(const void *p_data, size_t p_size,
+    cpgeo_surface **p_out_surface);
+CPGEO_API void cpgeo_buffer_destroy(const cpgeo_buffer *p_buffer);
+```
+
+路径参数为以零字节结尾的 UTF-8 字符串。文件名采用 `.cpgeo` 后缀。省略后缀时内核自动追加，输入名以 `.npz` 结尾时替换为 `.cpgeo`。保存完成后，同目录的临时文件原子替换目标文件。文件系统错误返回 `CPGEO_IO_ERROR`，格式标记或数组长度错误返回 `CPGEO_INVALID_ARGUMENT`。
+
+`cpgeo_buffer` 的 `m_size` 表示字节数，`m_data` 为库持有的只读地址。调用方使用 `cpgeo_buffer_destroy` 释放缓冲区。`cpgeo_surface_deserialize` 在调用期间借用 `p_data` 的前 `p_size` 个字节。文件和内存加载均通过 `p_out_surface` 返回新句柄，调用方使用 `cpgeo_surface_destroy` 释放。两条路径采用相同的[二进制布局](cpp_kernel/surface.md#model-io)。
+
 ### `cpgeo_surface_destroy`
 
 ```c
@@ -921,7 +937,7 @@ group.m_spacing = 1.;
 return cpgeo_surface_symmetry_apply(surface, &group);
 ```
 
-Python 辅助函数调用相同的 C 接口，返回形状为 `(3, 4)` 的独立 NumPy 矩阵。对称曲面的 NPZ 存档中，`symmetry_generators` 按输入顺序存储生成元，数组形状为 `(N, 3, 4)`，`transforms` 按变换编号存储完整的 `(M, 3, 4)` 群元素表。
+Python 辅助函数调用相同的 C 接口，返回形状为 `(3, 4)` 的独立 NumPy 矩阵。对称曲面的 `.cpgeo` 文件按输入顺序存储形状为 `(N, 3, 4)` 的生成元，按变换编号存储完整的 `(M, 3, 4)` 群元素表。
 
 ```python
 from cpgeo import symmetry_mirror, symmetry_rotation
@@ -1056,7 +1072,7 @@ CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 ```python
 from cpgeo import CPGEO
 
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
     surface.export_html("surface.html")
 ```
 
@@ -1071,7 +1087,7 @@ C 接口 `cpgeo_surface_export_html(surface, &html)` 生成同一文档。`html-
 ```python
 from cpgeo import CPGEO
 
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
     with surface.fit_spline_patches(tolerance=0.01) as fit:
         fit.write_step("surface.stp")
 ```

@@ -169,10 +169,44 @@ extern "C"
     CPGEO_API cpgeo_status cpgeo_surface_create_with_reference(const cpgeo_mesh *p_control_mesh,
         const cpgeo_surface_options *p_options, const double *p_reference_nodes, cpgeo_surface **p_out_surface);
 
+    /// Saves the current model with the .cpgeo suffix, replacing the destination atomically.
+    /// @param[in] p_surface Required surface to save.
+    /// @param[in] p_path Nonempty, null-terminated UTF-8 file path.
+    /// @return CPGEO_OK on success, CPGEO_IO_ERROR for file errors, or another cpgeo_status.
+    CPGEO_API cpgeo_status cpgeo_surface_save(const cpgeo_surface *p_surface, const char *p_path);
+
+    /// Loads a binary .cpgeo model.
+    /// @param[in] p_path Nonempty, null-terminated UTF-8 file path.
+    /// @param[out] p_out_surface Receives an independent surface. Release it with cpgeo_surface_destroy.
+    /// @return CPGEO_OK on success, CPGEO_IO_ERROR for file errors, or another cpgeo_status.
+    CPGEO_API cpgeo_status cpgeo_surface_load(const char *p_path, cpgeo_surface **p_out_surface);
+
+    typedef struct cpgeo_buffer
+    {
+        size_t m_size;      ///< Serialized model size in bytes.
+        const void *m_data; ///< Library-owned model bytes.
+    } cpgeo_buffer;
+
+    /// Serializes one consistent surface state in the same format as cpgeo_surface_save.
+    /// @param[in] p_surface Required surface to serialize.
+    /// @param[out] p_out_buffer Receives an independent buffer. Release it with cpgeo_buffer_destroy.
+    /// @return CPGEO_OK on success, or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_surface_serialize(const cpgeo_surface *p_surface, const cpgeo_buffer **p_out_buffer);
+
+    /// Restores a surface from a complete model in memory.
+    /// @param[in] p_data Model bytes borrowed for the duration of this call.
+    /// @param[in] p_size Size of the model in bytes.
+    /// @param[out] p_out_surface Receives an independent surface. Release it with cpgeo_surface_destroy.
+    /// @return CPGEO_OK on success, or a cpgeo_status error code.
+    CPGEO_API cpgeo_status cpgeo_surface_deserialize(const void *p_data, size_t p_size, cpgeo_surface **p_out_surface);
+
+    /// Releases a serialized model and its byte storage.
+    /// @param[in] p_buffer Buffer returned by cpgeo_surface_serialize or NULL.
+    CPGEO_API void cpgeo_buffer_destroy(const cpgeo_buffer *p_buffer);
 
     /// Releases a surface after its last operation. Independent result objects remain valid.
     ///
-    /// @param[in] p_surface Surface returned by cpgeo_surface_create or NULL.
+    /// @param[in] p_surface Created, loaded or deserialized surface, or NULL.
     CPGEO_API void cpgeo_surface_destroy(cpgeo_surface *p_surface);
 
     /// Captures the geometry, options, and symmetry map from one surface state.

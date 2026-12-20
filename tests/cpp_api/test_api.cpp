@@ -38,8 +38,10 @@ namespace
 }
 
 /// Check independent ownership, chart data, geometric operations and failed calls.
+/// @param[in] p_argc Argument count including the executable.
+/// @param[in] p_argv Optional output path for the Python consumer.
 /// @return Zero when all checks pass.
-int main()
+int main(int p_argc, char **p_argv)
 {
     using namespace cpgeo::api;
     static_assert(!std::is_copy_constructible_v<CPGEO> && std::is_nothrow_move_constructible_v<CPGEO>);
@@ -122,6 +124,18 @@ int main()
     surface.symmetry_apply(group);
     CPGEO restored(surface.snapshot());
     require(restored.fixed_control_indices().size() == 2);
+    const auto encoded = surface.save();
+    const auto decoded = CPGEO::load(encoded);
+    require(decoded.fixed_control_indices() == restored.fixed_control_indices());
+    require(decoded.evaluate_uv(uv).m_positions == surface.evaluate_uv(uv).m_positions);
+    expect_invalid([] { (void)CPGEO::load(std::span<const std::uint8_t>{}); });
+    if (p_argc == 2)
+    {
+        surface.save(p_argv[1]);
+        const auto loaded = CPGEO::load(p_argv[1]);
+        require(loaded.snapshot()->m_symmetry.m_transform_count == 2);
+        require(loaded.fixed_control_indices() == restored.fixed_control_indices());
+    }
 
     CPGEO sampled({vertices, triangles}, {3}, vertices);
     const auto mesh = sampled.sample_mesh({0.5, 2});

@@ -5,9 +5,16 @@
 #include "utils/symmetry_generators.h"
 #include "cpgeo/cpgeo.h"
 #include <algorithm>
+#include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
 
 uint32_t cpgeo_abi_version(void)
 {
@@ -58,10 +65,16 @@ namespace
         std::string m_document;
     };
 
+    struct OwnedBuffer : cpgeo_buffer
+    {
+        std::vector<std::uint8_t> m_bytes;
+    };
+
     /// Translates a complete adapter operation into a public status.
+    /// @tparam SystemError Status for system failures specific to file operations.
     /// @param[in] p_operation Validates input, performs the call and commits its output.
     /// @return C status corresponding to the operation's result.
-    template <class Function>
+    template <cpgeo_status SystemError = CPGEO_INTERNAL_ERROR, class Function>
     cpgeo_status guarded(const Function &p_operation) noexcept
     {
         try
@@ -85,6 +98,10 @@ namespace
         {
             return CPGEO_OUT_OF_MEMORY;
         }
+        catch (const std::system_error &)
+        {
+            return SystemError;
+        }
         catch (...)
         {
             return CPGEO_INTERNAL_ERROR;
@@ -98,6 +115,18 @@ namespace
     {
         if (!p_address)
             throw std::invalid_argument("Required pointer is NULL");
+    }
+
+    /// Converts a UTF-8 C path to the platform's filesystem encoding.
+    /// @param[in] p_path Null-terminated path borrowed from the caller.
+    /// @return Native model path.
+    std::filesystem::path model_path(const char *p_path)
+    {
+        require(p_path);
+        const std::string_view bytes(p_path);
+        if (bytes.empty())
+            throw std::invalid_argument("Empty model path");
+        return std::filesystem::path(std::u8string(bytes.begin(), bytes.end()));
     }
 
     /// Copies a flat buffer into independent array objects for the kernel.
@@ -261,6 +290,55 @@ cpgeo_status cpgeo_surface_create_with_reference(const cpgeo_mesh *p_control_mes
         }
         auto nodes = read_rows<3>(p_reference_nodes, p_reference_nodes ? controls.m_vertices.size() : 0);
         *p_out_surface = new cpgeo_surface{cpgeo::CPGEO(std::move(controls), settings, std::move(restored), std::move(nodes))}; });
+}
+
+cpgeo_status cpgeo_surface_save(const cpgeo_surface *p_surface, const char *p_path)
+{
+    return guarded<CPGEO_IO_ERROR>([&] {
+        require(p_surface);
+        p_surface->m_model.save(model_path(p_path));
+    });
+}
+
+cpgeo_status cpgeo_surface_load(const char *p_path, cpgeo_surface **p_out_surface)
+{
+    return guarded<CPGEO_IO_ERROR>([&] {
+        require(p_out_surface);
+        *p_out_surface = nullptr;
+        *p_out_surface = new cpgeo_surface{cpgeo::CPGEO::load(model_path(p_path))};
+    });
+}
+
+cpgeo_status cpgeo_surface_serialize(const cpgeo_surface *p_surface, const cpgeo_buffer **p_out_buffer)
+{
+    return guarded([&] {
+        require(p_out_buffer);
+        *p_out_buffer = nullptr;
+        require(p_surface);
+        auto result = std::make_unique<OwnedBuffer>();
+        result->m_bytes = p_surface->m_model.save();
+        result->m_size = result->m_bytes.size();
+        result->m_data = result->m_bytes.data();
+        *p_out_buffer = result.release();
+    });
+}
+
+cpgeo_status cpgeo_surface_deserialize(const void *p_data, size_t p_size, cpgeo_surface **p_out_surface)
+{
+    return guarded([&] {
+        require(p_out_surface);
+        *p_out_surface = nullptr;
+        require(p_data);
+        if (!p_size || p_size > std::vector<std::uint8_t>().max_size())
+            throw std::invalid_argument("Invalid model buffer size");
+        const std::span bytes(static_cast<const std::uint8_t *>(p_data), p_size);
+        *p_out_surface = new cpgeo_surface{cpgeo::CPGEO::load(bytes)};
+    });
+}
+
+void cpgeo_buffer_destroy(const cpgeo_buffer *p_buffer)
+{
+    delete static_cast<const OwnedBuffer *>(p_buffer);
 }
 
 void cpgeo_surface_destroy(cpgeo_surface *p_surface)

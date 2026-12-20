@@ -34,6 +34,10 @@ public:
     CPGEO(const CPGEO &p_other) = delete;
     CPGEO &operator=(const CPGEO &p_other) = delete;
     [[nodiscard]] SurfaceSnapshot snapshot() const;
+    void save(const std::filesystem::path &p_path) const;
+    [[nodiscard]] static CPGEO load(const std::filesystem::path &p_path);
+    [[nodiscard]] std::vector<std::uint8_t> save() const;
+    [[nodiscard]] static CPGEO load(std::span<const std::uint8_t> p_data);
     void set_control_points(std::span<const Point3> p_control_points, bool p_force = false);
     [[nodiscard]] std::vector<Index> fixed_control_indices() const;
     [[nodiscard]] EvaluationResult evaluate_reference(
@@ -80,6 +84,7 @@ private:
 | [`CPGEO（复制构造）`](#fn-cpgeo-surface-surface-copy) | 公有（`public`） | 复制构造已显式删除，每个曲面实例独占自己的状态与同步对象。 |
 | [`operator=`](#fn-cpgeo-surface-operator-assign) | 公有（`public`） | 复制赋值已显式删除，外部拓扑变更采用新实例。 |
 | [`snapshot`](#fn-cpgeo-surface-snapshot) | 公有（`public`） | 在同一版状态上取得几何和选项。 |
+| [`save`、`load`](#model-io) | 公有（`public`） | 在文件或内存中保存与恢复完整模型。 |
 | [`set_control_points`](#fn-cpgeo-surface-set-control-points) | 公有（`public`） | 按现有控制点顺序更新物理坐标，复用参考球参数化。 |
 | [`fixed_control_indices`](#fixed-control-indices) | 公有 | 查询当前控制网格的固定点索引。 |
 | [`evaluate_reference`](#fn-cpgeo-surface-evaluate-reference) | 公有（`public`） | 按单位球坐标一次计算物理位置及截至指定阶数的固定 UV 导数。 |
@@ -182,6 +187,24 @@ CPGEO &operator=(const CPGEO &p_other) = delete;
 | `p_other` | 输入 | `const CPGEO &` | 复制操作的源曲面。 |
 
 **返回值**　该声明标记为 `= delete`。
+
+<a id="model-io"></a>
+
+### 模型读写
+
+`save()` 持有共享读锁，将同一版曲面状态按下表顺序写入连续字节数组。`save(path)` 在读锁释放后将该数组写到目标目录中的临时文件，关闭文件后通过重命名提交结果。内存流和文件采用相同的小端二进制布局。
+
+| 顺序 | 字段 | 存储类型 |
+| --- | --- | --- |
+| 1 | 文件标记 | 8 字节，十六进制 `43 50 47 45 4F 01 0D 0A` |
+| 2 | 影响点数、对称映射中的固定前缀长度 | 两个 `uint64_t` |
+| 3 | 对称间距、最小三角形角度、最大法向夹角、主区方向三个分量 | 六个 `double` |
+| 4 | 控制点、三角面、单位球参考节点 | 依次为 `double[3]`、`int32_t[3]`、`double[3]` 数组 |
+| 5 | 固定点索引、生成元、对应关系、群变换 | 依次为 `int32_t`、`double[12]`、`int32_t[3]`、`double[12]` 数组 |
+
+第 4、5 组中的每个数组都以一个 `uint64_t` 行数开头，随后按行写入数据。两个仿射矩阵数组每行表示一个 $3\times4$ 变换。
+
+`load(path)` 读取文件并调用 `load(bytes)`。内核核对文件标记、数组尺寸、参考节点数和末尾位置。对行宽为 $w$ 字节、剩余长度为 $B$ 字节的数组，读取行数 $n$ 满足 $n\leq\lfloor B/w\rfloor$ 后进行内存分配。曲面构造函数从三角面重建半边拓扑，恢复参考节点，计算支撑阈值，建立支撑域索引，并校验固定点与对称轨道。
 
 ### 快照与控制网格
 

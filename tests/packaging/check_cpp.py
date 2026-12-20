@@ -7,6 +7,8 @@ from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from cpgeo import CPGEO
+
 
 def main() -> None:
     """Build an independent CMake consumer using the wheel's exported target."""
@@ -40,7 +42,12 @@ def main() -> None:
         )
         subprocess.run(["cmake", "--build", build], check=True, env=env)
         executable = "consumer.exe" if sys.platform == "win32" else "consumer"
-        subprocess.run([Path(build) / executable], check=True, env=env)
+        name = "consumer.cpgeo"
+        subprocess.run([Path(build) / executable, name], cwd=build, check=True, env=env)
+        with CPGEO.load(Path(build) / name) as loaded:
+            state = loaded.snapshot()
+            assert state.fixed_count == 2 and state.transforms.shape == (2, 3, 4)
+            assert state.control_points.shape == (10, 3)
 
 
 if __name__ == "__main__":

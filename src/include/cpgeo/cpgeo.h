@@ -23,6 +23,8 @@
 #include "utils/surface_functions.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <shared_mutex>
 #include <span>
 #include <string>
@@ -66,6 +68,18 @@ namespace cpgeo
         ///
         /// @return An independent copy of the geometry, options, and symmetry correspondence.
         [[nodiscard]] SurfaceSnapshot snapshot() const;
+
+        /// Atomically saves a binary .cpgeo model at the requested path.
+        void save(const std::filesystem::path &p_path) const;
+
+        /// Restores a binary .cpgeo model.
+        [[nodiscard]] static CPGEO load(const std::filesystem::path &p_path);
+
+        /// Encodes one consistent surface snapshot for an in-memory stream.
+        [[nodiscard]] std::vector<std::uint8_t> save() const;
+
+        /// Rebuilds the surface and its support index from an in-memory model.
+        [[nodiscard]] static CPGEO load(std::span<const std::uint8_t> p_data);
 
         /// Builds a standalone UTF-8 viewer from a single locked surface state.
         [[nodiscard]] std::string export_html() const;

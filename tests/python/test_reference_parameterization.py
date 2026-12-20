@@ -7,17 +7,21 @@ import pytest
 
 from cpgeo import CPGEO
 
+FIXTURES = Path(__file__).parent / "data" / "reference_parameterization"
+
 
 @pytest.mark.parametrize(
     "fixture_name,mean_limit,percentile_limit",
     [
         pytest.param(
-            "bending_cavity_sparse_reference.npz", 1.2, 1.5, id="sparse_cavity"
+            "bending_cavity_sparse_reference.cpgeo", 1.2, 1.5, id="sparse_cavity"
         ),
-        pytest.param("bending_cavity_before_reconstruction.npz", 1.5, 2.0, id="cavity"),
-        pytest.param("bending_outer_before_reconstruction.npz", 1.5, 2.0, id="outer"),
         pytest.param(
-            "workspace3t_step21_middle_cavity.npz",
+            "bending_cavity_before_reconstruction.cpgeo", 1.5, 2.0, id="cavity"
+        ),
+        pytest.param("bending_outer_before_reconstruction.cpgeo", 1.5, 2.0, id="outer"),
+        pytest.param(
+            "workspace3t_step21_middle_cavity.cpgeo",
             1.2,
             1.5,
             id="workspace3t_step21_cavity",
@@ -29,16 +33,13 @@ def test_six_chart_reference_covers_surface(
     reverse, fixture_name, mean_limit, percentile_limit
 ):
     """Check both face windings against the shape limits for this control mesh."""
-    fixture = (
-        Path(__file__).parent / "data" / "reference_parameterization" / fixture_name
-    )
-    with numpy.load(fixture) as archive:
-        points = archive["control_points"]
-        triangles = archive["cp_faces"][:, ::-1] if reverse else archive["cp_faces"]
-        influence_count = int(archive["knot_influence_num"])
-    with CPGEO(points, triangles, influence_count) as surface:
+    with CPGEO.load(FIXTURES / fixture_name) as source:
+        mesh = source.snapshot()
+    # Recompute reference knots for each winding from the physical mesh alone.
+    triangles = mesh.triangles[:, ::-1] if reverse else mesh.triangles
+    with CPGEO(mesh.control_points, triangles, mesh.influence_count) as surface:
         state = surface.snapshot()
-        numpy.testing.assert_array_equal(state.control_points, points)
+        numpy.testing.assert_array_equal(state.control_points, mesh.control_points)
         numpy.testing.assert_array_equal(state.triangles, triangles)
         nodes = state.reference_nodes
         assert_balanced_hemispheres(nodes)
@@ -120,11 +121,7 @@ def assert_regular_mapping(surface, queries):
 
 def test_reconstruct_step45_middle_cavity():
     """Replay the stopped optimization and inspect its twelve quadrature sites per face."""
-    fixture = (
-        Path(__file__).parent
-        / "data/reference_parameterization/workspace3t_step45_middle_cavity.npz"
-    )
-    with CPGEO.load(fixture) as surface:
+    with CPGEO.load(FIXTURES / "workspace3t_step45_middle_cavity.cpgeo") as surface:
         surface.reconstruct(seed_size=1.0, smoothing_sweeps=4, matching_alpha=0.1)
         state = surface.snapshot()
         assert_balanced_hemispheres(state.reference_nodes)

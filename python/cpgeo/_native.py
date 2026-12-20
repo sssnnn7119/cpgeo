@@ -86,6 +86,45 @@ class SurfaceSnapshot(NamedTuple):
     max_normal_angle_degrees: float
 
 
+def _model_path(path: str | os.PathLike[str]) -> bytes:
+    """Encode a model path as a zero-terminated UTF-8 C string."""
+    name = os.fspath(path)
+    if "\0" in name:
+        raise ValueError("Embedded null character in model path")
+    return name.encode("utf-8")
+
+
+def surface_save(handle: Handle, path: str | os.PathLike[str]) -> None:
+    """Write one model through the native file API."""
+    library.cpgeo_surface_save(handle, _model_path(path))
+
+
+def surface_load(path: str | os.PathLike[str]) -> Handle:
+    """Take ownership of the model opened by the native reader."""
+    handle = Handle()
+    library.cpgeo_surface_load(_model_path(path), ctypes.byref(handle))
+    return handle
+
+
+def surface_serialize(handle: Handle) -> bytes:
+    """Copy the encoded model into a Python-owned byte string."""
+    result = Pointer(abi.cpgeo_buffer)()
+    library.cpgeo_surface_serialize(handle, ctypes.byref(result))
+    try:
+        return ctypes.string_at(result.contents.m_data, result.contents.m_size)
+    finally:
+        library.cpgeo_buffer_destroy(result)
+
+
+def surface_deserialize(data: bytes) -> Handle:
+    """Borrow binary stream contents during native model construction."""
+    if not isinstance(data, bytes):
+        raise TypeError("Expected a binary model stream")
+    handle = Handle()
+    library.cpgeo_surface_deserialize(data, len(data), ctypes.byref(handle))
+    return handle
+
+
 def surface_export_html(handle: Handle) -> bytes:
     """Copy a standalone UTF-8 viewer and release its native document."""
     result = Pointer(abi.cpgeo_html)()

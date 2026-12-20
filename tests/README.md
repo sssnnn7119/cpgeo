@@ -45,6 +45,8 @@ python -m pytest -q tests/python
 
 ### 归档模型回归
 
+测试数据包含 19 份输入和 1 份预期结果，统一通过 `CPGEO.load` 读取 `.cpgeo` 文件。[弯曲内腔第 18 步的历史预期网格](python/data/symmetry/bending_cavity_iteration18_symmetry_expected.cpgeo) 单独保存，供对照使用。对称缝合前的输入保存原始控制网格与固定点，生成元由测试用例提供。已完成缝合的检查点直接恢复参考节点、对称群和控制点对应关系。
+
 [`data/symmetry/`](python/data/symmetry/) 的模型按初始重建和已有网格的对称重建流程分组，检查网格闭合、主控制点来源、对称对应关系，以及归档指定的固定点。各模型还覆盖以下回归。
 
 | 模型 | 专项检查 |
@@ -59,10 +61,10 @@ python -m pytest -q tests/python
 | workspace 第 16 步外壁 | 检查固定端盖完全复制主侧连接，444 个固定点覆盖其完整镜像轨道。 |
 | workspace 内腔上端盖 | 检查镜面接缝两侧相邻三角形的法向，防止上沿翻折。 |
 | 弯曲驱动器第 4 步外壁 | `BendingActuator_T20261215_150021` 的 150 mm 外壁，688 个固定端盖控制点。检查重建闭合、镜像对应、固定坐标及两端盖三角形绕序和总面积。覆盖映射坐标评价翻边后恢复固定坐标引起端盖重叠的回归。 |
-| 24 重组合对称 | 使用归档中的生成元，检查固定点数量和坐标。 |
+| 24 重组合对称 | 在原始控制网格上施加两组镜面反射和六重旋转，检查固定点数量和坐标。 |
 | 粗网格的 24 重组合对称重建 | MorphOpt CI 中双镜面与六重旋转组合的 seed 10 失败输入，192 个控制点、48 个固定点。连续重建两次，检查流形闭合、24 重对应关系、固定点坐标、三角形正面积、逐面基函数支撑及映射一阶导数。 |
 
-[`data/reference_parameterization/`](python/data/reference_parameterization/) 的 3 份弯曲模型（稀疏内腔、内腔、外壁）及 workspace3T 第 21 步重建后的中间气腔共用参考球参数化测试。每份都用原始和反向面绕序检查球面覆盖、三角形质量、基函数支撑及曲率。同组的 [workspace3T 第 45 步中间气腔](python/data/reference_parameterization/workspace3t_step45_middle_cavity.npz) 保存失效前的原始检查点。测试加载已存参考节点，以间距 1、4 轮平滑及匹配系数 0.1 重建，检查最大球面三角形面积，并逐面复算 MorphOpt 四等分后的 12 个曲率积分点。
+[`data/reference_parameterization/`](python/data/reference_parameterization/) 的 3 份弯曲模型（稀疏内腔、内腔、外壁）及 workspace3T 第 21 步重建后的中间气腔共用参考球参数化测试。每份都用原始和反向面绕序检查球面覆盖、三角形质量、基函数支撑及曲率。同组的 [workspace3T 第 45 步中间气腔](python/data/reference_parameterization/workspace3t_step45_middle_cavity.cpgeo) 保存失效前的原始检查点。测试加载已存参考节点，以间距 1、4 轮平滑及匹配系数 0.1 重建，检查最大球面三角形面积，并逐面复算 MorphOpt 四等分后的 12 个曲率积分点。
 
 在仓库根目录按组运行：
 
@@ -71,11 +73,11 @@ python -m pytest -q tests/python/test_symmetry_reconstruction.py
 python -m pytest -q tests/python/test_reference_parameterization.py
 ```
 
-粗网格重建回归读取 [coarse_combined_reconstruction.npz](python/data/symmetry/coarse_combined_reconstruction.npz)。归档来自 MorphOpt 的 `test_cpgeo_replicates_primary_cap_with_axial_mirror_and_rotation`，保存失败前的完整 CPGEO 状态。重放参数为采样间距 0.9、4 轮平滑及匹配系数 0.1，测试直接调用 CPGEO。
+粗网格重建回归读取 [coarse_combined_reconstruction.cpgeo](python/data/symmetry/coarse_combined_reconstruction.cpgeo)。归档来自 MorphOpt 的 `test_cpgeo_replicates_primary_cap_with_axial_mirror_and_rotation`，保存失败前的完整 CPGEO 状态。重放参数为采样间距 0.9、4 轮平滑及匹配系数 0.1，测试直接调用 CPGEO。
 
 运行 `test_symmetry_reconstruction.py` 后，每个测试实例的交互 HTML 位于 `build/symmetry-reconstruction/`，入口为 `index.html`。文件名包含测试名及参数名，连续重建按迭代编号保存。查看器显示参考球、物理控制网格和控制点映射，支持旋转、缩放及点选编号。预览结果以输出控制点和三角形建立展示曲面，参考参数化由展示曲面重新计算。
 
-新增对称模型时，在 [symmetry_cases.py](python/symmetry_cases.py) 登记归档、生成元、固定点字段和角度参数，再把用例名加入对应的参数化测试。性能对照使用同一份配置。新增参考球模型时，在 [test_reference_parameterization.py](python/test_reference_parameterization.py) 的参数表中填写文件名和三角形质量上限。
+新增对称模型时，在 [symmetry_cases.py](python/symmetry_cases.py) 登记模型、生成元和角度参数，固定点直接读取模型中的控制点索引，再把用例名加入对应的参数化测试。性能对照使用同一份配置。新增参考球模型时，在 [test_reference_parameterization.py](python/test_reference_parameterization.py) 的参数表中填写文件名和三角形质量上限。
 
 ## 发行包验收
 
@@ -93,6 +95,6 @@ python tests/python/benchmark_symmetry.py --library /path/to/baseline/libcpgeo.s
 python tests/python/benchmark_symmetry.py --library build/native/lib/libcpgeo.so --output /tmp/cpgeo-after
 ```
 
-基准包含 workspace3T、弯曲内腔第 18 步、24 重组合对称及扭转驱动器归档。每个库在独立进程中加载，线程上限默认 2，`--threads` 指定对照线程数，计时覆盖对称提交及查询结果构造。输出目录保存 `timings.json` 和每个案例的控制点、三角形、对应表、变换表、固定点数量与参考节点。`--repeat 3 --cases workspace` 用于单例中位数对照。
+基准包含 workspace3T、弯曲内腔第 18 步、24 重组合对称及扭转驱动器归档。每个库在独立进程中加载，线程上限默认 2，`--threads` 指定对照线程数，计时覆盖对称提交及查询结果构造。输出目录保存 `timings.json` 和每个案例提交后的 `.cpgeo` 模型。`--repeat 3 --cases workspace` 用于单例中位数对照。
 
 半边拓扑编辑验收包含批量追加、面片替换、空腔重剖分、顶点重编号、整体绕序反转、边分裂与收缩，以及完成校验后的并行只读遍历。

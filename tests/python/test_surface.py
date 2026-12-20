@@ -91,51 +91,87 @@ def test_export_html(model, tmp_path):
     assert path.read_text(encoding="utf-8") == html
 
 
-def test_save_load_npz(model, tmp_path):
+def test_save_load_cpgeo(model, tmp_path, monkeypatch):
+    """Round-trip native geometry through a Unicode path and a binary stream."""
+
+    def unexpected_codec(*args, **kwargs):
+        pytest.fail("Model serialization belongs to the C++ kernel")
+
+    for name in ("savez", "savez_compressed", "load"):
+        monkeypatch.setattr(numpy, name, unexpected_codec)
     model.control_points = model.control_points + [0.5, -0.2, 1.0]
     expected = model.snapshot()
     uv_points = [[0.2, -0.1], [0.7, 0.8]]
     baseline = model.evaluate_uv(uv_points, 2)
-    path = tmp_path / "control.mesh.npz"
-    model.save(tmp_path / "control.mesh")
-    with numpy.load(path, allow_pickle=False) as archive:
-        assert set(archive.files) == {
-            "control_points",
-            "cp_faces",
-            "knot_influence_num",
-            "reference_nodes",
-        }
-        numpy.testing.assert_array_equal(
-            archive["control_points"], expected.control_points
-        )
-        numpy.testing.assert_array_equal(archive["cp_faces"], expected.triangles)
-        assert archive["knot_influence_num"].item() == expected.influence_count
+    path = tmp_path / "曲面.mesh.cpgeo"
+    model.save(tmp_path / "曲面.mesh")
+    assert list(tmp_path.iterdir()) == [path]
     stream = BytesIO()
     model.save(stream)
+    assert stream.getvalue() == path.read_bytes()
     stream.seek(0)
     model.close()
     for source in (path, stream):
         with CPGEO.load(source) as restored:
+            state = restored.snapshot()
+            for field in expected._fields:
+                numpy.testing.assert_array_equal(
+                    getattr(state, field), getattr(expected, field), err_msg=field
+                )
             for actual, wanted in zip(restored.evaluate_uv(uv_points, 2), baseline):
                 numpy.testing.assert_allclose(actual, wanted)
     assert not stream.closed
 
 
+def test_model_suffix_and_overwrite(model, tmp_path):
+    """Normalize the file suffix and replace a single model on repeated saves."""
+    path = tmp_path / "model.cpgeo"
+    model.save(tmp_path / "model.npz")
+    assert list(tmp_path.iterdir()) == [path]
+    model.control_points = model.control_points + [1.0, 0.0, 0.0]
+    model.save(path)
+    assert list(tmp_path.iterdir()) == [path]
+    with CPGEO.load(path) as restored:
+        numpy.testing.assert_array_equal(restored.control_points, model.control_points)
+    previous = path.read_bytes()
+    model.close()
+    with pytest.raises(ValueError):
+        model.save(path)
+    assert path.read_bytes() == previous
+
+
+def test_model_io_errors(model, tmp_path):
+    """Separate filesystem errors from truncated payloads and invalid signatures."""
+    missing = tmp_path / "absent" / "model.cpgeo"
+    with pytest.raises(OSError):
+        CPGEO.load(missing)
+    with pytest.raises(OSError):
+        model.save(missing)
+    stream = BytesIO()
+    model.save(stream)
+    path = tmp_path / "truncated.cpgeo"
+    path.write_bytes(stream.getvalue()[:-1])
+    with pytest.raises(ValueError):
+        CPGEO.load(path)
+    malformed = BytesIO(b"?" + stream.getvalue()[1:])
+    with pytest.raises(ValueError):
+        CPGEO.load(malformed)
+    assert not malformed.closed
+
+
 def test_affine_symmetry_archive(model, tmp_path):
-    """Keep the generator and orbit matrices in identical affine layout through NPZ."""
+    """Keep the generator and orbit matrices in identical affine layout through .cpgeo."""
     generators = numpy.stack((mirror(1), rotation(4)))
     result = model.symmetry(generators, seed_size=0.35, apply=True)
-    path = tmp_path / "affine.npz"
+    path = tmp_path / "affine.cpgeo"
     model.save(path)
-    with numpy.load(path, allow_pickle=False) as archive:
-        numpy.testing.assert_array_equal(archive["symmetry_generators"], generators)
-        numpy.testing.assert_array_equal(archive["transforms"], result.transforms)
-        assert archive["transforms"].shape == (8, 3, 4)
     with CPGEO.load(path) as restored:
         state = restored.snapshot()
         numpy.testing.assert_array_equal(state.generators, generators)
         numpy.testing.assert_array_equal(state.transforms, result.transforms)
+        assert state.transforms.shape == (8, 3, 4)
         numpy.testing.assert_array_equal(state.correspondence, result.relations)
+        assert state.symmetry_spacing == 0.35
 
 
 def test_reject_homogeneous_symmetry_matrices(model):
@@ -151,7 +187,8 @@ def test_reject_homogeneous_symmetry_matrices(model):
         )
 
 
-def test_load_morphopt_archive(model):
+def test_reject_npz_model(model):
+    """A NumPy archive with all former checkpoint fields is a different format."""
     state = model.snapshot()
     stream = BytesIO()
     numpy.savez_compressed(
@@ -163,12 +200,8 @@ def test_load_morphopt_archive(model):
         fixed_control_indices=[0, 1],
     )
     stream.seek(0)
-    with CPGEO.load(stream) as restored:
-        numpy.testing.assert_allclose(
-            restored.evaluate_reference(state.reference_nodes),
-            model.evaluate_reference(state.reference_nodes),
-        )
-        numpy.testing.assert_array_equal(restored.fixed_control_indices, [0, 1])
+    with pytest.raises(ValueError):
+        CPGEO.load(stream)
 
 
 def test_sampling_reconstruction_and_preview(model):
@@ -217,7 +250,7 @@ def test_prefit_flips_parameterize_the_selected_topology(model, tmp_path):
                 after.reference_nodes, rebuilt.reference_nodes, rtol=0, atol=1e-12
             )
         expected = surface.evaluate_uv(queries, 2)
-        path = tmp_path / "flipped.npz"
+        path = tmp_path / "flipped.cpgeo"
         surface.save(path)
         with CPGEO.load(path) as restored:
             numpy.testing.assert_array_equal(restored.triangles, after.triangles)
@@ -447,7 +480,7 @@ def test_reconstruction_optimizes_only_free_primary_orbits(model, tmp_path):
         seed_size=0.35,
     ) as surface:
         anchors = surface.control_points[surface.fixed_control_indices]
-        path = tmp_path / "symmetric.npz"
+        path = tmp_path / "symmetric.cpgeo"
         surface.save(path)
         with CPGEO.load(path) as raw:
             numpy.testing.assert_array_equal(raw.correspondence, surface.correspondence)
