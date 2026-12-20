@@ -533,6 +533,15 @@ extern "C"
     CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface,
                                                             const cpgeo_fit_options *p_options, const cpgeo_spline_fit **p_out_fit);
 
+    /// Fits bicubic patches and writes one STEP solid in millimetres in a single kernel call.
+    /// @param[in] p_surface Required surface to export.
+    /// @param[in] p_path Nonempty, null-terminated UTF-8 destination path.
+    /// @param[in] p_options Fitting settings. NULL selects CPGEO_FIT_OPTIONS_INIT.
+    /// @return CPGEO_OK on success, CPGEO_BACKEND_UNAVAILABLE for builds without Gmsh,
+    ///     CPGEO_IO_ERROR for file errors, or another cpgeo_status.
+    CPGEO_API cpgeo_status cpgeo_surface_export_step(const cpgeo_surface *p_surface, const char *p_path,
+                                                     const cpgeo_fit_options *p_options);
+
     /// Writes a STEP solid from the bicubic patches using the Gmsh shared library.
     /// @param[in] p_fit Library-owned or caller-provided fit. Its patch arrays are borrowed
     ///     for this call. Each direction requires 2 to 129 break values.

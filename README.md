@@ -63,8 +63,7 @@ set_max_threads(4)
 with CPGEO.load("surface.cpgeo") as surface:
     surface.export_html("surface.html")
     vertices, faces = surface.sample_mesh(seed_size=1.0, smoothing_sweeps=2)
-    fit = surface.fit_spline_patches(tolerance=0.01, target_nodes=64)
-    fit.write_step("surface.stp")
+    surface.export_step("surface.stp", tolerance=0.01)
 ```
 
 Open `surface.html` locally to inspect the reference sphere and physical surface.
@@ -100,11 +99,22 @@ first three columns form the linear part and the last column is the translation.
 For a relation `(i, j, k)`, the matrix `T = result.transforms[k]` maps control
 point `i` to point `j` by `T[:, :3] @ result.control_points[i] + T[:, 3]`.
 
-The position tolerance uses model units. STEP export interprets coordinates as
-millimetres. The C++ kernel uses Gmsh's OpenCASCADE interface to sew the fitted
-faces into a solid and replaces the destination after a successful write.
-Self-intersection assessment is left to the caller. The Python, C and C++ APIs
-share the same writer.
+`surface.export_step(path, tolerance=0.01, *, max_spans=64, target_nodes=64)`
+fits the patches and writes the solid in one native call. The C++ kernel passes
+the fitted control nets directly to Gmsh's OpenCASCADE interface. The position
+tolerance bounds the error at the sampled points in model units. STEP export
+interprets coordinates as millimetres and replaces the destination after a
+successful write. The caller handles self-intersection checks.
+
+To inspect fit errors or reuse the same patches, keep the fit as a separate
+object. Both paths use the same [spline and STEP module](docs/cpp_kernel/spline_exporter.md).
+
+```python
+with CPGEO.load("surface.cpgeo") as surface:
+    with surface.fit_spline_patches(tolerance=0.01) as fit:
+        print(fit.max_error, fit.rms_error, fit.max_seam_angle_deg)
+        fit.write_step("surface.stp")
+```
 
 The Python acceptance suite uses pytest and SciPy for independent numerical checks.
 To run the C99, C++ and Python suites, use

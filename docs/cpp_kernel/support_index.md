@@ -33,6 +33,7 @@ public:
     SupportIndex &operator=(SupportIndex &&p_other) noexcept;
 
     [[nodiscard]] std::vector<Index> candidates(const Point3 &p_reference_point) const;
+    void candidates(const Point3 &p_reference_point, std::vector<Index> &p_result) const;
 
 private:
     struct SupportCell
@@ -154,9 +155,10 @@ SupportIndex &operator=(SupportIndex &&p_other) noexcept;
 
 ```cpp
 [[nodiscard]] std::vector<Index> candidates(const Point3 &p_reference_point) const;
+void candidates(const Point3 &p_reference_point, std::vector<Index> &p_result) const;
 ```
 
-**功能**　查询一个单位球点所在区域的候选控制节点。
+**功能**　查询一个单位球点所在区域的候选控制节点。两个重载按原始控制点编号顺序返回满足开球判据的索引。带有 `p_result` 的重载将向量长度调整为当前叶块的条目数，原位筛选后缩至活跃条目数，后续查询复用已分配的容量。
 
 **所属类**　`cpgeo::detail::SupportIndex`。
 
@@ -165,8 +167,9 @@ SupportIndex &operator=(SupportIndex &&p_other) noexcept;
 | 参数 | 方向 | C++ 类型 | 说明 |
 | --- | --- | --- | --- |
 | `p_reference_point` | 输入 | `const Point3 &` | 单位参考球上的一个查询方向。 |
+| `p_result` | 输出 | `std::vector<Index> &` | 第二个重载使用的索引缓冲区，由当前调用方独占。 |
 
-**返回值**　`std::vector<Index>`。独立持有的候选索引列表，多次并发查询各自拥有结果。
+**返回值**　第一个重载返回独立持有的 `std::vector<Index>`，第二个重载返回 `void` 并覆盖 `p_result`。并发查询各自持有结果缓冲区。
 
 <a id="ref-detail-support-index-impl"></a>
 

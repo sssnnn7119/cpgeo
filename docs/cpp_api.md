@@ -62,13 +62,22 @@ auto copy = cpgeo::api::CPGEO::load(bytes);
 
 ## STEP 实体导出
 
+`CPGEO::export_step` 调用 `cpgeo_surface_export_step`，拟合、缝合和写文件均在内核完成。省略第二个参数时采用 `FitOptions{}`，对应采样位置公差 0.01、每轴分段上限 64、每片目标参考节点数 64。
+
 ```cpp
 auto surface = cpgeo::api::CPGEO::load("surface.cpgeo");
+surface.export_step("surface.stp");
+```
+
+读取误差统计或复用拟合面片时，可保留独立的 `SplineFit` 对象。
+
+```cpp
 const auto fit = surface.fit_spline_patches({0.01});
+const double max_error = fit->m_max_error;
 fit.write_step("surface.stp");
 ```
 
-`SplineFit` 持有独立的拟合结果。`write_step` 借用该结果，将各片控制网和节点分段交给[内核导出器](cpp_kernel/step_export.md)。基础版通过 `cpgeo::api::Error::status()` 返回 `CPGEO_BACKEND_UNAVAILABLE`。
+`SplineFit::write_step` 在调用期间借用已有的拟合结果。两个入口共用[样条拟合与 STEP 导出模块](cpp_kernel/spline_exporter.md)。基础版通过 `cpgeo::api::Error::status()` 返回 `CPGEO_BACKEND_UNAVAILABLE`。
 
 ## 模块与生命周期
 
@@ -76,7 +85,7 @@ fit.write_step("surface.stp");
 | --- | --- |
 | `cpgeo/mesh.hpp` | 控制网视图、三角剖分和边优化 |
 | `cpgeo/evaluation.hpp` | 坐标转换、求值结果和导数阶数 |
-| `cpgeo/surface.hpp` | 曲面、快照、基函数、采样、重建与样条拟合 |
+| `cpgeo/surface.hpp` | 曲面、快照、基函数、采样、重建、样条拟合与 STEP 导出 |
 | `cpgeo/symmetry.hpp` | 镜面与旋转生成元、对称群及控制点映射 |
 | `cpgeo/runtime.hpp` | 工作线程数量 |
 

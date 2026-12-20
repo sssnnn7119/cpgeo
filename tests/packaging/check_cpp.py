@@ -46,12 +46,12 @@ def main() -> None:
         subprocess.run(["cmake", "--build", build], check=True, env=env)
         executable = "consumer.exe" if sys.platform == "win32" else "consumer"
         name = "consumer.cpgeo"
-        arguments = [Path(build) / executable, name]
-        if runtime:
-            arguments.append("consumer.stp")
-        subprocess.run(arguments, cwd=build, check=True, env=env)
-        if runtime:
-            assert b"MANIFOLD_SOLID_BREP" in (Path(build) / "consumer.stp").read_bytes()
+        outputs = ["fitted.stp", "direct.stp"] if runtime else []
+        subprocess.run(
+            [Path(build) / executable, name, *outputs], cwd=build, check=True, env=env
+        )
+        for output in outputs:
+            assert b"MANIFOLD_SOLID_BREP" in (Path(build) / output).read_bytes()
         with CPGEO.load(Path(build) / name) as loaded:
             state = loaded.snapshot()
             assert state.fixed_count == 2 and state.transforms.shape == (2, 3, 4)

@@ -39,7 +39,7 @@ namespace
 
 /// Check independent ownership, chart data, geometric operations and failed calls.
 /// @param[in] p_argc Argument count including the executable.
-/// @param[in] p_argv Optional output path for the Python consumer.
+/// @param[in] p_argv Optional model and STEP output paths for the Python consumer.
 /// @return Zero when all checks pass.
 int main(int p_argc, char **p_argv)
 {
@@ -142,10 +142,14 @@ int main(int p_argc, char **p_argv)
     const auto seeds = sampled.sample_reference_mesh({0.5, 2});
     require(mesh->m_vertex_count == seeds->m_vertex_count);
     sampled.reconstruct({{0.5, 2}, false, 0.1});
-    const auto patches = sampled.fit_spline_patches({0.2, 16, 16});
+    constexpr FitOptions options{0.2, 16, 16};
+    const auto patches = sampled.fit_spline_patches(options);
     require(patches->m_patch_count > 0);
     expect_invalid([&] { patches.write_step(""); });
-    if (p_argc == 3)
+    expect_invalid([&] { sampled.export_step(""); });
+    if (p_argc >= 3)
         patches.write_step(p_argv[2]);
+    if (p_argc >= 4)
+        sampled.export_step(p_argv[3], options);
     set_max_threads(0);
 }

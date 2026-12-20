@@ -97,12 +97,23 @@ static void check_parallel_mapping(const CPGEO &p_surface)
     CHECK(weights.m_value == parallel.m_value && weights.m_first == parallel.m_first && weights.m_second == parallel.m_second);
 }
 
-/// Verifies patch-frame derivatives, including a query at the fixed chart's north pole.
+/// Verifies reusable position queries and patch-frame derivatives at the fixed chart's north pole.
 /// @param[in] p_mesh Physical control mesh.
 static void check_local_frame(const TriangleMesh &p_mesh)
 {
     const auto state = detail::SurfaceBuilder{}.build(p_mesh, {.m_influence_count=12});
     const detail::SurfaceMapper mapper;
+
+    // Active sets vary between queries, including an empty support between two valid rows.
+    const auto &nodes = state.m_geometry.m_reference_nodes;
+    const auto positions = mapper.evaluate_reference(state, nodes).m_positions;
+    detail::SurfaceMapper::PositionWorkspace workspace;
+    for (std::size_t index = 0; index < nodes.size(); ++index)
+        CHECK(mapper.evaluate_position(state, nodes[index], workspace) == positions[index]);
+    const detail::SurfaceState empty{{}, detail::SupportIndex({}, {})};
+    CHECK(mapper.evaluate_position(empty, nodes.front(), workspace) == Point3{});
+    CHECK(mapper.evaluate_position(state, nodes.front(), workspace) == positions.front());
+
     const SphereFrame frame{{0,1,0},{0,0,1},{1,0,0}};
     const std::array<Point3,1> north{{{0,0,1}}};
     const auto result = mapper.evaluate_in_chart(state,north,frame,EvaluationOrder::second);

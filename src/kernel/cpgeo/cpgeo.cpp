@@ -1,5 +1,6 @@
 #include "cpgeo/cpgeo.h"
 #include "surface_viewer.h"
+#include "detail/spline_exporter.h"
 
 #include <algorithm>
 #include <array>
@@ -365,6 +366,17 @@ namespace cpgeo
     SplineFit CPGEO::fit_spline_patches(const FitOptions &p_options) const
     {
         const std::shared_lock lock(m_state_mutex);
-        return m_reconstructor.fit_spline_patches(m_state, p_options);
+        return detail::SplineExporter::fit(m_state, p_options);
+    }
+
+    void CPGEO::export_step(const std::filesystem::path &p_path, const FitOptions &p_options) const
+    {
+#ifdef CPGEO_WITH_GMSH
+        // Release the surface read lock before entering the shared Gmsh session.
+        const auto fit = fit_spline_patches(p_options);
+        detail::SplineExporter::write_step(fit.m_patches, p_path);
+#else
+        throw detail::GmshUnavailable("STEP export requires a build with the Gmsh SDK");
+#endif
     }
 } // namespace cpgeo

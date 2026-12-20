@@ -456,7 +456,7 @@ typedef struct cpgeo_spline_fit {
 - [基函数权重](#basis)
 - [网格采样与曲面重建](#sampling)
 - [对称处理](#symmetry)
-- [B 样条拟合](#spline)
+- [B 样条拟合与 STEP 导出](#spline)
 - [状态码与并发约定](#status)
 - [STEP 导出示例](#step-example)
 
@@ -1012,7 +1012,24 @@ CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* p_mesh);
 
 <a id="spline"></a>
 
-## B 样条拟合
+## B 样条拟合与 STEP 导出
+
+### `cpgeo_surface_export_step`
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_export_step(const cpgeo_surface* p_surface,
+    const char* p_path, const cpgeo_fit_options* p_options);
+```
+
+**功能**　内核在一次调用内完成双三次 B 样条拟合、公共边界缝合和 STEP 实体写出。拟合得到的控制网和节点分段由内核直接传给写出器，调用方只需管理曲面句柄。写出成功后替换目标文件。算法见[样条拟合与 STEP 导出](cpp_kernel/spline_exporter.md)。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 待拟合的曲面句柄。 |
+| `p_path` | 输入 | `const char*` | 以零字节结尾的 UTF-8 目标路径，支持 `.stp` 和 `.step`。 |
+| `p_options` | 输入 | `const cpgeo_fit_options*` | [拟合选项](#type-fit_options)。传 `NULL` 时采用 `CPGEO_FIT_OPTIONS_INIT`，对应位置公差 0.01、每轴分段上限 64、每片目标参考节点数 64。 |
+
+**返回值**　成功返回 `CPGEO_OK`。参数或壳体拓扑错误返回 `CPGEO_INVALID_ARGUMENT`，拟合求解失败返回 `CPGEO_NUMERICAL_FAILURE`，文件操作失败返回 `CPGEO_IO_ERROR`，基础版返回 `CPGEO_BACKEND_UNAVAILABLE`。
 
 ### `cpgeo_surface_fit_spline_patches`
 
@@ -1038,7 +1055,7 @@ CPGEO_API cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit* p_fit
     const char* p_path);
 ```
 
-**功能**　内核通过 Gmsh 的 OpenCASCADE 接口将双三次面片缝合为一个实体，按毫米写入 STEP 文件。文件写出成功后替换目标文件。算法见[STEP 实体导出](cpp_kernel/step_export.md)。
+**功能**　复用已有的拟合结果。内核通过 Gmsh 的 OpenCASCADE 接口将双三次面片缝合为一个实体，按毫米写入 STEP 文件。文件写出成功后替换目标文件。两个导出入口共用[样条拟合与 STEP 导出模块](cpp_kernel/spline_exporter.md)。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -1053,7 +1070,7 @@ CPGEO_API cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit* p_fit
 CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 ```
 
-**功能**　释放B 样条拟合结果及全部面片数据。
+**功能**　释放 B 样条拟合结果及全部面片数据。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -1100,12 +1117,22 @@ C 接口 `cpgeo_surface_export_html(surface, &html)` 生成同一文档。`html-
 
 ## STEP 导出示例（Python）
 
-Python 将拟合句柄和文件路径传入 `cpgeo_spline_fit_write_step`。Linux AArch64 和 Windows ARM64 的基础包支持面片拟合，调用 STEP 导出时抛出 `NotImplementedError`。在这两个平台上使用 Gmsh SDK 构建的流程见[发行说明](releasing.md#gmsh)。
+直接导出时，`surface.export_step` 将曲面句柄、文件路径和拟合选项传入 `cpgeo_surface_export_step`。下例显式指定了三个选项的默认值。
 
 ```python
 from cpgeo import CPGEO
 
 with CPGEO.load("surface.cpgeo") as surface:
+    surface.export_step("surface.stp", tolerance=0.01, max_spans=64, target_nodes=64)
+```
+
+读取误差统计或多次导出同一组面片时，先调用 `fit_spline_patches` 获得独立的拟合结果。`fit.write_step` 将拟合句柄和路径传入 `cpgeo_spline_fit_write_step`。
+
+```python
+with CPGEO.load("surface.cpgeo") as surface:
     with surface.fit_spline_patches(tolerance=0.01) as fit:
+        print(fit.max_error, fit.rms_error, fit.max_seam_angle_deg)
         fit.write_step("surface.stp")
 ```
+
+Linux AArch64 和 Windows ARM64 的基础包支持面片拟合，调用 STEP 导出时抛出 `NotImplementedError`。在这两个平台上使用 Gmsh SDK 构建的流程见[发行说明](releasing.md#gmsh)。

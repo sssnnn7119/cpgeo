@@ -89,6 +89,8 @@ static void test_snapshot_lifetime(void)
     CHECK(cpgeo_surface_serialize(NULL, &archive) == CPGEO_INVALID_ARGUMENT && archive == NULL);
     CHECK(cpgeo_surface_serialize(surface, NULL) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_surface_save(surface, NULL) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_surface_export_step(surface, NULL, NULL) == CPGEO_INVALID_ARGUMENT);
+    CHECK(cpgeo_surface_export_step(surface, "", NULL) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_surface_serialize(surface, &archive) == CPGEO_OK && archive);
     cpgeo_surface_destroy(surface);
     CHECK(archive->m_size > 0 && archive->m_data);
@@ -155,6 +157,7 @@ int main(void)
     test_projection_arguments();
     test_symmetry_generators();
     const cpgeo_spline_fit empty_fit = {0};
+    CHECK(cpgeo_surface_export_step(NULL, "empty.stp", NULL) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_spline_fit_write_step(NULL, "empty.stp") == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_spline_fit_write_step(&empty_fit, NULL) == CPGEO_INVALID_ARGUMENT);
     CHECK(cpgeo_spline_fit_write_step(&empty_fit, "empty.stp") == CPGEO_INVALID_ARGUMENT);

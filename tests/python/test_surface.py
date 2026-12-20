@@ -526,8 +526,10 @@ def test_reconstruction_optimizes_only_free_primary_orbits(model, tmp_path):
             )
 
 
-def test_patches(model):
-    fit = model.fit_spline_patches(0.015, target_nodes=12)
+@pytest.mark.parametrize("max_spans", [64, 4], ids=["adaptive", "strip-split"])
+def test_patches(model, max_spans):
+    """Check independent positions after knot refinement and after splitting whole strips."""
+    fit = model.fit_spline_patches(0.015, target_nodes=12, max_spans=max_spans)
     assert 0 <= fit.rms_error <= fit.max_error <= 0.015
     covered_node_count = sum(
         node_count for face_index, bounds, node_count in fit.domains
@@ -537,6 +539,7 @@ def test_patches(model):
     for patch_domain, (u_breaks, v_breaks), poles in zip(
         fit.domains, fit.breaks, fit.poles
     ):
+        assert max(len(u_breaks), len(v_breaks)) - 1 <= max_spans
         face, bounds = patch_domain[:2]
         local = random_generator.uniform(size=(96, 2))
         root = bounds[:, 0] + local * numpy.diff(bounds).ravel()
@@ -572,12 +575,17 @@ def test_step_export(model, tmp_path):
     except NotImplementedError as error:
         assert _native._gmsh_runtime() is None
         assert "GMSH_ROOT" in str(error) and not path.exists()
+        with pytest.raises(NotImplementedError, match="GMSH_ROOT"):
+            model.export_step(path)
+        assert not path.exists()
         assert len(fit.poles) > 0
         fit.close()
         return
     assert "poles" not in vars(fit) and "breaks" not in vars(fit)
     content = path.read_bytes()
     assert content.count(b"MANIFOLD_SOLID_BREP") == 1
+    assert content.count(b"ADVANCED_FACE(") == fit._handle.contents.m_patch_count
+    assert b"GEOMETRIC_SET(" not in content
     assert b"SI_UNIT(.MILLI.,.METRE.)" in content
     with pytest.raises(OSError):
         fit.write_step(tmp_path / "absent" / "model.stp")
@@ -587,28 +595,48 @@ def test_step_export(model, tmp_path):
     assert list(tmp_path.iterdir()) == [path]
     assert path.read_bytes() == content
 
+    # Compare the geometry independently of the STEP timestamp and product ID.
+    model.export_step(path, 0.015, target_nodes=12)
+    direct = path.read_bytes()
+    assert direct.count(b"MANIFOLD_SOLID_BREP") == 1
+    assert direct.count(b"ADVANCED_FACE(") == content.count(b"ADVANCED_FACE(")
+    coordinates = rb"CARTESIAN_POINT\([^;]+;"
+    assert sorted(re.findall(coordinates, direct)) == sorted(
+        re.findall(coordinates, content)
+    )
+    with pytest.raises(ValueError):
+        model.export_step(path, tolerance=1e-12, max_spans=1)
+    with pytest.raises(OSError):
+        model.export_step(tmp_path / "absent" / "model.stp", 0.015, target_nodes=12)
+    assert path.read_bytes() == direct
 
-def test_step_preserves_gmsh_session(model, tmp_path):
-    """Preserve caller geometry, the active model and the STEP length setting."""
+
+@pytest.mark.parametrize("visible_only", [0, 1])
+def test_step_preserves_gmsh_session(model, tmp_path, visible_only):
+    """Restore the caller's model and export options after success and failure."""
     gmsh = pytest.importorskip("gmsh", minversion="4.15")
     initialized = gmsh.isInitialized()
     if not initialized:
-        with model.fit_spline_patches(0.015, target_nodes=12) as fit:
-            fit.write_step(tmp_path / "standalone.step")
+        model.export_step(tmp_path / "standalone.step", 0.015, target_nodes=12)
         assert not gmsh.isInitialized()
         gmsh.initialize(readConfigFiles=False, interruptible=False)
     previous_model = gmsh.model.getCurrent()
     previous_unit = gmsh.option.getString("Geometry.OCCTargetUnit")
+    previous_visibility = gmsh.option.getNumber("Geometry.OCCExportOnlyVisible")
     try:
         gmsh.model.add("caller")
         box = gmsh.model.occ.addBox(0, 0, 0, 1, 2, 3)
         gmsh.model.occ.synchronize()
         gmsh.option.setString("Geometry.OCCTargetUnit", "M")
+        gmsh.option.setNumber("Geometry.OCCExportOnlyVisible", visible_only)
         names = gmsh.model.list()
         tolerance = gmsh.option.getNumber("Geometry.Tolerance")
         terminal = gmsh.option.getNumber("General.Terminal")
         with model.fit_spline_patches(0.015, target_nodes=12) as fit:
             fit.write_step(tmp_path / "model.step")
+            assert (
+                gmsh.option.getNumber("Geometry.OCCExportOnlyVisible") == visible_only
+            )
             # A directory at the destination forces the final rename to fail.
             directory = tmp_path / "directory.step"
             directory.mkdir()
@@ -621,6 +649,7 @@ def test_step_preserves_gmsh_session(model, tmp_path):
         assert gmsh.model.getCurrent() == "caller"
         assert gmsh.model.getEntities(3) == [(3, box)]
         assert gmsh.option.getString("Geometry.OCCTargetUnit") == "M"
+        assert gmsh.option.getNumber("Geometry.OCCExportOnlyVisible") == visible_only
         assert gmsh.option.getNumber("Geometry.Tolerance") == tolerance
         assert gmsh.option.getNumber("General.Terminal") == terminal
     finally:
@@ -629,6 +658,7 @@ def test_step_preserves_gmsh_session(model, tmp_path):
             gmsh.model.remove()
             gmsh.model.setCurrent(previous_model)
             gmsh.option.setString("Geometry.OCCTargetUnit", previous_unit)
+            gmsh.option.setNumber("Geometry.OCCExportOnlyVisible", previous_visibility)
         elif gmsh.isInitialized():
             gmsh.finalize()
 

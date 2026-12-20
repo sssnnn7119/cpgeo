@@ -360,5 +360,14 @@ namespace cpgeo::api
         {
             return detail::acquire<SplineFit>(__func__, cpgeo_surface_fit_spline_patches, this->get(), &p_options);
         }
+
+        /// Fit this surface and export a STEP solid in millimetres.
+        /// @param[in] p_path Destination path in the native filesystem encoding.
+        /// @param[in] p_options Position tolerance, span limit and target patch node count.
+        void export_step(const std::filesystem::path &p_path, FitOptions p_options = {}) const
+        {
+            const auto path = detail::utf8_path(p_path);
+            detail::call(__func__, cpgeo_surface_export_step, this->get(), path.c_str(), &p_options);
+        }
     };
 }

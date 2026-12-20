@@ -1,6 +1,6 @@
 #include <cpgeo.h>
 #include "runtime.h"
-#include "utils/step_export.h"
+#include "detail/spline_exporter.h"
 #include "utils/surface_functions.h"
 #include "utils/triangulation.h"
 #include "utils/symmetry_generators.h"
@@ -96,7 +96,7 @@ namespace
         {
             return CPGEO_NUMERICAL_FAILURE;
         }
-        catch (const cpgeo::utils::GmshUnavailable &)
+        catch (const cpgeo::detail::GmshUnavailable &)
         {
             return CPGEO_BACKEND_UNAVAILABLE;
         }
@@ -545,6 +545,14 @@ void cpgeo_spline_fit_destroy(const cpgeo_spline_fit *p_fit)
 
 namespace
 {
+    /// Use the same fitting parameters for independent fits and direct STEP export.
+    cpgeo::FitOptions fit_options(const cpgeo_fit_options *p_options)
+    {
+        constexpr cpgeo_fit_options defaults = CPGEO_FIT_OPTIONS_INIT;
+        const auto &options = p_options ? *p_options : defaults;
+        return {options.m_tolerance, options.m_max_spans, options.m_target_nodes};
+    }
+
     /// Copies a kernel vector to an independently owned ABI result array.
     template <class ElementType>
     std::unique_ptr<ElementType[]> copy_array(const std::vector<ElementType> &p_values)
@@ -701,18 +709,15 @@ cpgeo_status cpgeo_surface_symmetry_apply(cpgeo_surface *p_surface, const cpgeo_
         p_surface->m_model.symmetry_apply(symmetry_group_options(*p_group));
     });
 }
+
 cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface, const cpgeo_fit_options *p_options,
                                               const cpgeo_spline_fit **p_out_fit)
 {
-    return guarded([&]
-                   {
+    return guarded([&] {
         require(p_out_fit);
         *p_out_fit = nullptr;
         require(p_surface);
-        const cpgeo_fit_options defaults = CPGEO_FIT_OPTIONS_INIT;
-        const auto &fit_options = p_options ? *p_options : defaults;
-        const auto fit = p_surface->m_model.fit_spline_patches(
-            {fit_options.m_tolerance, fit_options.m_max_spans, fit_options.m_target_nodes});
+        const auto fit = p_surface->m_model.fit_spline_patches(fit_options(p_options));
         std::unique_ptr<cpgeo_spline_fit, decltype(&cpgeo_spline_fit_destroy)> result(new cpgeo_spline_fit{},
                                                                                       cpgeo_spline_fit_destroy);
         auto patches = new cpgeo_spline_patch[fit.m_patches.size()]{};
@@ -746,7 +751,17 @@ cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface, co
             output_patch.m_source_node_count = source_patch.m_source_node_count;
             std::copy_n(source_patch.m_bounds.begin(), 4, output_patch.m_bounds);
         }
-        *p_out_fit = result.release(); });
+        *p_out_fit = result.release();
+    });
+}
+
+cpgeo_status cpgeo_surface_export_step(const cpgeo_surface *p_surface, const char *p_path,
+                                        const cpgeo_fit_options *p_options)
+{
+    return guarded<CPGEO_IO_ERROR>([&] {
+        require(p_surface);
+        p_surface->m_model.export_step(native_path(p_path), fit_options(p_options));
+    });
 }
 
 cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit *p_fit, const char *p_path)
@@ -771,7 +786,7 @@ cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit *p_fit, const ch
                                {source.m_v_breaks, source.m_v_breaks + v_count},
                                read_rows<3>(source.m_poles, (u_count + 2) * (v_count + 2))});
         }
-        cpgeo::utils::write_step(patches, path);
+        cpgeo::detail::SplineExporter::write_step(patches, path);
     });
 }
 

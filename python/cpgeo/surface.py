@@ -241,6 +241,7 @@ class CPGEO:
             )
 
     def fit_spline_patches(self, tolerance=0.01, *, max_spans=64, target_nodes=64):
+        """Return independent bicubic patches and sampled fitting errors."""
         from .bspline import BSplinePatches
 
         with self._lock:
@@ -248,3 +249,28 @@ class CPGEO:
                 self._handle, tolerance, max_spans=max_spans, target_nodes=target_nodes
             )
         return BSplinePatches(fit)
+
+    def export_step(
+        self,
+        path: str | PathLike[str],
+        tolerance: float = 0.01,
+        *,
+        max_spans: int = 64,
+        target_nodes: int = 64,
+    ) -> None:
+        """Fit bicubic patches and write a STEP solid in millimetres.
+
+        Args:
+            path: Destination STEP file in an existing directory.
+            tolerance: Maximum sampled position error in model units.
+            max_spans: Span limit per patch axis.
+            target_nodes: Desired reference nodes per initial patch.
+        """
+        with self._lock:
+            _native.surface_export_step(
+                self._handle,
+                path,
+                tolerance,
+                max_spans=max_spans,
+                target_nodes=target_nodes,
+            )

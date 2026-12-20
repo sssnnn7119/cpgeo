@@ -17,7 +17,7 @@ CPGEO 持有当前几何状态，用读写锁协调批量查询、候选构建�
 | `m_state_mutex` | `std::shared_mutex` | 当前曲面实例的读写锁。 |
 | `m_builder` | `const detail::SurfaceBuilder` | 负责构建参考域和候选状态的组件。 |
 | `m_mapper` | `const detail::SurfaceMapper` | 负责曲面求值及基函数查询的组件。 |
-| `m_reconstructor` | `const detail::SurfaceReconstructor` | 执行采样、重建和拟合的组件。 |
+| `m_reconstructor` | `const detail::SurfaceReconstructor` | 执行采样与重建的组件。 |
 | `m_symmetry` | `const detail::SurfaceSymmetry` | 构造对称候选网格的组件。 |
 | `m_state` | `detail::SurfaceState` | 由读写锁保护的当前曲面状态。 |
 
@@ -29,7 +29,8 @@ class CPGEO final
 {
 public:
     explicit CPGEO(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
-    explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {}, SymmetryMap p_restored = {});
+    explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {}, SymmetryMap p_restored = {},
+                   std::vector<Point3> p_reference = {});
     ~CPGEO() = default;
     CPGEO(const CPGEO &p_other) = delete;
     CPGEO &operator=(const CPGEO &p_other) = delete;
@@ -38,6 +39,7 @@ public:
     [[nodiscard]] static CPGEO load(const std::filesystem::path &p_path);
     [[nodiscard]] std::vector<std::uint8_t> save() const;
     [[nodiscard]] static CPGEO load(std::span<const std::uint8_t> p_data);
+    [[nodiscard]] std::string export_html() const;
     void set_control_points(std::span<const Point3> p_control_points, bool p_force = false);
     [[nodiscard]] std::vector<Index> fixed_control_indices() const;
     [[nodiscard]] EvaluationResult evaluate_reference(
@@ -57,6 +59,7 @@ public:
     [[nodiscard]] TriangleMesh sample_mesh(const SamplingOptions &p_options = {},
                                            std::span<const Point3> p_initial_nodes = {}, std::size_t p_fixed_count = 0) const;
     [[nodiscard]] SplineFit fit_spline_patches(const FitOptions &p_options = {}) const;
+    void export_step(const std::filesystem::path &p_path, const FitOptions &p_options = {}) const;
     void reconstruct(const ReconstructionOptions &p_options = {});
     [[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
     void symmetry_apply(const SymmetryGroup &p_options);
@@ -95,6 +98,7 @@ private:
 | [`sample_mesh`](#fn-cpgeo-surface-sample-mesh) | 公有（`public`） | 把参考采样网格映射到物理空间。 |
 | [`reconstruct`](#fn-cpgeo-surface-reconstruct) | 公有（`public`） | 按实例约束重建控制网格，同时发布固定点索引和群作用表。 |
 | [`fit_spline_patches`](#fn-cpgeo-surface-fit-spline-patches) | 公有（`public`） | 在指定的采样位置公差内，以双三次 B 样条面片逼近曲面。 |
+| [`export_step`](#fn-cpgeo-surface-export-step) | 公有（`public`） | 一次调用完成双三次样条拟合、缝合和 STEP 实体写出。 |
 | [`symmetry_preview`](#surface-symmetry-preview) | 公有 | 生成候选网格和对应表。 |
 | [`symmetry_apply`](#surface-symmetry-apply) | 公有 | 一次发布网格、参考参数化和对应表。 |
 
@@ -125,10 +129,11 @@ explicit CPGEO(MeshView p_control_mesh, const SurfaceOptions &p_options = {});
 **所有权重载**
 
 ```cpp
-explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {}, SymmetryMap p_restored = {});
+explicit CPGEO(TriangleMesh p_control_mesh, const SurfaceOptions &p_options = {}, SymmetryMap p_restored = {},
+               std::vector<Point3> p_reference = {});
 ```
 
-接收已有坐标和半边拓扑的所有权，调用方通过 `std::move` 转移网格存储。`p_options` 给出影响邻域及约束。`p_restored` 可提供同一网格的存档轨道，经校验后沿用原编号。
+接收已有坐标和半边拓扑的所有权，调用方通过 `std::move` 转移网格存储。`p_options` 给出影响邻域及约束。`p_restored` 可提供同一网格的存档轨道，经校验后沿用原编号。`p_reference` 可传入与控制点逐一对应的单位球节点，空数组表示由构建器生成参考参数化。
 
 <a id="fn-cpgeo-surface-destruct-surface"></a>
 
@@ -353,7 +358,7 @@ void set_control_points(std::span<const Point3> p_control_points, bool p_force =
 
 **返回值**　[`BasisValue`](types.md#type-basisvalue)。每个查询点对应一行，`value`、`first`、`second` 按最高阶连续填充。
 
-### 采样、重建与拟合
+### 采样与重建
 
 <a id="fn-cpgeo-surface-sample-reference-mesh"></a>
 
@@ -423,6 +428,10 @@ void reconstruct(const ReconstructionOptions &p_options = {});
 
 **返回值**　`void`。通过 `fixed_control_indices()` 查询新编号。
 
+### B 样条拟合与 STEP 实体导出
+
+两个入口共用 [`SplineExporter`](spline_exporter.md) 的分区、插值和误差计算。源曲面在拟合期间由共享读锁保护。
+
 <a id="fn-cpgeo-surface-fit-spline-patches"></a>
 
 #### `fit_spline_patches`
@@ -442,6 +451,27 @@ void reconstruct(const ReconstructionOptions &p_options = {});
 | `p_options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标节点数。 |
 
 **返回值**　`SplineFit`。拟合面片、参数图以及位置误差与接缝误差统计。
+
+<a id="fn-cpgeo-surface-export-step"></a>
+
+#### `export_step`
+
+```cpp
+void export_step(const std::filesystem::path &p_path, const FitOptions &p_options = {}) const;
+```
+
+**功能**　拟合完成后释放曲面读锁，直接向写出器传递本次生成的面片序列。写出器按毫米解释物理坐标，缝合面片、构造实体并写入指定文件。
+
+**所属类**　`cpgeo::CPGEO`。
+
+**访问级别**　公有（`public`）。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_path` | 输入 | `const std::filesystem::path &` | STEP 目标路径。 |
+| `p_options` | 输入 | `const FitOptions &` | 位置公差、单轴分段上限与每片目标参考节点数。 |
+
+**返回值**　`void`。写出完成后替换目标文件并释放临时数据。
 
 ### 对称预览与提交
 

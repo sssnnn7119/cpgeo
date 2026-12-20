@@ -164,6 +164,11 @@ namespace cpgeo
         /// @return Patches, chart information, and sampled position and seam errors.
         [[nodiscard]] SplineFit fit_spline_patches(const FitOptions &p_options = {}) const;
 
+        /// Fit a consistent surface snapshot and write the resulting STEP solid in millimetres.
+        /// @param[in] p_path Destination file.
+        /// @param[in] p_options Position tolerance, span limit and target nodes per patch.
+        void export_step(const std::filesystem::path &p_path, const FitOptions &p_options = {}) const;
+
         /// Rebuilds from the stored fixed controls and symmetry generators.
         void reconstruct(const ReconstructionOptions &p_options = {});
 

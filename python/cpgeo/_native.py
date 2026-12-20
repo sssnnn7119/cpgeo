@@ -135,17 +135,6 @@ def surface_load(path: str | os.PathLike[str]) -> Handle:
     return handle
 
 
-def spline_fit_write_step(handle: FitHandle, path: str | os.PathLike[str]) -> None:
-    """Write a STEP solid directly from the native fit handle."""
-    try:
-        library.cpgeo_spline_fit_write_step(handle, _utf8_path(path))
-    except NotImplementedError as error:
-        raise NotImplementedError(
-            "STEP export requires CPGEO built with Gmsh. Set GMSH_ROOT to the "
-            "Gmsh 4.15 SDK and rebuild CPGEO from source."
-        ) from error
-
-
 def surface_serialize(handle: Handle) -> bytes:
     """Copy the encoded model into a Python-owned byte string."""
     result = Pointer(abi.cpgeo_buffer)()
@@ -178,6 +167,14 @@ def surface_export_html(handle: Handle) -> bytes:
 def _check_status(status, function, arguments):
     """Translate a cpgeo_status returned by a declared C function."""
     if status:
+        if status == abi.CPGEO_BACKEND_UNAVAILABLE and function.__name__ in {
+            "cpgeo_surface_export_step",
+            "cpgeo_spline_fit_write_step",
+        }:
+            raise NotImplementedError(
+                "STEP export requires CPGEO built with Gmsh. Set GMSH_ROOT to the "
+                "Gmsh 4.15 SDK and rebuild CPGEO from source."
+            )
         error, reason = {
             abi.CPGEO_INVALID_ARGUMENT: (ValueError, "invalid argument"),
             abi.CPGEO_NUMERICAL_FAILURE: (ValueError, "numerical failure"),
@@ -705,6 +702,11 @@ def surface_symmetry(
         library.cpgeo_symmetric_mesh_destroy(result)
 
 
+def _fit_options(tolerance: float, max_spans: int, target_nodes: int):
+    """Encode the shared bicubic fit parameters."""
+    return abi.cpgeo_fit_options(tolerance, size(max_spans), size(target_nodes))
+
+
 def surface_fit_spline_patches(
     handle: Handle,
     tolerance: float = 0.01,
@@ -713,9 +715,27 @@ def surface_fit_spline_patches(
     target_nodes: int = 64,
 ) -> FitHandle:
     """Fit spline patches and return a handle owned by the caller."""
-    options = abi.cpgeo_fit_options(tolerance, size(max_spans), size(target_nodes))
+    options = _fit_options(tolerance, max_spans, target_nodes)
     result = FitHandle()
     library.cpgeo_surface_fit_spline_patches(
         handle, ctypes.byref(options), ctypes.byref(result)
     )
     return result
+
+
+def surface_export_step(
+    handle: Handle,
+    path: str | os.PathLike[str],
+    tolerance: float,
+    *,
+    max_spans: int,
+    target_nodes: int,
+) -> None:
+    """Fit and export directly inside the kernel."""
+    options = _fit_options(tolerance, max_spans, target_nodes)
+    library.cpgeo_surface_export_step(handle, _utf8_path(path), ctypes.byref(options))
+
+
+def spline_fit_write_step(handle: FitHandle, path: str | os.PathLike[str]) -> None:
+    """Write a STEP solid directly from the native fit handle."""
+    library.cpgeo_spline_fit_write_step(handle, _utf8_path(path))
