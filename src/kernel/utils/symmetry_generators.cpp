@@ -43,38 +43,37 @@ namespace cpgeo::utils
     }
 
     /// Checks that generated coefficients fit the coordinate representation.
-    /// @param[in] p_matrix Owned homogeneous transformation.
+    /// @param[in] p_matrix Owned affine transformation.
     /// @return The validated transformation.
-    static std::array<double, 16> checked_matrix(const std::array<double, 16> &p_matrix)
+    static AffineTransform checked_matrix(const AffineTransform &p_matrix)
     {
         if (!std::ranges::all_of(p_matrix, [](const double p_value) { return std::isfinite(p_value); }))
             throw std::invalid_argument("Symmetry matrix exceeds the finite coordinate range");
         return p_matrix;
     }
 
-    std::array<double, 16> symmetry_mirror_plane(const Point3 &p_normal, const double p_offset)
+    AffineTransform symmetry_mirror_plane(const Point3 &p_normal, const double p_offset)
     {
         if (!std::isfinite(p_offset))
             throw std::invalid_argument("Mirror offset must be finite");
         const auto normal = normalized_direction(p_normal);
-        std::array<double, 16> matrix{};
+        AffineTransform matrix{};
         for (std::size_t row = 0; row < 3; ++row)
         {
             for (std::size_t column = 0; column < 3; ++column)
                 matrix[4 * row + column] = (row == column ? 1. : 0.) - 2 * normal[row] * normal[column];
             matrix[4 * row + 3] = p_offset * (2 * normal[row]);
         }
-        matrix[15] = 1.;
         return checked_matrix(matrix);
     }
 
-    std::array<double, 16> symmetry_mirror_axis(const std::size_t p_axis, const double p_offset)
+    AffineTransform symmetry_mirror_axis(const std::size_t p_axis, const double p_offset)
     {
         return symmetry_mirror_plane(coordinate_direction(p_axis), p_offset);
     }
 
-    std::array<double, 16> symmetry_rotation(const Point3 &p_direction, const Point3 &p_point,
-                                             const std::size_t p_periods)
+    AffineTransform symmetry_rotation(const Point3 &p_direction, const Point3 &p_point,
+                                       const std::size_t p_periods)
     {
         if (p_periods < 2 ||
             !std::ranges::all_of(p_point, [](const double p_value) { return std::isfinite(p_value); }))
@@ -82,7 +81,7 @@ namespace cpgeo::utils
         const auto direction = normalized_direction(p_direction);
         const double angle = 2 * std::numbers::pi / p_periods;
         const double cosine = std::cos(angle), sine = std::sin(angle);
-        std::array<double, 16> matrix{};
+        AffineTransform matrix{};
         for (std::size_t row = 0; row < 3; ++row)
             for (std::size_t column = 0; column < 3; ++column)
             {
@@ -92,12 +91,11 @@ namespace cpgeo::utils
                     cosine * (row == column) + (1 - cosine) * direction[row] * direction[column] + sine * skew;
                 matrix[4 * row + 3] += ((row == column ? 1. : 0.) - matrix[4 * row + column]) * p_point[column];
             }
-        matrix[15] = 1.;
         return checked_matrix(matrix);
     }
 
-    std::array<double, 16> symmetry_rotation_axis(const std::size_t p_axis, const Point3 &p_point,
-                                                  const std::size_t p_periods)
+    AffineTransform symmetry_rotation_axis(const std::size_t p_axis, const Point3 &p_point,
+                                            const std::size_t p_periods)
     {
         return symmetry_rotation(coordinate_direction(p_axis), p_point, p_periods);
     }

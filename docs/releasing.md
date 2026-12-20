@@ -78,7 +78,7 @@ python -m pytest tests/python -q
 | Windows | `cpgeo/lib/cpgeo.dll` |
 | macOS | `cpgeo/lib/libcpgeo.dylib` |
 
-`CPGEO_LIBRARY` 指定完整动态库路径，用于调试专门的 CMake 构建。默认加载位置为已安装包的 `lib/`。加载过程校验 C ABI 版本 1。
+`CPGEO_LIBRARY` 指定完整动态库路径，用于调试专门的 CMake 构建。默认加载位置为已安装包的 `lib/`。加载时校验 `cpgeo_abi_version()` 与绑定中的 `CPGEO_ABI_VERSION` 一致。当前 C ABI 版本为 2。
 
 ## 本地发行包
 

@@ -26,7 +26,7 @@ EvaluationArrays = numpy.ndarray | tuple[numpy.ndarray, ...]
 
 
 class SymmetryProjection(NamedTuple):
-    """Stitched mesh, (primary, image, transform) rows, shared matrices and fixed prefix length."""
+    """Stitched mesh, (primary, image, transform) rows, shared affine matrices and fixed prefix length."""
 
     control_points: numpy.ndarray
     triangles: numpy.ndarray
@@ -172,7 +172,7 @@ def unpack_mesh(mesh):
 def unpack_map(mapping):
     return (
         copy(mapping.m_relations, (mapping.m_relation_count, 3)),
-        copy(mapping.m_transforms, (mapping.m_transform_count, 4, 4)),
+        copy(mapping.m_transforms, (mapping.m_transform_count, 3, 4)),
         mapping.m_fixed_count,
     )
 
@@ -218,8 +218,8 @@ def surface_create(
         relations, transforms = restored
         relations = array(relations, 3, integer=True)
         transforms = array(transforms)
-        if transforms.ndim != 3 or transforms.shape[1:] != (4, 4):
-            raise ValueError("Expected homogeneous checkpoint transforms")
+        if transforms.ndim != 3 or transforms.shape[1:] != (3, 4):
+            raise ValueError("Expected (N,3,4) affine checkpoint transforms")
         mapping = abi.cpgeo_symmetry_map(
             len(relations),
             array_data_pointer(relations),
@@ -263,7 +263,7 @@ def snapshot_create(handle: Handle) -> SurfaceSnapshot:
             *unpack_map(snapshot.m_symmetry),
             snapshot.m_options.m_influence_count,
             copy(constraints.m_fixed_control_indices, (constraints.m_fixed_count,)),
-            copy(constraints.m_generators, (constraints.m_generator_count, 4, 4)),
+            copy(constraints.m_generators, (constraints.m_generator_count, 3, 4)),
             constraints.m_spacing,
             numpy.array(constraints.m_primary_direction),
             constraints.m_min_triangle_angle_degrees,
@@ -489,16 +489,16 @@ def surface_reconstruct(
 
 
 def symmetry_mirror(plane: str | ArrayLike = "yz", offset=0.0) -> numpy.ndarray:
-    """Build a homogeneous mirror generator through the native C API.
+    """Build an affine mirror generator through the native C API.
 
     Args:
         plane: Coordinate plane "xy", "xz" or "yz", or a nonzero normal vector.
         offset: Signed distance along the unit normal, in model units.
 
     Returns:
-        An independently owned row-major matrix with shape (4, 4).
+        An independently owned row-major matrix with shape (3, 4).
     """
-    result = numpy.empty((4, 4), dtype=numpy.float64)
+    result = numpy.empty((3, 4), dtype=numpy.float64)
     if isinstance(plane, str):
         axes = {"yz": 0, "xz": 1, "xy": 2}
         if plane.lower() not in axes:
@@ -519,7 +519,7 @@ def symmetry_mirror(plane: str | ArrayLike = "yz", offset=0.0) -> numpy.ndarray:
 def symmetry_rotation(
     axis: str | ArrayLike = "z", periods=2, point=None
 ) -> numpy.ndarray:
-    """Build a homogeneous cyclic rotation generator through the native C API.
+    """Build an affine cyclic rotation generator through the native C API.
 
     Args:
         axis: Positive coordinate direction "x", "y" or "z", or a nonzero direction vector.
@@ -527,13 +527,13 @@ def symmetry_rotation(
         point: Physical point on the axis. None selects the origin.
 
     Returns:
-        An independently owned (4, 4) matrix for one positive right-hand rotation step.
+        An independently owned (3, 4) matrix for one positive right-hand rotation step.
     """
     origin = None if point is None else array(point)
     if origin is not None and origin.shape != (3,):
         raise ValueError("Expected a three-component point on the rotation axis")
     point_pointer = None if origin is None else array_data_pointer(origin)
-    result = numpy.empty((4, 4), dtype=numpy.float64)
+    result = numpy.empty((3, 4), dtype=numpy.float64)
     if isinstance(axis, str):
         axes = {"x": 0, "y": 1, "z": 2}
         if axis.lower() not in axes:
@@ -562,9 +562,9 @@ def group_options(
     min_triangle_angle_degrees,
     max_normal_angle_degrees,
 ):
-    generators = numpy.empty((0, 4, 4)) if generators is None else array(generators)
-    if generators.ndim != 3 or generators.shape[1:] != (4, 4):
-        raise ValueError("Expected (N,4,4) homogeneous symmetry generators")
+    generators = numpy.empty((0, 3, 4)) if generators is None else array(generators)
+    if generators.ndim != 3 or generators.shape[1:] != (3, 4):
+        raise ValueError("Expected (N,3,4) affine symmetry generators")
     fixed = array([] if fixed_indices is None else fixed_indices, integer=True)
     if fixed.ndim != 1:
         raise ValueError("Expected one-dimensional fixed control indices")

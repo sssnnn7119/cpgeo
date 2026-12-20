@@ -4,7 +4,7 @@ using namespace fixture;
 
 /// Verifies shared transforms for every action, closed topology and atomic publication.
 /// @param[in] p_group Mirror, cyclic or combined finite group.
-/// @param[in] p_expected_count Number of distinct homogeneous transformations.
+/// @param[in] p_expected_count Number of distinct affine transformations.
 static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_expected_count)
 {
     auto mesh = waisted_mesh();
@@ -17,6 +17,7 @@ static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_exp
     CHECK(surface.snapshot().m_control_mesh.m_vertices == before.m_control_mesh.m_vertices);
     const auto &mapping = result.m_correspondence;
     CHECK(mapping.m_transforms.size() == p_expected_count);
+    CHECK(mapping.m_transforms.front().size() == 12);
     std::vector<bool> covered(result.m_mesh.m_vertices.size());
     for (const auto &[primary, image, transform] : mapping.m_relations)
     {
@@ -29,7 +30,6 @@ static void check_symmetry(const SymmetryGroup &p_group, const std::size_t p_exp
                                  matrix[offset + 2] * point[2] + matrix[offset + 3];
             CHECK(std::abs(value - result.m_mesh.m_vertices.at(image)[axis]) < 1e-9);
         }
-        CHECK(matrix[12] == 0 && matrix[13] == 0 && matrix[14] == 0 && matrix[15] == 1);
         CHECK(!covered.at(image));
         covered.at(image) = true;
     }

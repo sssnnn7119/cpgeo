@@ -25,7 +25,9 @@ def main():
     )
     library_path = Path(_native.library._name).resolve()
     assert library_path == package_directory / "lib" / library_name, library_path
-    assert _native.library.cpgeo_abi_version() == 1
+    assert _native.library.cpgeo_abi_version() == 2
+    assert cpgeo.symmetry_mirror("xz").shape == (3, 4)
+    assert cpgeo.symmetry_rotation("z", 3).shape == (3, 4)
     set_max_threads(2)
     indices = numpy.arange(48)
     heights = 1 - 2 * (indices + 0.5) / len(indices)

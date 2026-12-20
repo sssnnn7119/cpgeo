@@ -431,7 +431,7 @@ struct SymmetryGroup
 };
 ```
 
-**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、主区域内部方向以及新增接缝的质量目标。`m_min_triangle_angle_degrees` 为最小内角目标，默认 0.1°。`m_max_normal_angle_degrees` 为相邻法向夹角目标上限，默认 150°。角度目标参与缝合代价计算。内核生成元 `AffineTransform` 保存齐次矩阵的前三行。
+**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、主区域内部方向以及新增接缝的质量目标。`m_min_triangle_angle_degrees` 为最小内角目标，默认 0.1°。`m_max_normal_angle_degrees` 为相邻法向夹角目标上限，默认 150°。角度目标参与缝合代价计算。每个生成元使用 `AffineTransform`，按行存储 3 × 4 仿射矩阵。
 
 <a id="type-symmetrymap"></a>
 
@@ -443,12 +443,12 @@ struct SymmetryGroup
 struct SymmetryMap
 {
     std::vector<std::array<Index, 3>> m_relations; ///< Primary, image, transform index.
-    std::vector<std::array<double, 16>> m_transforms; ///< Shared row-major homogeneous isometries.
+    std::vector<AffineTransform> m_transforms; ///< Shared row-major affine isometries.
     std::size_t m_fixed_count = 0; ///< Fixed controls occupy [0, m_fixed_count).
 };
 ```
 
-**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。
+**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表由 3 × 4 仿射矩阵组成，第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。
 
 <a id="type-symmetricmesh"></a>
 

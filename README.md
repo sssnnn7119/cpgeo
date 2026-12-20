@@ -46,7 +46,9 @@ library for one OS and architecture and uses the `py3-none-<platform>` tag.
 The release workflow builds wheels for Linux (x86-64 and AArch64), Windows
 (x86-64 and ARM64), and macOS (Apple Silicon). Windows ARM64 wheels are tested
 on Python 3.12 and 3.14. Other platforms use Python 3.10, 3.12, and 3.14.
-Set `CPGEO_LIBRARY` to select an explicit development build.
+Set `CPGEO_LIBRARY` to select an explicit development build. The Python bindings
+require C ABI 2. C clients should check `cpgeo_abi_version()` against
+`CPGEO_ABI_VERSION` before passing symmetry buffers to the shared library.
 
 ```python
 from cpgeo import CPGEO, set_max_threads
@@ -63,26 +65,33 @@ Open `surface.html` locally to inspect the reference sphere and physical surface
 Click a point in either view to highlight its matching index and read its coordinates.
 
 `surface.save("surface.npz")` writes a compressed archive containing
-`control_points`, `cp_faces`, and `knot_influence_num`. `CPGEO.save` and
-`CPGEO.load` support paths and binary streams. Loading also accepts legacy
-CPGEO and MorphOpt geometry archives and rebuilds the reference parameterization.
+`control_points`, `cp_faces`, `reference_nodes`, and `knot_influence_num`.
+Symmetric surfaces also store `symmetry_generators` with shape `(N, 3, 4)`,
+`transforms` with shape `(M, 3, 4)`, and the control point correspondence.
+`CPGEO.save` and `CPGEO.load` support paths and binary streams.
 
 Python uses NumPy for C buffer layout and result ownership. Geometry operations
 run in the shared library. Use the native generator helpers for mirrors and
 cyclic rotations, including offset planes and arbitrary rotation axes.
 
 ```python
-from cpgeo import symmetry_mirror, symmetry_rotation
+from cpgeo import CPGEO, symmetry_mirror, symmetry_rotation
 
 generators = [symmetry_mirror("xz"), symmetry_rotation("z", periods=6)]
-result = surface.symmetry(generators, seed_size=1., apply=True)
+with CPGEO.load("surface.npz") as surface:
+    result = surface.symmetry(generators, seed_size=1., apply=True)
+    surface.save("symmetric.npz")
+
 primary, image, transform = result.relations.T
 fixed_points = result.control_points[:result.fixed_count]
 ```
 
 The default previews the stitched mesh. With `apply=True`, the surface snapshot
-also stores the correspondence and its shared table of 4 × 4 transformations.
-Each relation maps one primary control to its image using the indexed matrix.
+also stores the correspondence and the full group of transformations.
+Each generator and group element is a row-major 3 × 4 affine matrix. The
+first three columns form the linear part and the last column is the translation.
+For a relation `(i, j, k)`, the matrix `T = result.transforms[k]` maps control
+point `i` to point `j` by `T[:, :3] @ result.control_points[i] + T[:, 3]`.
 
 The position tolerance uses model units. STEP export interprets coordinates as
 millimetres. The Python exporter loads `cadquery-ocp` on the first export,

@@ -1,6 +1,5 @@
 """Closed control-point surfaces backed by an owning CPGEO handle."""
 
-from functools import partial
 from os import PathLike
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +17,8 @@ class CPGEO:
 
     Fixed indices refer to the supplied mesh. Generators select the primary chamber
     and its images. To restore an already stitched mesh in its exact numbering,
-    pass its (correspondence, transforms) pair as restored_map.
+    pass its (correspondence, transforms) pair as restored_map. Each generator and
+    transform is a 3×4 matrix with the translation in the last column.
     """
 
     def __init__(
@@ -77,25 +77,24 @@ class CPGEO:
     def save(self, file: str | PathLike[str] | BinaryIO) -> None:
         """Save the mesh, construction constraints and current symmetry orbits in an NPZ archive.
 
+        The archive stores symmetry_generators and transforms as arrays of 3×4
+        affine matrices in the same order as the snapshot.
+
         Args:
             file: Destination path or writable binary stream. Paths receive the
                 NumPy `.npz` suffix if needed. Caller-owned streams stay open.
         """
         state = self.snapshot()
-        write_archive = partial(
-            numpy.savez_compressed,
-            control_points=state.control_points,
-            cp_faces=state.triangles,
-            reference_nodes=state.reference_nodes,
-            knot_influence_num=state.influence_count,
-        )
+        fields = {
+            "control_points": state.control_points,
+            "cp_faces": state.triangles,
+            "reference_nodes": state.reference_nodes,
+            "knot_influence_num": state.influence_count,
+        }
         if len(state.fixed_control_indices):
-            write_archive = partial(
-                write_archive, fixed_control_indices=state.fixed_control_indices
-            )
+            fields["fixed_control_indices"] = state.fixed_control_indices
         if len(state.generators):
-            write_archive = partial(
-                write_archive,
+            fields.update(
                 symmetry_generators=state.generators,
                 symmetry_spacing=state.symmetry_spacing,
                 primary_direction=state.primary_direction,
@@ -110,10 +109,10 @@ class CPGEO:
                 path = path.with_name(path.name + ".npz")
             with TemporaryDirectory(dir=path.parent) as directory:
                 archive = Path(directory) / path.name
-                write_archive(archive)
+                numpy.savez_compressed(archive, **fields)
                 archive.replace(path)
         else:
-            write_archive(file)
+            numpy.savez_compressed(file, **fields)
 
     @classmethod
     def load(cls, file: str | PathLike[str] | BinaryIO) -> "CPGEO":
@@ -127,26 +126,27 @@ class CPGEO:
             and support index initialized from the archived mesh.
         """
         with numpy.load(file, allow_pickle=False) as archive:
+            symmetry = {}
+            if "symmetry_generators" in archive:
+                symmetry = {
+                    "generators": archive["symmetry_generators"],
+                    "seed_size": archive["symmetry_spacing"].item(),
+                    "primary_direction": archive["primary_direction"],
+                    "min_triangle_angle_degrees": archive[
+                        "min_triangle_angle_degrees"
+                    ].item(),
+                    "max_normal_angle_degrees": archive[
+                        "max_normal_angle_degrees"
+                    ].item(),
+                    "restored_map": (archive["correspondence"], archive["transforms"]),
+                }
             return cls(
                 archive["control_points"],
                 archive["cp_faces"],
                 archive["knot_influence_num"].item(),
                 reference_nodes=archive.get("reference_nodes"),
-                fixed_control_indices=archive.get(
-                    "fixed_control_indices", archive.get("cap_indices")
-                ),
-                generators=archive.get("symmetry_generators"),
-                seed_size=archive.get("symmetry_spacing", 1.0),
-                primary_direction=archive.get(
-                    "primary_direction", (1.0, 0.3535533905932738, 0.24743582965269675)
-                ),
-                min_triangle_angle_degrees=archive.get(
-                    "min_triangle_angle_degrees", 0.1
-                ),
-                max_normal_angle_degrees=archive.get("max_normal_angle_degrees", 150.0),
-                restored_map=(archive["correspondence"], archive["transforms"])
-                if "correspondence" in archive
-                else None,
+                fixed_control_indices=archive.get("fixed_control_indices"),
+                **symmetry,
             )
 
     def close(self):
@@ -266,7 +266,7 @@ class CPGEO:
         """Preview or commit the stitched control mesh of a finite symmetry group.
 
         Args:
-            generators: Physical mirror or rotation matrices with shape (N, 4, 4).
+            generators: Physical mirror or rotation matrices with shape (N, 3, 4).
                 Build them with cpgeo.symmetry_mirror and cpgeo.symmetry_rotation.
             seed_size: Target physical spacing near the cut. A wide seam can gain
                 primary controls interpolated on the original control-mesh edges.
@@ -277,7 +277,7 @@ class CPGEO:
             max_normal_angle_degrees: Preferred adjacent normal angle, in [0, 180]; relaxed for a valid seam.
 
         Returns:
-            Control points, triangles, (primary, image, transform) rows, shared homogeneous
+            Control points, triangles, (primary, image, transform) rows, shared 3×4 affine
             matrices and the number of leading fixed controls. Each output control occurs
             exactly once as an image.
 

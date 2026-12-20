@@ -430,7 +430,7 @@ void reconstruct(const ReconstructionOptions &p_options = {});
 [[nodiscard]] SymmetricMesh symmetry_preview(const SymmetryGroup &p_options) const;
 ```
 
-**功能**　以读锁生成独立的候选网格。`p_options` 为输入的有限群和固定点选项。返回值 `SymmetricMesh` 包含固定前缀、对应三元组与齐次矩阵。
+**功能**　以读锁生成独立的候选网格。`p_options` 为输入的有限群和固定点选项。返回值 `SymmetricMesh` 包含固定前缀、对应三元组与 3 × 4 仿射矩阵。
 
 <a id="surface-symmetry-apply"></a>
 

@@ -57,6 +57,7 @@ def test_evaluation_and_snapshot(model):
         )
         numpy.testing.assert_allclose(weighted_second, second[query_index])
     snapshot = model.snapshot()
+    assert snapshot.generators.shape == snapshot.transforms.shape == (0, 3, 4)
     with CPGEO(
         snapshot.control_points, snapshot.triangles, snapshot.influence_count
     ) as restored:
@@ -120,15 +121,46 @@ def test_save_load_npz(model, tmp_path):
     assert not stream.closed
 
 
+def test_affine_symmetry_archive(model, tmp_path):
+    """Keep the generator and orbit matrices in identical affine layout through NPZ."""
+    generators = numpy.stack((mirror(1), rotation(4)))
+    result = model.symmetry(generators, seed_size=0.35, apply=True)
+    path = tmp_path / "affine.npz"
+    model.save(path)
+    with numpy.load(path, allow_pickle=False) as archive:
+        numpy.testing.assert_array_equal(archive["symmetry_generators"], generators)
+        numpy.testing.assert_array_equal(archive["transforms"], result.transforms)
+        assert archive["transforms"].shape == (8, 3, 4)
+    with CPGEO.load(path) as restored:
+        state = restored.snapshot()
+        numpy.testing.assert_array_equal(state.generators, generators)
+        numpy.testing.assert_array_equal(state.transforms, result.transforms)
+        numpy.testing.assert_array_equal(state.correspondence, result.relations)
+
+
+def test_reject_homogeneous_symmetry_matrices(model):
+    """Reject four-row matrices before handing buffers to the affine ABI."""
+    with pytest.raises(ValueError, match="generators"):
+        model.symmetry([numpy.eye(4)])
+    with pytest.raises(ValueError, match="transforms"):
+        CPGEO(
+            model.control_points,
+            model.triangles,
+            12,
+            restored_map=(numpy.empty((0, 3), dtype=int), [numpy.eye(4)]),
+        )
+
+
 def test_load_morphopt_archive(model):
     state = model.snapshot()
     stream = BytesIO()
     numpy.savez_compressed(
         stream,
         control_points=state.control_points,
-        cp_faces=state.triangles.astype("int64"),
+        cp_faces=state.triangles,
+        reference_nodes=state.reference_nodes,
         knot_influence_num=state.influence_count,
-        cap_indices=[0, 1],
+        fixed_control_indices=[0, 1],
     )
     stream.seek(0)
     with CPGEO.load(stream) as restored:
@@ -136,9 +168,7 @@ def test_load_morphopt_archive(model):
             restored.evaluate_reference(state.reference_nodes),
             model.evaluate_reference(state.reference_nodes),
         )
-    stream.seek(0)
-    with numpy.load(stream) as archive:
-        numpy.testing.assert_array_equal(archive["cap_indices"], [0, 1])
+        numpy.testing.assert_array_equal(restored.fixed_control_indices, [0, 1])
 
 
 def test_sampling_reconstruction_and_preview(model):
@@ -290,7 +320,7 @@ def test_rotated_orbit_fit_satisfies_reduced_normal_equations(model):
                 basis.value[:, None] * residual[query_rows],
             )
             primary_gradient = numpy.zeros_like(image_gradient)
-            rotations = state.transforms[actions, :3, :3]
+            rotations = state.transforms[actions, :, :3]
             numpy.add.at(
                 primary_gradient,
                 primary,
@@ -588,7 +618,7 @@ def test_cluster_connectivity_and_winding():
 
 
 def mirror(axis, offset=0.0):
-    matrix = numpy.eye(4)
+    matrix = numpy.eye(3, 4)
     matrix[axis, axis] = -1.0
     matrix[axis, 3] = 2 * offset
     return matrix
@@ -596,7 +626,7 @@ def mirror(axis, offset=0.0):
 
 def rotation(order):
     angle = 2 * numpy.pi / order
-    matrix = numpy.eye(4)
+    matrix = numpy.eye(3, 4)
     matrix[:2, :2] = [
         [numpy.cos(angle), -numpy.sin(angle)],
         [numpy.sin(angle), numpy.cos(angle)],
@@ -620,7 +650,7 @@ def test_mirror_copies_primary_controls_and_stitches_the_cut(model, axis, positi
     primary_faces = faces[(distance[faces] > 0.18 * 0.35).all(axis=1)]
     assert len(primary_faces)
     for transform in result.transforms:
-        delta, _ = tree.query(points @ transform[:3, :3].T + transform[:3, 3])
+        delta, _ = tree.query(points @ transform[:, :3].T + transform[:, 3])
         assert numpy.max(delta[primary_faces]) < 1e-10
     # Original and edge-interpolated primaries stay on the requested side.
     primary = result.relations[::2, 0]
@@ -635,7 +665,7 @@ def test_mirror_copies_primary_controls_and_stitches_the_cut(model, axis, positi
         ([mirror(1), rotation(4)], 8),
         ([mirror(1), mirror(2), rotation(3)], 12),
         ([mirror(0), mirror(0)], 2),
-        ([rotation(2), numpy.diag([1.0, -1.0, -1.0, 1.0])], 4),
+        ([rotation(2), numpy.eye(3, 4) * [1.0, -1.0, -1.0, 1.0]], 4),
     ],
 )
 def test_combined_symmetry_preview_commit_and_snapshot(model, generators, order):
@@ -655,8 +685,8 @@ def test_combined_symmetry_preview_commit_and_snapshot(model, generators, order)
     images = preview.relations.reshape(-1, order, 3)[:, :, 1]
     for action, transform in enumerate(preview.transforms):
         expected = (
-            original.control_points[source_indices[retained]] @ transform[:3, :3].T
-            + transform[:3, 3]
+            original.control_points[source_indices[retained]] @ transform[:, :3].T
+            + transform[:, 3]
         )
         numpy.testing.assert_allclose(
             preview.control_points[images[retained, action]], expected, atol=1e-10
@@ -722,7 +752,7 @@ def test_rotation_cut_removes_both_seam_rays_but_keeps_their_extensions():
     )
     shift = numpy.array([2.0, -3.0, 0.4])
     generator = rotation(3)
-    generator[:3, 3] = shift - generator[:3, :3] @ shift
+    generator[:, 3] = shift - generator[:, :3] @ shift
     with CPGEO(
         vertices + shift, triangulate_reference(vertices), influence_count=4
     ) as surface:
@@ -756,10 +786,8 @@ def test_translated_axis_and_mirror(model):
     frame = numpy.roll(numpy.eye(3), 1, axis=0)
     generators = []
     for local in (mirror(2), rotation(4)):
-        matrix = numpy.eye(4)
-        matrix[:3, :3] = frame @ local[:3, :3] @ frame.T
-        matrix[:3, 3] = center - matrix[:3, :3] @ center
-        generators.append(matrix)
+        linear = frame @ local[:, :3] @ frame.T
+        generators.append(numpy.column_stack((linear, center - linear @ center)))
     with CPGEO(
         model.control_points @ frame.T + center, model.triangles, influence_count=12
     ) as surface:
@@ -769,8 +797,8 @@ def test_translated_axis_and_mirror(model):
 
 def test_invalid_symmetry_preserves_surface(model):
     original = model.snapshot()
-    invalid = numpy.eye(4)
-    invalid[3, 3] = 0
+    invalid = numpy.eye(3, 4)
+    invalid[2, 2] = 0
     for generators in ([mirror(0, 10)], [invalid], [mirror(0), mirror(0, 1)]):
         with pytest.raises(ValueError):
             model.symmetry(generators, apply=True)
@@ -875,7 +903,7 @@ def test_combined_cylinder_preserves_primary_controls_and_seam_spacing():
     assert len(interior) > 10
     tree = cKDTree(result.control_points)
     for matrix in result.transforms:
-        errors, _ = tree.query(points @ matrix[:3, :3].T + matrix[:3, 3])
+        errors, _ = tree.query(points @ matrix[:, :3].T + matrix[:, 3])
         assert errors[interior].max() < 1e-9
     primary = result.relations[::24, 0]
     check_primary_sources(points, faces, result.control_points[primary])
@@ -905,26 +933,30 @@ def test_symmetry_generator_geometry_and_composition(model):
     reflection = symmetry_mirror([2.0, 2.0, 0.0], 0.5)
     on_plane = numpy.array([0.5 / numpy.sqrt(2.0), 0.5 / numpy.sqrt(2.0), 3.0])
     numpy.testing.assert_allclose(
-        reflection[:3, :3] @ on_plane + reflection[:3, 3], on_plane
+        reflection[:, :3] @ on_plane + reflection[:, 3], on_plane
     )
-    numpy.testing.assert_allclose(reflection @ reflection, numpy.eye(4), atol=1e-14)
-    numpy.testing.assert_allclose(numpy.linalg.det(reflection), -1.0)
+    numpy.testing.assert_allclose(numpy.linalg.det(reflection[:, :3]), -1.0)
     axis_point = numpy.array([1.2, -0.7, 0.5])
     direction = numpy.array([1.0, 2.0, 3.0])
     rotation_matrix = symmetry_rotation(direction, 5, point=axis_point)
     for point in (axis_point, axis_point + direction):
         numpy.testing.assert_allclose(
-            rotation_matrix[:3, :3] @ point + rotation_matrix[:3, 3], point
+            rotation_matrix[:, :3] @ point + rotation_matrix[:, 3], point
         )
     numpy.testing.assert_allclose(
-        numpy.linalg.matrix_power(rotation_matrix, 5), numpy.eye(4), atol=1e-14
+        numpy.linalg.det(rotation_matrix[:, :3]), 1.0, atol=1e-14
     )
-    numpy.testing.assert_allclose(numpy.linalg.det(rotation_matrix), 1.0, atol=1e-14)
+    for transform, order in ((reflection, 2), (rotation_matrix, 5)):
+        points = numpy.vstack((numpy.zeros(3), numpy.eye(3)))
+        images = points
+        for _ in range(order):
+            images = images @ transform[:, :3].T + transform[:, 3]
+        numpy.testing.assert_allclose(images, points, atol=1e-14)
     for axis_index, axis_name in enumerate(("x", "y", "z")):
         generator = symmetry_rotation(axis_name, 4)
         start = numpy.eye(3)[(axis_index + 1) % 3]
         expected = numpy.eye(3)[(axis_index + 2) % 3]
-        numpy.testing.assert_allclose(generator[:3, :3] @ start, expected, atol=1e-15)
+        numpy.testing.assert_allclose(generator[:, :3] @ start, expected, atol=1e-15)
     numpy.testing.assert_allclose(symmetry_rotation("z", 4), rotation(4))
     result = model.symmetry(
         [symmetry_mirror("xz"), symmetry_rotation("z", 4)], seed_size=0.35
