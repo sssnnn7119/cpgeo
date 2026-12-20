@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cpgeo"
-version = "2.1.6"
+version = "2.1.7"
 description = "A library for control points-based surface."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -41,7 +41,9 @@ skip = ["*-musllinux*", "*-win32", "cp310-win_arm64", "*-manylinux_i686"]
 before-build = "python -m pip install ninja"
 environment = { CMAKE_GENERATOR = "Ninja", CMAKE_BUILD_PARALLEL_LEVEL = "4" }
 test-extras = ["test"]
+test-requires = ["cmake>=3.20", "ninja"]
 test-command = [
+    'python -I "{project}/tests/packaging/check_cpp.py"',
     "python {project}/tests/packaging/check_install.py",
     "python -m pytest {project}/tests/python -q",
 ]

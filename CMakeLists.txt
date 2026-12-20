@@ -58,7 +58,10 @@ if(CPGEO_BUILD_CAPI)
         target_compile_options(cpgeo_cpp INTERFACE /utf-8 /EHsc)
     endif()
 
-    install(TARGETS cpgeo_capi cpgeo_cpp EXPORT cpgeoTargets)
+    install(TARGETS cpgeo_capi cpgeo_cpp EXPORT cpgeoTargets
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     install(FILES include/cpgeo.h include/cpgeo.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(DIRECTORY include/cpgeo DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" FILES_MATCHING PATTERN "*.hpp")
     install(EXPORT cpgeoTargets FILE cpgeoConfig.cmake NAMESPACE CPGEO::
