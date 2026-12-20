@@ -60,6 +60,7 @@ class CMakeBuild(build_ext):
         library_path.parent.mkdir(parents=True, exist_ok=True)
         configuration = "Debug" if self.debug else "Release"
         arguments = [
+            "-DBUILD_TESTING=OFF",
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={library_path.parent}",
             f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={library_path.parent}",
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_{configuration.upper()}={library_path.parent}",
@@ -108,7 +109,7 @@ class CMakeBuild(build_ext):
             "--config",
             configuration,
             "--target",
-            "cpgeo",
+            "cpgeo_capi",
         ]
         if "CMAKE_BUILD_PARALLEL_LEVEL" not in os.environ:
             build_command.extend(

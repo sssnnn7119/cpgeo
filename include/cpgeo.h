@@ -24,7 +24,7 @@ extern "C"
 {
 #endif
 
-/* C99 surface ABI, revision 1. All counts are element counts. Arrays are
+/* C99 surface ABI. All counts are element counts. Arrays are
  * contiguous, row-major, zero-based, and borrowed only during a call unless
  * identified as library-owned results. A null array is valid at count zero.
  * No C++ exceptions escape. On failure, the surface retains its entry state,
@@ -48,7 +48,7 @@ extern "C"
     CPGEO_API uint32_t cpgeo_abi_version(void);
 
     typedef struct cpgeo_surface cpgeo_surface;
-    /* ABI revision 1 uses 32-bit enum storage for status returns. */
+    /* The ABI uses 32-bit enum storage for status returns. */
     typedef enum cpgeo_status
     {
         CPGEO_OK = 0,

@@ -1,10 +1,11 @@
-cmake_minimum_required(VERSION 3.16)
-project(cpgeo LANGUAGES CXX)
-
-include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
+cmake_minimum_required(VERSION 3.20)
+project(cpgeo LANGUAGES C CXX)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(CPGEO_ENABLE_OPENMP "Enable OpenMP acceleration when available" ON)
+option(CPGEO_BUILD_CAPI "Build the public C99 shared library" ON)
+
 if(NOT DEFINED CMAKE_LIBRARY_OUTPUT_DIRECTORY)
     set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
 endif()
@@ -16,35 +17,44 @@ if(NOT DEFINED CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
 endif()
 
 find_package(Threads REQUIRED)
+file(GLOB_RECURSE kernel_sources CONFIGURE_DEPENDS "src/kernel/*.cpp")
+add_library(cpgeo_kernel STATIC ${kernel_sources})
+target_compile_features(cpgeo_kernel PUBLIC cxx_std_20)
+target_include_directories(cpgeo_kernel PUBLIC src/include)
+target_link_libraries(cpgeo_kernel PUBLIC Threads::Threads)
+set_target_properties(cpgeo_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 if(CPGEO_ENABLE_OPENMP)
     find_package(OpenMP QUIET COMPONENTS CXX)
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(cpgeo_kernel PRIVATE OpenMP::OpenMP_CXX)
+    endif()
 endif()
-file(GLOB_RECURSE kernel_sources CONFIGURE_DEPENDS "src/kernel/*.cpp")
-add_library(cpgeo SHARED src/cpgeo.cpp ${kernel_sources})
-add_library(CPGEO::cpgeo ALIAS cpgeo)
-target_compile_features(cpgeo PRIVATE cxx_std_20)
-target_compile_definitions(cpgeo PRIVATE CPGEO_BUILDING_LIBRARY)
-target_include_directories(cpgeo PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
-                                        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-                                 PRIVATE src/include)
-target_link_libraries(cpgeo PRIVATE Threads::Threads)
-if(CPGEO_ENABLE_OPENMP AND OpenMP_CXX_FOUND)
-    target_link_libraries(cpgeo PRIVATE OpenMP::OpenMP_CXX)
-endif()
-set_target_properties(cpgeo PROPERTIES CXX_EXTENSIONS OFF CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN YES)
 if(MSVC)
-    target_compile_options(cpgeo PRIVATE /utf-8 /EHsc)
+    target_compile_options(cpgeo_kernel PUBLIC /utf-8 /EHsc)
 endif()
-install(TARGETS cpgeo EXPORT cpgeoTargets
-    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
-    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES include/cpgeo.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(EXPORT cpgeoTargets NAMESPACE CPGEO:: DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cpgeo")
-configure_package_config_file(cmake/cpgeoConfig.cmake.in "${PROJECT_BINARY_DIR}/cpgeoConfig.cmake"
-    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cpgeo")
-install(FILES "${PROJECT_BINARY_DIR}/cpgeoConfig.cmake" DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cpgeo")
-if(WIN32)
-    set_target_properties(cpgeo PROPERTIES PREFIX "")
+
+if(CPGEO_BUILD_CAPI)
+    include(GNUInstallDirs)
+    add_library(cpgeo_capi SHARED src/cpgeo.cpp)
+    add_library(CPGEO::capi ALIAS cpgeo_capi)
+    target_link_libraries(cpgeo_capi PRIVATE cpgeo_kernel)
+    target_compile_definitions(cpgeo_capi PRIVATE CPGEO_BUILDING_LIBRARY)
+    target_include_directories(cpgeo_capi PUBLIC
+        "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+    set_target_properties(cpgeo_capi PROPERTIES OUTPUT_NAME cpgeo EXPORT_NAME capi
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+    if(WIN32)
+        set_target_properties(cpgeo_capi PROPERTIES PREFIX "")
+    endif()
+    install(TARGETS cpgeo_capi EXPORT cpgeoTargets)
+    install(FILES include/cpgeo.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(EXPORT cpgeoTargets FILE cpgeoConfig.cmake NAMESPACE CPGEO::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cpgeo")
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
 endif()

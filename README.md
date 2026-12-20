@@ -103,9 +103,9 @@ The Python acceptance suite uses pytest and SciPy for independent numerical chec
 To run the C99, C++ and Python suites, use
 
 ```bash
-cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
-cmake --build build/acceptance --parallel
-ctest --test-dir build/acceptance --output-on-failure
+cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/tests --parallel
+ctest --test-dir build/tests --output-on-failure
 python -m pip install -e ".[test,step]"
 python -m pytest -q tests/python
 ```
@@ -130,10 +130,17 @@ python -m twine check dist/*
 
 [Build and PyPI publication guide (Chinese)](docs/releasing.md) covers local
 builds, the platform matrix, TestPyPI, publisher configuration, and version tags.
-For a standalone native library and C header installation:
+
+C++ projects can use `add_subdirectory` and link `cpgeo_kernel` directly.
+Set `CPGEO_BUILD_CAPI=OFF` to skip the shared library and `BUILD_TESTING=OFF`
+to skip the test executables. The `cpgeo_capi` target builds the shared library
+used by Python and the C SDK. Installed CMake clients use
+`find_package(cpgeo CONFIG REQUIRED)` and link `CPGEO::capi`.
+
+To install the shared library and public C header, run
 
 ```bash
-cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/native --config Release --parallel
 cmake --install build/native --config Release --prefix ./build/install
 ```
@@ -145,7 +152,7 @@ cmake --install build/native --config Release --prefix ./build/install
 | [`setup.py`](setup.py) | CMake-backed setuptools build and Python-independent platform wheel tags |
 | [`pyproject.toml`](pyproject.toml) | Package metadata, build dependencies, extras, and cibuildwheel configuration |
 | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Native tests, six platform wheels, and PyPI/TestPyPI publication |
-| [`CMakeLists.txt`](CMakeLists.txt) | Shared-library target and standalone C SDK installation |
+| [`CMakeLists.txt`](CMakeLists.txt) | Static C++ kernel, optional C API and C SDK installation |
 | [`include/cpgeo.h`](include/cpgeo.h) | Public C99 interface, surface handles, options, and result types |
 | [`src/cpgeo.cpp`](src/cpgeo.cpp) | C99 adapter for the public header |
 | [`src/include/`](src/include/) | Internal C++ declarations for construction, mapping, reconstruction, and symmetry |

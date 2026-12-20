@@ -5,20 +5,20 @@
 在仓库根目录运行以下命令，通过 CMake 和 CTest 编译和执行 C/C++ 验收用例。
 
 ```sh
-cmake -S tests -B build/acceptance -DCMAKE_BUILD_TYPE=Release
-cmake --build build/acceptance --parallel
-ctest --test-dir build/acceptance -L baseline --output-on-failure
-ctest --test-dir build/acceptance --output-on-failure
+cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/tests --parallel
+ctest --test-dir build/tests -L baseline --output-on-failure
+ctest --test-dir build/tests --output-on-failure
 ```
 
-普通构建编译并链接每组测试。CTest 直接启动对应的可执行文件，断言失败会打印文件、行号和表达式。全部组通过即满足本阶段标准。单独运行一组可用 `ctest --test-dir build/acceptance -R '^sampling$' --output-on-failure`。多配置生成器使用 `--config Release` 构建，使用 `-C Release` 运行 CTest。
+普通构建编译并链接每组测试。CTest 直接启动对应的可执行文件，断言失败会打印文件、行号和表达式。全部组通过即满足本阶段标准。单独运行一组可用 `ctest --test-dir build/tests -R '^sampling$' --output-on-failure`。多配置生成器使用 `--config Release` 构建，使用 `-C Release` 运行 CTest。
 
 在 VS Code 中单步调试时，使用 Debug 配置构建，在测试源码或内核实现中设置断点，然后在 Testing 面板中点击对应测试旁的“调试测试”。
 
 | 测试组 | 验收条件 |
 | --- | --- |
-| `types`、`c99_defaults`、`mesh_fixture` | 空数据与非空数据的计数正确。C99 默认值和状态码符合 ABI。两种密度的收腰网格经径向投影后均为覆盖一次的闭合单位球。这三组与 `runtime`、`half_edge_mesh` 组成 `baseline`。 |
-| `runtime` | C 与 C++ 接口跨线程共享上限，配置值 0 产生正数预算，指定值 1 和 4 分别用于对应调用。 |
+| `types`、`c99_defaults`、`mesh_fixture` | 空数据与非空数据的计数正确。C99 默认值、状态码和线程上限的读写符合 ABI。两种密度的收腰网格经径向投影后均为覆盖一次的闭合单位球。这三组与 `runtime`、`half_edge_mesh` 组成 `baseline`。 |
+| `runtime` | C++ 内核跨线程共享上限，配置值 0 产生正数预算，指定值 1 和 4 分别用于对应调用。 |
 | `half_edge_mesh` | 验证闭合一环、边界一环、孤立顶点、双边界环的方向、局部翻边后的面绕序及对偶半边。退化面、绕序冲突、非流形边和分离顶点扇触发参数异常。 |
 | `cg` | 对已知解的正定方程验证解向量；一步迭代上限和零曲率分别返回对应停止原因及最后的有限解。 |
 | `triangulation`、`projection` | 平面四边形选取 Delaunay 对角线，近共圆纬度环在十二种插入顺序下得到闭合有向球面网格。球面三角剖分及翻边保持闭合定向，开孔得到对应边界环。投影通过已知坐标、往返、一阶和二阶解析值、北极及空批次检查。 |

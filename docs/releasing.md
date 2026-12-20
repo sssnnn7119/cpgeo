@@ -6,10 +6,9 @@
 cpgeo/
 ├── pyproject.toml              # 包信息、依赖、平台构建与测试配置
 ├── setup.py                    # setuptools 与 CMake 的连接
-├── CMakeLists.txt              # C++ 动态库与 C SDK 安装
+├── CMakeLists.txt              # 静态 C++ 内核、可选 C 接口与 C SDK 安装
 ├── MANIFEST.in                 # 源码发行包内容
 ├── .github/workflows/release.yml
-├── cmake/                      # C SDK 安装包配置模板
 ├── include/cpgeo.h             # 公共 C99 接口
 ├── tools/generate_bindings.py  # C99 头文件到 ctypes 绑定的生成入口
 ├── src/
@@ -218,9 +217,11 @@ twine 的用户名为 `__token__`，密码为对应 PyPI 项目的 API token。�
 ## C SDK 安装
 
 ```bash
-cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/native --config Release --parallel
 cmake --install build/native --config Release --prefix ./build/install
 ```
 
-安装目录包含公共 `include/cpgeo.h`、动态库、Windows 导入库和 CMake 包配置。CMake 调用方通过 `find_package(cpgeo CONFIG REQUIRED)` 和目标 `CPGEO::cpgeo` 使用该 SDK。
+C++ 项目可以通过 `add_subdirectory` 引入源码并链接静态内核 `cpgeo_kernel`。仅使用内核时可设置 `CPGEO_BUILD_CAPI=OFF`。Python 包和 C SDK 使用默认启用的 `cpgeo_capi` 动态库。
+
+安装目录包含公共 `include/cpgeo.h`、动态库、Windows 导入库和 CMake 包配置。CMake 调用方通过 `find_package(cpgeo CONFIG REQUIRED)` 和目标 `CPGEO::capi` 使用该 SDK。
