@@ -16,8 +16,6 @@ import sys
 import time
 from pathlib import Path
 
-import numpy
-
 
 def benchmark_case(case_name, case, output_directory, repeat_count):
     """Measure symmetry independently of archive loading and save its owned outputs.
@@ -35,23 +33,14 @@ def benchmark_case(case_name, case, output_directory, repeat_count):
 
     result = None
     durations = []
-    with numpy.load(case.path) as archive:
-        for repeat_index in range(repeat_count):
-            with CPGEO.load(case.path) as surface:
-                options = case.options(archive)
-                started = time.perf_counter()
-                result = surface.symmetry(apply=True, **options)
-                durations.append(time.perf_counter() - started)
-                if repeat_index + 1 == repeat_count:
-                    numpy.savez_compressed(
-                        output_directory / f"{case_name}.npz",
-                        control_points=result.control_points,
-                        triangles=result.triangles,
-                        relations=result.relations,
-                        transforms=result.transforms,
-                        fixed_count=result.fixed_count,
-                        reference_nodes=surface.reference_nodes,
-                    )
+    for repeat_index in range(repeat_count):
+        with CPGEO.load(case.path) as surface:
+            options = case.options(surface.fixed_control_indices)
+            started = time.perf_counter()
+            result = surface.symmetry(apply=True, **options)
+            durations.append(time.perf_counter() - started)
+            if repeat_index + 1 == repeat_count:
+                surface.save(output_directory / f"{case_name}.cpgeo")
     if result is None:
         raise ValueError("repeat_count must be at least one")
     return {

@@ -6,8 +6,6 @@ from tempfile import TemporaryDirectory
 from threading import RLock
 from typing import BinaryIO
 
-import numpy
-
 from . import _native
 from ._native import BasisValue, SurfaceSnapshot
 
@@ -75,79 +73,25 @@ class CPGEO:
         return path
 
     def save(self, file: str | PathLike[str] | BinaryIO) -> None:
-        """Save the mesh, construction constraints and current symmetry orbits in an NPZ archive.
-
-        The archive stores symmetry_generators and transforms as arrays of 3×4
-        affine matrices in the same order as the snapshot.
-
-        Args:
-            file: Destination path or writable binary stream. Paths receive the
-                NumPy `.npz` suffix if needed. Caller-owned streams stay open.
-        """
-        state = self.snapshot()
-        fields = {
-            "control_points": state.control_points,
-            "cp_faces": state.triangles,
-            "reference_nodes": state.reference_nodes,
-            "knot_influence_num": state.influence_count,
-        }
-        if len(state.fixed_control_indices):
-            fields["fixed_control_indices"] = state.fixed_control_indices
-        if len(state.generators):
-            fields.update(
-                symmetry_generators=state.generators,
-                symmetry_spacing=state.symmetry_spacing,
-                primary_direction=state.primary_direction,
-                min_triangle_angle_degrees=state.min_triangle_angle_degrees,
-                max_normal_angle_degrees=state.max_normal_angle_degrees,
-                correspondence=state.correspondence,
-                transforms=state.transforms,
-            )
-        if isinstance(file, (str, PathLike)):
-            path = Path(file)
-            if not path.name.endswith(".npz"):
-                path = path.with_name(path.name + ".npz")
-            with TemporaryDirectory(dir=path.parent) as directory:
-                archive = Path(directory) / path.name
-                numpy.savez_compressed(archive, **fields)
-                archive.replace(path)
-        else:
-            numpy.savez_compressed(file, **fields)
+        """Save a .cpgeo model to a path or an open binary stream."""
+        with self._lock:
+            if isinstance(file, (str, PathLike)):
+                _native.surface_save(self._handle, file)
+                return
+            data = _native.surface_serialize(self._handle)
+        if file.write(data) != len(data):
+            raise OSError("Incomplete CPGEO stream write")
 
     @classmethod
     def load(cls, file: str | PathLike[str] | BinaryIO) -> "CPGEO":
-        """Build a surface from a CPGEO or MorphOpt NPZ archive.
-
-        Args:
-            file: Archive path or readable, seekable binary stream.
-
-        Returns:
-            An independent surface with its native reference parameterization
-            and support index initialized from the archived mesh.
-        """
-        with numpy.load(file, allow_pickle=False) as archive:
-            symmetry = {}
-            if "symmetry_generators" in archive:
-                symmetry = {
-                    "generators": archive["symmetry_generators"],
-                    "seed_size": archive["symmetry_spacing"].item(),
-                    "primary_direction": archive["primary_direction"],
-                    "min_triangle_angle_degrees": archive[
-                        "min_triangle_angle_degrees"
-                    ].item(),
-                    "max_normal_angle_degrees": archive[
-                        "max_normal_angle_degrees"
-                    ].item(),
-                    "restored_map": (archive["correspondence"], archive["transforms"]),
-                }
-            return cls(
-                archive["control_points"],
-                archive["cp_faces"],
-                archive["knot_influence_num"].item(),
-                reference_nodes=archive.get("reference_nodes"),
-                fixed_control_indices=archive.get("fixed_control_indices"),
-                **symmetry,
-            )
+        """Restore a binary .cpgeo model via the native reader."""
+        surface = cls.__new__(cls)
+        surface._lock = RLock()
+        if isinstance(file, (str, PathLike)):
+            surface._handle = _native.surface_load(file)
+        else:
+            surface._handle = _native.surface_deserialize(file.read())
+        return surface
 
     def close(self):
         """Release the native model. Independent results keep their arrays."""
@@ -297,6 +241,7 @@ class CPGEO:
             )
 
     def fit_spline_patches(self, tolerance=0.01, *, max_spans=64, target_nodes=64):
+        """Return independent bicubic patches and sampled fitting errors."""
         from .bspline import BSplinePatches
 
         with self._lock:
@@ -304,3 +249,28 @@ class CPGEO:
                 self._handle, tolerance, max_spans=max_spans, target_nodes=target_nodes
             )
         return BSplinePatches(fit)
+
+    def export_step(
+        self,
+        path: str | PathLike[str],
+        tolerance: float = 0.01,
+        *,
+        max_spans: int = 64,
+        target_nodes: int = 64,
+    ) -> None:
+        """Fit bicubic patches and write a STEP solid in millimetres.
+
+        Args:
+            path: Destination STEP file in an existing directory.
+            tolerance: Maximum sampled position error in model units.
+            max_spans: Span limit per patch axis.
+            target_nodes: Desired reference nodes per initial patch.
+        """
+        with self._lock:
+            _native.surface_export_step(
+                self._handle,
+                path,
+                tolerance,
+                max_spans=max_spans,
+                target_nodes=target_nodes,
+            )

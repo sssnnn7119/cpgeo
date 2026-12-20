@@ -38,8 +38,10 @@ namespace
 }
 
 /// Check independent ownership, chart data, geometric operations and failed calls.
+/// @param[in] p_argc Argument count including the executable.
+/// @param[in] p_argv Optional model and STEP output paths for the Python consumer.
 /// @return Zero when all checks pass.
-int main()
+int main(int p_argc, char **p_argv)
 {
     using namespace cpgeo::api;
     static_assert(!std::is_copy_constructible_v<CPGEO> && std::is_nothrow_move_constructible_v<CPGEO>);
@@ -122,12 +124,32 @@ int main()
     surface.symmetry_apply(group);
     CPGEO restored(surface.snapshot());
     require(restored.fixed_control_indices().size() == 2);
+    const auto encoded = surface.save();
+    const auto decoded = CPGEO::load(encoded);
+    require(decoded.fixed_control_indices() == restored.fixed_control_indices());
+    require(decoded.evaluate_uv(uv).m_positions == surface.evaluate_uv(uv).m_positions);
+    expect_invalid([] { (void)CPGEO::load(std::span<const std::uint8_t>{}); });
+    if (p_argc >= 2)
+    {
+        surface.save(p_argv[1]);
+        const auto loaded = CPGEO::load(p_argv[1]);
+        require(loaded.snapshot()->m_symmetry.m_transform_count == 2);
+        require(loaded.fixed_control_indices() == restored.fixed_control_indices());
+    }
 
     CPGEO sampled({vertices, triangles}, {3}, vertices);
     const auto mesh = sampled.sample_mesh({0.5, 2});
     const auto seeds = sampled.sample_reference_mesh({0.5, 2});
     require(mesh->m_vertex_count == seeds->m_vertex_count);
     sampled.reconstruct({{0.5, 2}, false, 0.1});
-    require(sampled.fit_spline_patches({0.2, 16, 16})->m_patch_count > 0);
+    constexpr FitOptions options{0.2, 16, 16};
+    const auto patches = sampled.fit_spline_patches(options);
+    require(patches->m_patch_count > 0);
+    expect_invalid([&] { patches.write_step(""); });
+    expect_invalid([&] { sampled.export_step(""); });
+    if (p_argc >= 3)
+        patches.write_step(p_argv[2]);
+    if (p_argc >= 4)
+        sampled.export_step(p_argv[3], options);
     set_max_threads(0);
 }

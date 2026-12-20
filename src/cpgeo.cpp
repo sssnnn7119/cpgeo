@@ -1,13 +1,22 @@
 #include <cpgeo.h>
 #include "runtime.h"
+#include "detail/spline_exporter.h"
 #include "utils/surface_functions.h"
 #include "utils/triangulation.h"
 #include "utils/symmetry_generators.h"
 #include "cpgeo/cpgeo.h"
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
 
 uint32_t cpgeo_abi_version(void)
 {
@@ -58,10 +67,16 @@ namespace
         std::string m_document;
     };
 
+    struct OwnedBuffer : cpgeo_buffer
+    {
+        std::vector<std::uint8_t> m_bytes;
+    };
+
     /// Translates a complete adapter operation into a public status.
+    /// @tparam SystemError Status for system failures specific to file operations.
     /// @param[in] p_operation Validates input, performs the call and commits its output.
     /// @return C status corresponding to the operation's result.
-    template <class Function>
+    template <cpgeo_status SystemError = CPGEO_INTERNAL_ERROR, class Function>
     cpgeo_status guarded(const Function &p_operation) noexcept
     {
         try
@@ -81,9 +96,17 @@ namespace
         {
             return CPGEO_NUMERICAL_FAILURE;
         }
+        catch (const cpgeo::detail::GmshUnavailable &)
+        {
+            return CPGEO_BACKEND_UNAVAILABLE;
+        }
         catch (const std::bad_alloc &)
         {
             return CPGEO_OUT_OF_MEMORY;
+        }
+        catch (const std::system_error &)
+        {
+            return SystemError;
         }
         catch (...)
         {
@@ -98,6 +121,18 @@ namespace
     {
         if (!p_address)
             throw std::invalid_argument("Required pointer is NULL");
+    }
+
+    /// Converts a UTF-8 C path to the platform's filesystem encoding.
+    /// @param[in] p_path Null-terminated path borrowed from the caller.
+    /// @return Native file path.
+    std::filesystem::path native_path(const char *p_path)
+    {
+        require(p_path);
+        const std::string_view bytes(p_path);
+        if (bytes.empty())
+            throw std::invalid_argument("Empty file path");
+        return std::filesystem::path(std::u8string(bytes.begin(), bytes.end()));
     }
 
     /// Copies a flat buffer into independent array objects for the kernel.
@@ -261,6 +296,55 @@ cpgeo_status cpgeo_surface_create_with_reference(const cpgeo_mesh *p_control_mes
         }
         auto nodes = read_rows<3>(p_reference_nodes, p_reference_nodes ? controls.m_vertices.size() : 0);
         *p_out_surface = new cpgeo_surface{cpgeo::CPGEO(std::move(controls), settings, std::move(restored), std::move(nodes))}; });
+}
+
+cpgeo_status cpgeo_surface_save(const cpgeo_surface *p_surface, const char *p_path)
+{
+    return guarded<CPGEO_IO_ERROR>([&] {
+        require(p_surface);
+        p_surface->m_model.save(native_path(p_path));
+    });
+}
+
+cpgeo_status cpgeo_surface_load(const char *p_path, cpgeo_surface **p_out_surface)
+{
+    return guarded<CPGEO_IO_ERROR>([&] {
+        require(p_out_surface);
+        *p_out_surface = nullptr;
+        *p_out_surface = new cpgeo_surface{cpgeo::CPGEO::load(native_path(p_path))};
+    });
+}
+
+cpgeo_status cpgeo_surface_serialize(const cpgeo_surface *p_surface, const cpgeo_buffer **p_out_buffer)
+{
+    return guarded([&] {
+        require(p_out_buffer);
+        *p_out_buffer = nullptr;
+        require(p_surface);
+        auto result = std::make_unique<OwnedBuffer>();
+        result->m_bytes = p_surface->m_model.save();
+        result->m_size = result->m_bytes.size();
+        result->m_data = result->m_bytes.data();
+        *p_out_buffer = result.release();
+    });
+}
+
+cpgeo_status cpgeo_surface_deserialize(const void *p_data, size_t p_size, cpgeo_surface **p_out_surface)
+{
+    return guarded([&] {
+        require(p_out_surface);
+        *p_out_surface = nullptr;
+        require(p_data);
+        if (!p_size || p_size > std::vector<std::uint8_t>().max_size())
+            throw std::invalid_argument("Invalid model buffer size");
+        const std::span bytes(static_cast<const std::uint8_t *>(p_data), p_size);
+        *p_out_surface = new cpgeo_surface{cpgeo::CPGEO::load(bytes)};
+    });
+}
+
+void cpgeo_buffer_destroy(const cpgeo_buffer *p_buffer)
+{
+    delete static_cast<const OwnedBuffer *>(p_buffer);
 }
 
 void cpgeo_surface_destroy(cpgeo_surface *p_surface)
@@ -461,6 +545,14 @@ void cpgeo_spline_fit_destroy(const cpgeo_spline_fit *p_fit)
 
 namespace
 {
+    /// Use the same fitting parameters for independent fits and direct STEP export.
+    cpgeo::FitOptions fit_options(const cpgeo_fit_options *p_options)
+    {
+        constexpr cpgeo_fit_options defaults = CPGEO_FIT_OPTIONS_INIT;
+        const auto &options = p_options ? *p_options : defaults;
+        return {options.m_tolerance, options.m_max_spans, options.m_target_nodes};
+    }
+
     /// Copies a kernel vector to an independently owned ABI result array.
     template <class ElementType>
     std::unique_ptr<ElementType[]> copy_array(const std::vector<ElementType> &p_values)
@@ -617,18 +709,15 @@ cpgeo_status cpgeo_surface_symmetry_apply(cpgeo_surface *p_surface, const cpgeo_
         p_surface->m_model.symmetry_apply(symmetry_group_options(*p_group));
     });
 }
+
 cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface, const cpgeo_fit_options *p_options,
                                               const cpgeo_spline_fit **p_out_fit)
 {
-    return guarded([&]
-                   {
+    return guarded([&] {
         require(p_out_fit);
         *p_out_fit = nullptr;
         require(p_surface);
-        const cpgeo_fit_options defaults = CPGEO_FIT_OPTIONS_INIT;
-        const auto &fit_options = p_options ? *p_options : defaults;
-        const auto fit = p_surface->m_model.fit_spline_patches(
-            {fit_options.m_tolerance, fit_options.m_max_spans, fit_options.m_target_nodes});
+        const auto fit = p_surface->m_model.fit_spline_patches(fit_options(p_options));
         std::unique_ptr<cpgeo_spline_fit, decltype(&cpgeo_spline_fit_destroy)> result(new cpgeo_spline_fit{},
                                                                                       cpgeo_spline_fit_destroy);
         auto patches = new cpgeo_spline_patch[fit.m_patches.size()]{};
@@ -662,8 +751,45 @@ cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface *p_surface, co
             output_patch.m_source_node_count = source_patch.m_source_node_count;
             std::copy_n(source_patch.m_bounds.begin(), 4, output_patch.m_bounds);
         }
-        *p_out_fit = result.release(); });
+        *p_out_fit = result.release();
+    });
 }
+
+cpgeo_status cpgeo_surface_export_step(const cpgeo_surface *p_surface, const char *p_path,
+                                        const cpgeo_fit_options *p_options)
+{
+    return guarded<CPGEO_IO_ERROR>([&] {
+        require(p_surface);
+        p_surface->m_model.export_step(native_path(p_path), fit_options(p_options));
+    });
+}
+
+cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit *p_fit, const char *p_path)
+{
+    return guarded<CPGEO_IO_ERROR>([&] {
+        require(p_fit);
+        const auto path = native_path(p_path);
+        std::vector<cpgeo::SplinePatch> patches;
+        if (!p_fit->m_patch_count || p_fit->m_patch_count > patches.max_size())
+            throw std::invalid_argument("Invalid spline patch count");
+        require(p_fit->m_patches);
+        patches.reserve(p_fit->m_patch_count);
+        for (const auto &source : std::span(p_fit->m_patches, p_fit->m_patch_count))
+        {
+            const auto u_count = source.m_u_break_count;
+            const auto v_count = source.m_v_break_count;
+            if (u_count < 2 || u_count > 129 || v_count < 2 || v_count > 129)
+                throw std::invalid_argument("Invalid bicubic break count");
+            require(source.m_u_breaks);
+            require(source.m_v_breaks);
+            patches.push_back({{source.m_u_breaks, source.m_u_breaks + u_count},
+                               {source.m_v_breaks, source.m_v_breaks + v_count},
+                               read_rows<3>(source.m_poles, (u_count + 2) * (v_count + 2))});
+        }
+        cpgeo::detail::SplineExporter::write_step(patches, path);
+    });
+}
+
 cpgeo_status cpgeo_triangulate_reference(const double *p_nodes, size_t p_node_count, const cpgeo_mesh **p_out_mesh)
 {
     return guarded([&]

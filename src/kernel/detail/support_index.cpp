@@ -106,6 +106,13 @@ namespace cpgeo::detail
 
     std::vector<Index> SupportIndex::candidates(const Point3 &p_point) const
     {
+        std::vector<Index> result;
+        candidates(p_point, result);
+        return result;
+    }
+
+    void SupportIndex::candidates(const Point3 &p_point, std::vector<Index> &p_result) const
+    {
         const auto &tree = *m_impl;
         Point3 center{};
         double half = root_half_width;
@@ -117,7 +124,7 @@ namespace cpgeo::detail
             center = child_center(center, half, child);
         }
         const auto &cell = tree.m_cells[slot];
-        std::vector<Index> result(cell.m_end - cell.m_begin);
+        p_result.resize(cell.m_end - cell.m_begin);
         std::size_t count = 0;
         for (auto leaf_entry = cell.m_begin; leaf_entry < cell.m_end; ++leaf_entry) {
             const Index control_index = tree.m_leaf_indices[leaf_entry];
@@ -131,10 +138,9 @@ namespace cpgeo::detail
             if (std::abs(squared - squared_radius) <=
                 std::max(squared_radius * rounding_margin, 4 * std::numeric_limits<double>::denorm_min()))
                 active = std::hypot(x_distance, y_distance, z_distance) < tree.m_radii[control_index];
-            result[count] = control_index;
+            p_result[count] = control_index;
             count += active;
         }
-        result.resize(count);
-        return result;
+        p_result.resize(count);
     }
 } // namespace cpgeo::detail

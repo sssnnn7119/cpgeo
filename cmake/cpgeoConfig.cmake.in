@@ -1,0 +1,18 @@
+# auditwheel can remove paths outside the CPGEO wheel. Resolve the Gmsh
+# dependency in the consumer's installation and keep it in the ELF link
+# so the executable's RUNPATH also applies to Gmsh.
+if(TARGET CPGEO::capi)
+    return()
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/cpgeoTargets.cmake")
+foreach(_cpgeo_relative IN ITEMS @gmsh_relative_dirs@)
+    get_filename_component(_cpgeo_gmsh
+        "${CMAKE_CURRENT_LIST_DIR}/../../${_cpgeo_relative}/libgmsh.so.4.15" ABSOLUTE)
+    if(EXISTS "${_cpgeo_gmsh}")
+        target_link_libraries(CPGEO::capi INTERFACE
+            "-Wl,--push-state,--no-as-needed" "${_cpgeo_gmsh}" "-Wl,--pop-state")
+        break()
+    endif()
+endforeach()
+unset(_cpgeo_gmsh)
+unset(_cpgeo_relative)

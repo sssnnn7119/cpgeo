@@ -54,6 +54,28 @@ python tools/generate_bindings.py --check
 
 源码目录中的本地动态库仅供开发。wheel 中的 CPGEO 动态库由本次构建生成，源码包以源码和构建配置交付。
 
+<a id="gmsh"></a>
+
+## Gmsh 构建与运行
+
+`pyproject.toml` 在构建依赖和运行依赖中采用相同的平台条件与版本。[Gmsh 4.15.2 的发行文件](https://pypi.org/project/gmsh/4.15.2/#files)覆盖本项目的 Linux x86-64、Windows x86-64 和 macOS Apple Silicon 目标。安装过程由 pip 分别解析 Python 构建环境与用户环境的 Gmsh 包。wheel 修复工具将 Gmsh 列为外部依赖，CPGEO 与 Python 的 `gmsh` 模块共享同一个动态库。Gmsh 的分发条款见[官方许可证](https://gmsh.info/LICENSE.txt)。
+
+`setup.py` 将当前解释器路径传入 `Python3_EXECUTABLE`。CMake 通过 Python 包元数据定位 `include/gmshc.h` 与平台动态库，在 Windows 上同时定位导入库。单独运行 CMake 时可用 `-DPython3_EXECUTABLE=/path/to/python` 选择装有 Gmsh 的环境。Linux 上的 Gmsh 还依赖 GLU 和 X11 运行库，Ubuntu 可执行以下命令。
+
+```sh
+sudo apt-get install libglu1-mesa libxrender1 libxcursor1 libxext6 libxft2 libxinerama1
+```
+
+Linux AArch64 和 Windows ARM64 默认发布基础包，包含曲面操作、样条拟合和模型读写。启用 STEP 时，将 `GMSH_ROOT` 环境变量指向目标架构的 Gmsh 4.15 SDK 根目录，再从源码安装。CMake 优先读取显式指定的 SDK。下面以 Linux AArch64 的安装目录为例。
+
+```sh
+export GMSH_ROOT=/opt/gmsh-sdk
+export LD_LIBRARY_PATH="$GMSH_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+python -m pip install .
+```
+
+直接编译 C++ 项目时可使用 `cmake -S . -B build/native -DGMSH_ROOT=/opt/gmsh-sdk`。运行程序时让动态库加载器能够定位 SDK 运行库。Windows 使用 `PATH`，Linux 使用系统库目录或 `LD_LIBRARY_PATH`。
+
 ## 本地安装
 
 编译环境：Linux 使用 GCC 或 Clang，Windows 使用 Visual Studio 2022 的 C++ 桌面工具，macOS 使用 Xcode Command Line Tools。CMake 由 Python 隔离构建环境安装。
@@ -65,7 +87,7 @@ python -m pip install .
 开发安装：
 
 ```bash
-python -m pip install -e ".[test,step]"
+python -m pip install -e ".[test]"
 python -m pytest tests/python -q
 ```
 
@@ -137,7 +159,7 @@ Linux 发布基线为 glibc 2.28。manylinux 构建镜像提供 C++20 编译环�
 
 OpenMP 在构建环境可用时启用，其他环境沿用内核的线程与串行实现。macOS wheel 显式设置 `CPGEO_ENABLE_OPENMP=OFF`，采用标准 C++ 线程后端，与 PyTorch 同进程运行。发布基线为 macOS 15。Windows 的 DLL 依赖由 delvewheel 检查并收集，包初始化代码配置对应搜索路径。[delvewheel 运行库处理](https://github.com/adang1345/delvewheel#usage)
 
-每个平台构建一个 Python ABI 独立的 wheel。Windows ARM64 使用 Python 3.12、3.14 安装及测试，其余平台使用 Python 3.10、3.12、3.14。Windows ARM64 的 Python 3.10 构建项按测试依赖的二进制支持范围排除。测试包含动态库加载验收和 Python 数值测试。Linux 原生测试任务额外执行 STEP 导出验收。[cibuildwheel Windows ARM64 构建与原生测试](https://cibuildwheel.pypa.io/en/v4.3.0/platforms/#windows-arm64-builds)
+每个平台构建一个 Python ABI 独立的 wheel。Windows ARM64 使用 Python 3.12、3.14 安装及测试，其余平台使用 Python 3.10、3.12、3.14。Windows ARM64 的 Python 3.10 构建项按测试依赖的二进制支持范围排除。测试包含动态库加载和 Python 数值测试。支持 Gmsh 的 wheel 通过 C++ 和 Python 调用内核写出 STEP。Linux x86-64 原生测试任务额外使用 `cadquery-ocp` 独立回读实体。[cibuildwheel Windows ARM64 构建与原生测试](https://cibuildwheel.pypa.io/en/v4.3.0/platforms/#windows-arm64-builds)
 
 ## GitHub Actions 流程
 

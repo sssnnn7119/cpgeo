@@ -17,11 +17,16 @@ if(NOT DEFINED CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
 endif()
 
 find_package(Threads REQUIRED)
+include(cmake/find_gmsh.cmake)
 file(GLOB_RECURSE kernel_sources CONFIGURE_DEPENDS "src/kernel/*.cpp")
 add_library(cpgeo_kernel STATIC ${kernel_sources})
 target_compile_features(cpgeo_kernel PUBLIC cxx_std_20)
 target_include_directories(cpgeo_kernel PUBLIC src/include)
 target_link_libraries(cpgeo_kernel PUBLIC Threads::Threads)
+if(TARGET Gmsh::gmsh)
+    target_link_libraries(cpgeo_kernel PRIVATE Gmsh::gmsh)
+    target_compile_definitions(cpgeo_kernel PRIVATE CPGEO_WITH_GMSH=1)
+endif()
 set_target_properties(cpgeo_kernel PROPERTIES POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 if(CPGEO_ENABLE_OPENMP)
@@ -58,13 +63,32 @@ if(CPGEO_BUILD_CAPI)
         target_compile_options(cpgeo_cpp INTERFACE /utf-8 /EHsc)
     endif()
 
+    set(cpgeo_export_file cpgeoConfig.cmake)
+    if(CPGEO_PYTHON_PACKAGE AND TARGET Gmsh::gmsh AND UNIX)
+        # From cpgeo/lib to the Gmsh wheel's lib directory for a virtual
+        # environment, pip --target and installations using lib64.
+        set(gmsh_relative_dirs ../../../.. ../../lib ../../../../../lib)
+        if(APPLE)
+            set(origin "@loader_path")
+        else()
+            set(origin "$ORIGIN")
+            set(cpgeo_export_file cpgeoTargets.cmake)
+            configure_file(cmake/cpgeoConfig.cmake.in cpgeoConfig.cmake @ONLY)
+            install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cpgeoConfig.cmake"
+                DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cpgeo")
+        endif()
+        foreach(relative_dir IN LISTS gmsh_relative_dirs)
+            set_property(TARGET cpgeo_capi APPEND PROPERTY INSTALL_RPATH "${origin}/${relative_dir}")
+        endforeach()
+    endif()
+
     install(TARGETS cpgeo_capi cpgeo_cpp EXPORT cpgeoTargets
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     install(FILES include/cpgeo.h include/cpgeo.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(DIRECTORY include/cpgeo DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" FILES_MATCHING PATTERN "*.hpp")
-    install(EXPORT cpgeoTargets FILE cpgeoConfig.cmake NAMESPACE CPGEO::
+    install(EXPORT cpgeoTargets FILE "${cpgeo_export_file}" NAMESPACE CPGEO::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/cpgeo")
 endif()
 
@@ -75,6 +99,19 @@ if(CPGEO_BUILD_EXAMPLES AND CPGEO_BUILD_CAPI)
 endif()
 
 include(CTest)
+if(WIN32 AND TARGET Gmsh::gmsh AND (BUILD_TESTING OR CPGEO_BUILD_EXAMPLES))
+    # Native tests and examples share one runtime directory. Wheel builds
+    # resolve the DLL from the installed Gmsh distribution instead.
+    get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    set(runtime_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    if(multi_config)
+        string(APPEND runtime_dir "/$<CONFIG>")
+    endif()
+    add_custom_command(TARGET cpgeo_kernel POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${runtime_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:Gmsh::gmsh>" "${runtime_dir}"
+        VERBATIM)
+endif()
 if(BUILD_TESTING)
     add_subdirectory(tests)
     if(CPGEO_BUILD_CAPI)

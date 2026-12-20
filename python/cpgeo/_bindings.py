@@ -4,6 +4,7 @@ from ctypes import (
     POINTER,
     Structure,
     c_bool,
+    c_char_p,
     c_double,
     c_int,
     c_int32,
@@ -136,6 +137,14 @@ struct_cpgeo_snapshot._fields_ = [
 cpgeo_snapshot = struct_cpgeo_snapshot
 
 
+class struct_cpgeo_buffer(Structure):
+    pass
+
+
+struct_cpgeo_buffer._fields_ = [("m_size", c_size_t), ("m_data", POINTER(None))]
+cpgeo_buffer = struct_cpgeo_buffer
+
+
 class struct_cpgeo_html(Structure):
     pass
 
@@ -243,6 +252,7 @@ cpgeo_reconstruction_options = struct_cpgeo_reconstruction_options
 cpgeo_fit_options = struct_cpgeo_fit_options
 cpgeo_mesh = struct_cpgeo_mesh
 cpgeo_snapshot = struct_cpgeo_snapshot
+cpgeo_buffer = struct_cpgeo_buffer
 cpgeo_html = struct_cpgeo_html
 cpgeo_evaluation_result = struct_cpgeo_evaluation_result
 cpgeo_basis_value = struct_cpgeo_basis_value
@@ -277,6 +287,27 @@ def bind(library, check_status):
     ]
     library.cpgeo_surface_create_with_reference.restype = cpgeo_status
     library.cpgeo_surface_create_with_reference.errcheck = check_status
+    library.cpgeo_surface_save.argtypes = [POINTER(cpgeo_surface), c_char_p]
+    library.cpgeo_surface_save.restype = cpgeo_status
+    library.cpgeo_surface_save.errcheck = check_status
+    library.cpgeo_surface_load.argtypes = [c_char_p, POINTER(POINTER(cpgeo_surface))]
+    library.cpgeo_surface_load.restype = cpgeo_status
+    library.cpgeo_surface_load.errcheck = check_status
+    library.cpgeo_surface_serialize.argtypes = [
+        POINTER(cpgeo_surface),
+        POINTER(POINTER(cpgeo_buffer)),
+    ]
+    library.cpgeo_surface_serialize.restype = cpgeo_status
+    library.cpgeo_surface_serialize.errcheck = check_status
+    library.cpgeo_surface_deserialize.argtypes = [
+        POINTER(None),
+        c_size_t,
+        POINTER(POINTER(cpgeo_surface)),
+    ]
+    library.cpgeo_surface_deserialize.restype = cpgeo_status
+    library.cpgeo_surface_deserialize.errcheck = check_status
+    library.cpgeo_buffer_destroy.argtypes = [POINTER(cpgeo_buffer)]
+    library.cpgeo_buffer_destroy.restype = None
     library.cpgeo_surface_destroy.argtypes = [POINTER(cpgeo_surface)]
     library.cpgeo_surface_destroy.restype = None
     library.cpgeo_snapshot_create.argtypes = [
@@ -455,5 +486,15 @@ def bind(library, check_status):
     ]
     library.cpgeo_surface_fit_spline_patches.restype = cpgeo_status
     library.cpgeo_surface_fit_spline_patches.errcheck = check_status
+    library.cpgeo_surface_export_step.argtypes = [
+        POINTER(cpgeo_surface),
+        c_char_p,
+        POINTER(cpgeo_fit_options),
+    ]
+    library.cpgeo_surface_export_step.restype = cpgeo_status
+    library.cpgeo_surface_export_step.errcheck = check_status
+    library.cpgeo_spline_fit_write_step.argtypes = [POINTER(cpgeo_spline_fit), c_char_p]
+    library.cpgeo_spline_fit_write_step.restype = cpgeo_status
+    library.cpgeo_spline_fit_write_step.errcheck = check_status
     library.cpgeo_spline_fit_destroy.argtypes = [POINTER(cpgeo_spline_fit)]
     library.cpgeo_spline_fit_destroy.restype = None

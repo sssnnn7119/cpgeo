@@ -23,6 +23,8 @@
 #include "utils/surface_functions.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <shared_mutex>
 #include <span>
 #include <string>
@@ -66,6 +68,18 @@ namespace cpgeo
         ///
         /// @return An independent copy of the geometry, options, and symmetry correspondence.
         [[nodiscard]] SurfaceSnapshot snapshot() const;
+
+        /// Atomically saves a binary .cpgeo model at the requested path.
+        void save(const std::filesystem::path &p_path) const;
+
+        /// Restores a binary .cpgeo model.
+        [[nodiscard]] static CPGEO load(const std::filesystem::path &p_path);
+
+        /// Encodes one consistent surface snapshot for an in-memory stream.
+        [[nodiscard]] std::vector<std::uint8_t> save() const;
+
+        /// Rebuilds the surface and its support index from an in-memory model.
+        [[nodiscard]] static CPGEO load(std::span<const std::uint8_t> p_data);
 
         /// Builds a standalone UTF-8 viewer from a single locked surface state.
         [[nodiscard]] std::string export_html() const;
@@ -149,6 +163,11 @@ namespace cpgeo
         ///     count per patch.
         /// @return Patches, chart information, and sampled position and seam errors.
         [[nodiscard]] SplineFit fit_spline_patches(const FitOptions &p_options = {}) const;
+
+        /// Fit a consistent surface snapshot and write the resulting STEP solid in millimetres.
+        /// @param[in] p_path Destination file.
+        /// @param[in] p_options Position tolerance, span limit and target nodes per patch.
+        void export_step(const std::filesystem::path &p_path, const FitOptions &p_options = {}) const;
 
         /// Rebuilds from the stored fixed controls and symmetry generators.
         void reconstruct(const ReconstructionOptions &p_options = {});

@@ -3,12 +3,80 @@
 #include "evaluation.hpp"
 #include "symmetry.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace cpgeo::api
 {
     using SurfaceSnapshot = detail::Handle<const cpgeo_snapshot, cpgeo_snapshot_destroy>;
-    using SplineFit = detail::Handle<const cpgeo_spline_fit, cpgeo_spline_fit_destroy>;
+
+    namespace detail
+    {
+        /// Encodes the complete native path for a null-terminated C argument.
+        /// @param[in] p_path Filesystem path in the platform's native encoding.
+        /// @return UTF-8 bytes of the file path.
+        [[nodiscard]] inline std::string utf8_path(const std::filesystem::path &p_path)
+        {
+            const auto path = p_path.u8string();
+            if (path.find(u8'\0') != std::u8string::npos)
+            {
+                throw Error(CPGEO_INVALID_ARGUMENT, "Embedded null in file path");
+            }
+            return {path.begin(), path.end()};
+        }
+    }
+
+    /// Move-only owner of bicubic patches and their measured fit errors.
+    class SplineFit final
+    {
+        detail::Handle<const cpgeo_spline_fit, cpgeo_spline_fit_destroy> m_fit;
+
+    public:
+        using pointer = const cpgeo_spline_fit *;
+
+        /// Creates an empty fit, including initialization and assignment from nullptr.
+        SplineFit(std::nullptr_t = nullptr) noexcept {}
+
+        /// Adopts a library-owned result.
+        /// @param[in] p_fit Result of cpgeo_surface_fit_spline_patches, or null.
+        explicit SplineFit(pointer p_fit) noexcept : m_fit(p_fit) {}
+
+        /// Borrows the native fit until reset or ownership transfer.
+        [[nodiscard]] pointer get() const noexcept { return this->m_fit.get(); }
+
+        /// Provides read access to the fitted patch data.
+        [[nodiscard]] pointer operator->() const noexcept { return this->get(); }
+
+        /// Provides a reference to the owned fit.
+        [[nodiscard]] const cpgeo_spline_fit &operator*() const noexcept { return *this->m_fit; }
+
+        /// Reports whether this object owns a fit.
+        [[nodiscard]] explicit operator bool() const noexcept { return this->get() != nullptr; }
+
+        /// Tests for an empty fit.
+        [[nodiscard]] bool operator==(std::nullptr_t) const noexcept { return this->get() == nullptr; }
+
+        /// Releases the current fit and adopts an optional replacement.
+        /// @param[in] p_fit Library-owned fit or null.
+        void reset(pointer p_fit = nullptr) noexcept { this->m_fit.reset(p_fit); }
+
+        /// Transfers destruction responsibility to the caller.
+        [[nodiscard]] pointer release() noexcept { return this->m_fit.release(); }
+
+        /// Writes the fitted bicubic patches as a STEP solid.
+        /// @param[in] p_path Destination path in the native filesystem encoding.
+        /// @throws Error Reports CPGEO_BACKEND_UNAVAILABLE for builds without Gmsh.
+        void write_step(const std::filesystem::path &p_path) const
+        {
+            const auto path = detail::utf8_path(p_path);
+            detail::call(__func__, cpgeo_spline_fit_write_step, this->get(), path.c_str());
+        }
+    };
 
     /// Physical spacing and relaxation limits for sampling.
     struct SamplingOptions : cpgeo_sampling_options
@@ -62,6 +130,10 @@ namespace cpgeo::api
         using Surface = detail::Handle<cpgeo_surface, cpgeo_surface_destroy>;
         Surface m_surface;
 
+        /// Adopts the independent native handle returned by model restoration.
+        /// @param[in] p_surface Unique ownership of a loaded or deserialized surface.
+        explicit CPGEO(Surface p_surface) noexcept : m_surface(std::move(p_surface)) {}
+
     public:
         /// Construct from control coordinates and optional reference knots.
         /// @param[in] p_control_mesh Oriented closed mesh.
@@ -106,6 +178,41 @@ namespace cpgeo::api
         /// Borrow the native surface until destruction or ownership transfer.
         /// @return Native handle, or null after a move.
         [[nodiscard]] cpgeo_surface *get() const noexcept { return this->m_surface.get(); }
+
+        /// Saves the current model with the .cpgeo suffix.
+        /// @param[in] p_path Destination path in the native filesystem encoding.
+        void save(const std::filesystem::path &p_path) const
+        {
+            const auto path = detail::utf8_path(p_path);
+            detail::call(__func__, cpgeo_surface_save, this->get(), path.c_str());
+        }
+
+        /// Loads a binary .cpgeo model.
+        /// @param[in] p_path Source path in the native filesystem encoding.
+        /// @return Independent surface restored from the file.
+        [[nodiscard]] static CPGEO load(const std::filesystem::path &p_path)
+        {
+            const auto path = detail::utf8_path(p_path);
+            return CPGEO(detail::acquire<Surface>(__func__, cpgeo_surface_load, path.c_str()));
+        }
+
+        /// Serializes a consistent state in the file format used by save().
+        /// @return Independent model bytes.
+        [[nodiscard]] std::vector<std::uint8_t> save() const
+        {
+            using Buffer = detail::Handle<const cpgeo_buffer, cpgeo_buffer_destroy>;
+            const auto buffer = detail::acquire<Buffer>(__func__, cpgeo_surface_serialize, this->get());
+            const auto *bytes = static_cast<const std::uint8_t *>(buffer->m_data);
+            return {bytes, bytes + buffer->m_size};
+        }
+
+        /// Restores a model from memory.
+        /// @param[in] p_data Complete model bytes, borrowed for this call.
+        /// @return Independent surface restored from the buffer.
+        [[nodiscard]] static CPGEO load(std::span<const std::uint8_t> p_data)
+        {
+            return CPGEO(detail::acquire<Surface>(__func__, cpgeo_surface_deserialize, p_data.data(), p_data.size()));
+        }
 
         /// Capture all control mesh and symmetry data.
         /// @return Independent result valid after mutation or destruction.
@@ -252,6 +359,15 @@ namespace cpgeo::api
         [[nodiscard]] SplineFit fit_spline_patches(FitOptions p_options = {}) const
         {
             return detail::acquire<SplineFit>(__func__, cpgeo_surface_fit_spline_patches, this->get(), &p_options);
+        }
+
+        /// Fit this surface and export a STEP solid in millimetres.
+        /// @param[in] p_path Destination path in the native filesystem encoding.
+        /// @param[in] p_options Position tolerance, span limit and target patch node count.
+        void export_step(const std::filesystem::path &p_path, FitOptions p_options = {}) const
+        {
+            const auto path = detail::utf8_path(p_path);
+            detail::call(__func__, cpgeo_surface_export_step, this->get(), path.c_str(), &p_options);
         }
     };
 }

@@ -56,8 +56,10 @@ class BindingPrinter(WrapperPrinter):
                     f"Unsupported CPGEO calling convention: {function.name}"
                 )
             symbol = f"library.{function.c_name()}"
+            # The standalone bindings pass UTF-8 bytes directly to const char *.
             arguments = ", ".join(
-                argument.py_string() for argument in function.argtypes
+                "c_char_p" if name == "String" else name
+                for name in (argument.py_string() for argument in function.argtypes)
             )
             result = function.restype.py_string()
             self.file.write(

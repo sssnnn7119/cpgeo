@@ -9,7 +9,7 @@
 namespace cpgeo::detail
 {
     // Built once per parameterization. Owns acceleration data derived from the
-    // reference nodes and thresholds. Each query returns its own candidate list.
+    // reference nodes and thresholds. Queries use caller-local candidate lists.
     class SupportIndex
     {
     public:
@@ -39,6 +39,11 @@ namespace cpgeo::detail
         /// @return An owned list of candidate control indices, independent of concurrent
         ///     queries.
         [[nodiscard]] std::vector<Index> candidates(const Point3 &p_reference_point) const;
+
+        /// Writes active control indices in input order using reusable storage.
+        /// @param[in] p_reference_point One query direction on the unit reference sphere.
+        /// @param[out] p_result Candidate list reserved for this caller.
+        void candidates(const Point3 &p_reference_point, std::vector<Index> &p_result) const;
 
     private:
         /// Octree branch or leaf range using stable storage offsets.

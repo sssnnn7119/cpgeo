@@ -51,8 +51,20 @@ jobs:
           $env:PATH -split ';' | Where-Object { $_ -and $_ -notin $original } | Add-Content $env:GITHUB_PATH
           "CC=cl.exe", "CXX=cl.exe" | Add-Content $env:GITHUB_ENV
           "INCLUDE=$env:INCLUDE", "LIB=$env:LIB", "LIBPATH=$env:LIBPATH" | Add-Content $env:GITHUB_ENV
-      - name: Install Ninja
-        run: python -m pip install ninja
+      - name: Install Gmsh system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglu1-mesa libxrender1 libxcursor1 libxext6 libxft2 libxinerama1
+      - name: Install native build dependencies
+        shell: python
+        run: |
+          import subprocess
+          import sys
+          import tomllib
+          from pathlib import Path
+          requirements = tomllib.loads(Path("pyproject.toml").read_text())["build-system"]["requires"]
+          subprocess.check_call([sys.executable, "-m", "pip", "install", "ninja", *requirements])
       - name: C and C++ acceptance tests
         run: |
           cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
@@ -62,7 +74,7 @@ jobs:
         run: python -m pip install -e ".[test]"
       - name: Check ctypes layouts against the native C compiler
         run: python tests/packaging/check_abi_layout.py
-      - name: STEP test dependency
+      - name: Independent STEP reader for round-trip tests
         if: runner.os == 'Linux'
         run: python -m pip install "cadquery-ocp>=7.8"
       - name: Python acceptance tests

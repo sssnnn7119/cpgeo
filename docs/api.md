@@ -456,9 +456,9 @@ typedef struct cpgeo_spline_fit {
 - [基函数权重](#basis)
 - [网格采样与曲面重建](#sampling)
 - [对称处理](#symmetry)
-- [B 样条拟合](#spline)
+- [B 样条拟合与 STEP 导出](#spline)
 - [状态码与并发约定](#status)
-- [STEP 导出示例](#example)
+- [STEP 导出示例](#step-example)
 
 <a id="surface"></a>
 
@@ -520,6 +520,22 @@ CPGEO_API cpgeo_status cpgeo_surface_create(const cpgeo_mesh* p_control_mesh,
 | `p_out_surface` | 输出 | `cpgeo_surface**` | 接收新建的曲面句柄。使用 `cpgeo_surface_destroy` 释放。 |
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
+
+### 模型文件与内存缓冲区
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_save(const cpgeo_surface *p_surface, const char *p_path);
+CPGEO_API cpgeo_status cpgeo_surface_load(const char *p_path, cpgeo_surface **p_out_surface);
+CPGEO_API cpgeo_status cpgeo_surface_serialize(const cpgeo_surface *p_surface,
+    const cpgeo_buffer **p_out_buffer);
+CPGEO_API cpgeo_status cpgeo_surface_deserialize(const void *p_data, size_t p_size,
+    cpgeo_surface **p_out_surface);
+CPGEO_API void cpgeo_buffer_destroy(const cpgeo_buffer *p_buffer);
+```
+
+路径参数为以零字节结尾的 UTF-8 字符串。文件名采用 `.cpgeo` 后缀。省略后缀时内核自动追加，输入名以 `.npz` 结尾时替换为 `.cpgeo`。保存完成后，同目录的临时文件原子替换目标文件。文件系统错误返回 `CPGEO_IO_ERROR`，格式标记或数组长度错误返回 `CPGEO_INVALID_ARGUMENT`。
+
+`cpgeo_buffer` 的 `m_size` 表示字节数，`m_data` 为库持有的只读地址。调用方使用 `cpgeo_buffer_destroy` 释放缓冲区。`cpgeo_surface_deserialize` 在调用期间借用 `p_data` 的前 `p_size` 个字节。文件和内存加载均通过 `p_out_surface` 返回新句柄，调用方使用 `cpgeo_surface_destroy` 释放。两条路径采用相同的[二进制布局](cpp_kernel/surface.md#model-io)。
 
 ### `cpgeo_surface_destroy`
 
@@ -921,7 +937,7 @@ group.m_spacing = 1.;
 return cpgeo_surface_symmetry_apply(surface, &group);
 ```
 
-Python 辅助函数调用相同的 C 接口，返回形状为 `(3, 4)` 的独立 NumPy 矩阵。对称曲面的 NPZ 存档中，`symmetry_generators` 按输入顺序存储生成元，数组形状为 `(N, 3, 4)`，`transforms` 按变换编号存储完整的 `(M, 3, 4)` 群元素表。
+Python 辅助函数调用相同的 C 接口，返回形状为 `(3, 4)` 的独立 NumPy 矩阵。对称曲面的 `.cpgeo` 文件按输入顺序存储形状为 `(N, 3, 4)` 的生成元，按变换编号存储完整的 `(M, 3, 4)` 群元素表。
 
 ```python
 from cpgeo import symmetry_mirror, symmetry_rotation
@@ -996,7 +1012,24 @@ CPGEO_API void cpgeo_symmetric_mesh_destroy(const cpgeo_symmetric_mesh* p_mesh);
 
 <a id="spline"></a>
 
-## B 样条拟合
+## B 样条拟合与 STEP 导出
+
+### `cpgeo_surface_export_step`
+
+```c
+CPGEO_API cpgeo_status cpgeo_surface_export_step(const cpgeo_surface* p_surface,
+    const char* p_path, const cpgeo_fit_options* p_options);
+```
+
+**功能**　内核在一次调用内完成双三次 B 样条拟合、公共边界缝合和 STEP 实体写出。拟合得到的控制网和节点分段由内核直接传给写出器，调用方只需管理曲面句柄。写出成功后替换目标文件。算法见[样条拟合与 STEP 导出](cpp_kernel/spline_exporter.md)。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_surface` | 输入 | `const cpgeo_surface*` | 待拟合的曲面句柄。 |
+| `p_path` | 输入 | `const char*` | 以零字节结尾的 UTF-8 目标路径，支持 `.stp` 和 `.step`。 |
+| `p_options` | 输入 | `const cpgeo_fit_options*` | [拟合选项](#type-fit_options)。传 `NULL` 时采用 `CPGEO_FIT_OPTIONS_INIT`，对应位置公差 0.01、每轴分段上限 64、每片目标参考节点数 64。 |
+
+**返回值**　成功返回 `CPGEO_OK`。参数或壳体拓扑错误返回 `CPGEO_INVALID_ARGUMENT`，拟合求解失败返回 `CPGEO_NUMERICAL_FAILURE`，文件操作失败返回 `CPGEO_IO_ERROR`，基础版返回 `CPGEO_BACKEND_UNAVAILABLE`。
 
 ### `cpgeo_surface_fit_spline_patches`
 
@@ -1015,13 +1048,29 @@ CPGEO_API cpgeo_status cpgeo_surface_fit_spline_patches(const cpgeo_surface* p_s
 
 **返回值**　`cpgeo_status`。成功返回 `CPGEO_OK`，错误类别见[状态码](#status)。
 
+### `cpgeo_spline_fit_write_step`
+
+```c
+CPGEO_API cpgeo_status cpgeo_spline_fit_write_step(const cpgeo_spline_fit* p_fit,
+    const char* p_path);
+```
+
+**功能**　复用已有的拟合结果。内核通过 Gmsh 的 OpenCASCADE 接口将双三次面片缝合为一个实体，按毫米写入 STEP 文件。文件写出成功后替换目标文件。两个导出入口共用[样条拟合与 STEP 导出模块](cpp_kernel/spline_exporter.md)。
+
+| 参数 | 方向 | C 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_fit` | 输入 | `const cpgeo_spline_fit*` | 调用期间借用的拟合结果，导出后仍由调用方持有。 |
+| `p_path` | 输入 | `const char*` | 以零字节结尾的 UTF-8 路径，支持 `.stp` 和 `.step`。 |
+
+**返回值**　成功返回 `CPGEO_OK`。参数或壳体拓扑错误返回 `CPGEO_INVALID_ARGUMENT`，文件操作失败返回 `CPGEO_IO_ERROR`，基础版返回 `CPGEO_BACKEND_UNAVAILABLE`。
+
 ### `cpgeo_spline_fit_destroy`
 
 ```c
 CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 ```
 
-**功能**　释放B 样条拟合结果及全部面片数据。
+**功能**　释放 B 样条拟合结果及全部面片数据。
 
 | 参数 | 方向 | C 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -1041,7 +1090,7 @@ CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 | `CPGEO_INVALID_ARGUMENT` | 参数校验错误 |
 | `CPGEO_NUMERICAL_FAILURE` | 数值计算失败 |
 | `CPGEO_OUT_OF_MEMORY` | 内存分配失败 |
-| `CPGEO_BACKEND_UNAVAILABLE` | 保留的后端不可用状态码 |
+| `CPGEO_BACKEND_UNAVAILABLE` | 请求的功能需要额外的构建依赖，例如基础版的 STEP 导出 |
 | `CPGEO_IO_ERROR` | 文件读写错误 |
 | `CPGEO_INTERNAL_ERROR` | 库内部错误 |
 
@@ -1056,7 +1105,7 @@ CPGEO_API void cpgeo_spline_fit_destroy(const cpgeo_spline_fit* p_fit);
 ```python
 from cpgeo import CPGEO
 
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
     surface.export_html("surface.html")
 ```
 
@@ -1064,14 +1113,26 @@ with CPGEO.load("surface.npz") as surface:
 
 C 接口 `cpgeo_surface_export_html(surface, &html)` 生成同一文档。`html->m_data` 指向 `html->m_size` 字节 UTF-8 数据。调用方按字节数写出文件，再调用 `cpgeo_html_destroy(html)` 释放文档。
 
+<a id="step-example"></a>
+
 ## STEP 导出示例（Python）
 
-从仓库安装 `python -m pip install '.[step]'` 后，Python 接口通过 OCP 将拟合面片按毫米写成闭合实体。
+直接导出时，`surface.export_step` 将曲面句柄、文件路径和拟合选项传入 `cpgeo_surface_export_step`。下例显式指定了三个选项的默认值。
 
 ```python
 from cpgeo import CPGEO
 
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
+    surface.export_step("surface.stp", tolerance=0.01, max_spans=64, target_nodes=64)
+```
+
+读取误差统计或多次导出同一组面片时，先调用 `fit_spline_patches` 获得独立的拟合结果。`fit.write_step` 将拟合句柄和路径传入 `cpgeo_spline_fit_write_step`。
+
+```python
+with CPGEO.load("surface.cpgeo") as surface:
     with surface.fit_spline_patches(tolerance=0.01) as fit:
+        print(fit.max_error, fit.rms_error, fit.max_seam_angle_deg)
         fit.write_step("surface.stp")
 ```
+
+Linux AArch64 和 Windows ARM64 的基础包支持面片拟合，调用 STEP 导出时抛出 `NotImplementedError`。在这两个平台上使用 Gmsh SDK 构建的流程见[发行说明](releasing.md#gmsh)。

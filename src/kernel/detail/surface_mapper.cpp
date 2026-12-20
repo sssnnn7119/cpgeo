@@ -8,6 +8,14 @@
 
 namespace cpgeo::detail
 {
+    /// Compact radial weight shared by position and derivative queries.
+    static double radial_weight(const double p_relative_radius)
+    {
+        const double remaining = 1 - p_relative_radius, squared = remaining * remaining;
+        return squared * squared *
+               (1 + p_relative_radius * (4 + p_relative_radius * (10 + 20 * p_relative_radius)));
+    }
+
     BasisValue SurfaceMapper::compute_basis_row(const SurfaceState &p_state, const Point3 &p_point,
                                                 const SphereFrame &p_frame,
                                                 const EvaluationOrder p_order)
@@ -36,16 +44,14 @@ namespace cpgeo::detail
             const double radius = p_state.m_geometry.m_thresholds[index];
             const Point3 delta{p_point[0] - knot[0], p_point[1] - knot[1], p_point[2] - knot[2]};
             const double relative_radius = std::hypot(delta[0], delta[1], delta[2]) / radius;
-            const double remaining_radius = 1 - relative_radius,
-                         remaining_radius_squared = remaining_radius * remaining_radius;
-            row.m_value[support_index] =
-                remaining_radius_squared * remaining_radius_squared *
-                (1 + relative_radius * (4 + relative_radius * (10 + 20 * relative_radius)));
+            row.m_value[support_index] = radial_weight(relative_radius);
             total += row.m_value[support_index];
             if (!first)
                 continue;
             // For radial w, gradient = g*delta and Hessian = g*I + h*delta*delta^T.
             // The factored expressions also hold at the center without dividing by t.
+            const double remaining_radius = 1 - relative_radius,
+                         remaining_radius_squared = remaining_radius * remaining_radius;
             const double inverse_radius_squared = 1 / (radius * radius);
             const double radial_gradient_factor = -140 * relative_radius * relative_radius *
                                                   remaining_radius_squared * remaining_radius *
@@ -143,12 +149,38 @@ namespace cpgeo::detail
 
     Point3 SurfaceMapper::evaluate_position(const SurfaceState &p_state, const Point3 &p_point)
     {
-        const auto row = compute_basis_row(p_state, p_point, {}, EvaluationOrder::position);
+        PositionWorkspace workspace;
+        return evaluate_position(p_state, p_point, workspace);
+    }
+
+    Point3 SurfaceMapper::evaluate_position(const SurfaceState &p_state, const Point3 &p_point,
+                                             PositionWorkspace &p_workspace)
+    {
+        utils::validate_query(p_point, EvaluationOrder::position);
+        auto &[indices, weights] = p_workspace;
+        p_state.m_support_index.candidates(p_point, indices);
+        weights.resize(indices.size());
+        if (indices.empty())
+            return {};
+        const auto &geometry = p_state.m_geometry;
+        double total = 0;
+        for (std::size_t entry = 0; entry < indices.size(); ++entry) {
+            const auto index = indices[entry];
+            const auto &knot = geometry.m_reference_nodes[index];
+            const double distance = std::hypot(p_point[0] - knot[0], p_point[1] - knot[1], p_point[2] - knot[2]);
+            weights[entry] = radial_weight(distance / geometry.m_thresholds[index]);
+            total += weights[entry];
+        }
+        if (!(total > 0))
+            throw NumericalError("Zero total basis weight");
+
+        // Normalize each weight before accumulation, matching the CSR evaluation order.
         Point3 position{};
-        for (std::size_t entry = 0; entry < row.m_value.size(); ++entry) {
-            const auto &control = p_state.m_geometry.m_control_mesh.m_vertices[row.m_control_indices[entry]];
+        for (std::size_t entry = 0; entry < indices.size(); ++entry) {
+            const auto &control = geometry.m_control_mesh.m_vertices[indices[entry]];
+            const double weight = weights[entry] / total;
             for (std::size_t axis = 0; axis < position.size(); ++axis)
-                position[axis] += control[axis] * row.m_value[entry];
+                position[axis] += control[axis] * weight;
         }
         return position;
     }

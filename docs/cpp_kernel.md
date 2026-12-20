@@ -11,7 +11,8 @@
 | [曲面入口](cpp_kernel/surface.md) | CPGEO 持有当前几何状态，用读写锁协调批量查询、候选构建和状态提交。 |
 | [参考球构建](cpp_kernel/surface_builder.md) | 构建器将闭合零亏格控制网格参数化到单位球，并按弦长计算支撑半径。 |
 | [曲面映射与基函数](cpp_kernel/surface_mapper.md) | 映射器对活跃支撑域计算归一化权重，并按控制点坐标的加权和求物理位置及导数。 |
-| [采样、重建与样条拟合](cpp_kernel/surface_reconstructor.md) | 重建器借用构建器与映射器，分别生成采样网格、候选控制网格和张量积样条面片。 |
+| [采样与重建](cpp_kernel/surface_reconstructor.md) | 重建器借用构建器与映射器，生成采样网格与候选控制网格。 |
+| [B 样条拟合与 STEP 实体导出](cpp_kernel/spline_exporter.md) | 导出器划分参数域，拟合共享边界的双三次 B 样条面片，缝合面片并写出闭合实体。 |
 | [对称重建](cpp_kernel/surface_symmetry.md) | 有限群确定主区域。内核复制主区域的控制点和面，在物理空间连接交口与条带，再按轨道整理固定点。 |
 | [支撑域索引](cpp_kernel/support_index.md) | 索引以单位球弦长为距离，利用八叉树定位查询点的叶块，返回支撑球覆盖该点的控制点编号。 |
 | [三角面与法向质量](cpp_kernel/mesh_quality.md) | 面内角、边长和相邻法向共同定义几何代价。条带搜索与翻边优化使用同一套评分函数。 |
@@ -28,7 +29,7 @@
 
 ## 内核概览
 
-`CPGEO` 是曲面的操作入口。它直接持有曲面状态、读写锁及四个组件。构建器生成配套的几何状态和搜索索引，映射器读取这份状态，重建器借用二者完成采样与重建。对称组件由物理控制网格生成候选网格和对应表。
+`CPGEO` 是曲面的操作入口。它直接持有曲面状态、读写锁及四个组件。构建器生成配套的几何状态和搜索索引，映射器读取这份状态，重建器借用二者完成采样与重建。对称组件由物理控制网格生成候选网格和对应表。样条拟合与 STEP 导出通过 `SplineExporter` 的静态函数执行，拟合数据由本次调用或返回的拟合结果持有。
 
 ```mermaid
 classDiagram
@@ -38,6 +39,8 @@ classDiagram
     CPGEO *-- SurfaceMapper : m_mapper
     CPGEO *-- SurfaceReconstructor : m_reconstructor
     CPGEO *-- SurfaceSymmetry : m_symmetry
+    CPGEO ..> SplineExporter : 拟合与导出
+    SplineExporter ..> SurfaceMapper : 查询物理位置
     SurfaceReconstructor --> SurfaceBuilder : 借用
     SurfaceReconstructor --> SurfaceMapper : 借用
 ```

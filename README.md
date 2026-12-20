@@ -23,7 +23,7 @@ The C++20 kernel exposes a C99 interface, a [header-only C++20 API](docs/cpp_api
 - **Mirror and rotational symmetry** with mesh previews and control-point
   correspondence between symmetric regions.
 - **CAD export** through bicubic B-spline patch fitting with a specified
-  geometric tolerance and STEP solid export through Python OCP.
+  geometric tolerance and native STEP solid export using Gmsh.
 
 ## Quick Start
 
@@ -31,15 +31,21 @@ Install the platform wheel from PyPI:
 
 ```bash
 python -m pip install cpgeo
-# Optional STEP export
-python -m pip install "cpgeo[step]"
 ```
 
 For a source checkout, `python -m pip install .` invokes CMake through `setup.py`
 and installs the Python package together with the shared library. Source builds
-require a C++20 compiler; the Python build environment supplies CMake.
-Use `python -m pip install -e ".[test,step]"` for development. Editable installation
+require a C++20 compiler. The Python build environment supplies CMake.
+Use `python -m pip install -e ".[test]"` for development. Editable installation
 also builds the native library into `python/cpgeo/lib/`.
+
+On Linux x86-64, Windows x86-64 and macOS Apple Silicon, pip installs
+[Gmsh 4.15.2](https://pypi.org/project/gmsh/4.15.2/) for both builds and runtime.
+Linux systems need the GLU and X11 runtime libraries used by Gmsh.
+Linux AArch64 and Windows ARM64 wheels provide the base library, including spline
+fitting. To enable STEP on these platforms, set `GMSH_ROOT` to a Gmsh 4.15 SDK
+for the target architecture and build CPGEO from source. Make the SDK shared
+library available to the system loader at runtime.
 
 Python calls the C99 interface through `ctypes`. Each wheel contains the native
 library for one OS and architecture and uses the `py3-none-<platform>` tag.
@@ -54,21 +60,21 @@ require C ABI 2. C clients should check `cpgeo_abi_version()` against
 from cpgeo import CPGEO, set_max_threads
 
 set_max_threads(4)
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
     surface.export_html("surface.html")
     vertices, faces = surface.sample_mesh(seed_size=1.0, smoothing_sweeps=2)
-    fit = surface.fit_spline_patches(tolerance=0.01, target_nodes=64)
-    fit.write_step("surface.stp")
+    surface.export_step("surface.stp", tolerance=0.01)
 ```
 
 Open `surface.html` locally to inspect the reference sphere and physical surface.
 Click a point in either view to highlight its matching index and read its coordinates.
 
-`surface.save("surface.npz")` writes a compressed archive containing
-`control_points`, `cp_faces`, `reference_nodes`, and `knot_influence_num`.
-Symmetric surfaces also store `symmetry_generators` with shape `(N, 3, 4)`,
-`transforms` with shape `(M, 3, 4)`, and the control point correspondence.
-`CPGEO.save` and `CPGEO.load` support paths and binary streams.
+`surface.save("surface")` writes `surface.cpgeo`. The C++ kernel saves the
+indexed control mesh, reference nodes, influence count, fixed indices, symmetry
+settings and orbit table in an uncompressed binary file. C, C++ and Python share
+this format. Python also accepts binary streams such as `io.BytesIO`.
+The native reader accepts only the new model format. Renaming a legacy NumPy
+archive leaves its contents in the original format.
 
 Python uses NumPy for C buffer layout and result ownership. Geometry operations
 run in the shared library. Use the native generator helpers for mirrors and
@@ -78,9 +84,9 @@ cyclic rotations, including offset planes and arbitrary rotation axes.
 from cpgeo import CPGEO, symmetry_mirror, symmetry_rotation
 
 generators = [symmetry_mirror("xz"), symmetry_rotation("z", periods=6)]
-with CPGEO.load("surface.npz") as surface:
+with CPGEO.load("surface.cpgeo") as surface:
     result = surface.symmetry(generators, seed_size=1., apply=True)
-    surface.save("symmetric.npz")
+    surface.save("symmetric.cpgeo")
 
 primary, image, transform = result.relations.T
 fixed_points = result.control_points[:result.fixed_count]
@@ -93,20 +99,32 @@ first three columns form the linear part and the last column is the translation.
 For a relation `(i, j, k)`, the matrix `T = result.transforms[k]` maps control
 point `i` to point `j` by `T[:, :3] @ result.control_points[i] + T[:, 3]`.
 
-The position tolerance uses model units. STEP export interprets coordinates as
-millimetres. The Python exporter loads `cadquery-ocp` on the first export,
-sews the fitted faces into a solid and replaces the destination after a
-successful write. Self-intersection assessment is left to the caller. Native
-builds only require the geometry kernel's C++ toolchain.
+`surface.export_step(path, tolerance=0.01, *, max_spans=64, target_nodes=64)`
+fits the patches and writes the solid in one native call. The C++ kernel passes
+the fitted control nets directly to Gmsh's OpenCASCADE interface. The position
+tolerance bounds the error at the sampled points in model units. STEP export
+interprets coordinates as millimetres and replaces the destination after a
+successful write. The caller handles self-intersection checks.
+
+To inspect fit errors or reuse the same patches, keep the fit as a separate
+object. Both paths use the same [spline and STEP module](docs/cpp_kernel/spline_exporter.md).
+
+```python
+with CPGEO.load("surface.cpgeo") as surface:
+    with surface.fit_spline_patches(tolerance=0.01) as fit:
+        print(fit.max_error, fit.rms_error, fit.max_seam_angle_deg)
+        fit.write_step("surface.stp")
+```
 
 The Python acceptance suite uses pytest and SciPy for independent numerical checks.
 To run the C99, C++ and Python suites, use
 
 ```bash
+python -m pip install -e ".[test]"
+python -m pip install "cadquery-ocp>=7.8"  # Independent STEP reader for round-trip tests
 cmake -S . -B build/tests -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/tests --parallel
 ctest --test-dir build/tests --output-on-failure
-python -m pip install -e ".[test,step]"
 python -m pytest -q tests/python
 ```
 
@@ -117,8 +135,9 @@ correspondence, independent spline evaluation and STEP round trips.
 ## Builds and Releases
 
 `pyproject.toml` owns package metadata, dependencies, and the wheel matrix.
-`setup.py` connects setuptools to the CMake target; CMake owns native compilation
-and OpenMP discovery. GitHub Actions builds wheels from the source distribution,
+`setup.py` connects setuptools to the CMake target. CMake discovers Gmsh through
+the selected Python interpreter or an explicit `-DGMSH_ROOT=/path/to/sdk`.
+GitHub Actions builds wheels from the source distribution,
 repairs runtime dependencies with auditwheel/delocate/delvewheel, and tests the
 installed wheels. Version tags trigger PyPI publication through Trusted Publishing.
 

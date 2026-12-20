@@ -91,51 +91,87 @@ def test_export_html(model, tmp_path):
     assert path.read_text(encoding="utf-8") == html
 
 
-def test_save_load_npz(model, tmp_path):
+def test_save_load_cpgeo(model, tmp_path, monkeypatch):
+    """Round-trip native geometry through a Unicode path and a binary stream."""
+
+    def unexpected_codec(*args, **kwargs):
+        pytest.fail("Model serialization belongs to the C++ kernel")
+
+    for name in ("savez", "savez_compressed", "load"):
+        monkeypatch.setattr(numpy, name, unexpected_codec)
     model.control_points = model.control_points + [0.5, -0.2, 1.0]
     expected = model.snapshot()
     uv_points = [[0.2, -0.1], [0.7, 0.8]]
     baseline = model.evaluate_uv(uv_points, 2)
-    path = tmp_path / "control.mesh.npz"
-    model.save(tmp_path / "control.mesh")
-    with numpy.load(path, allow_pickle=False) as archive:
-        assert set(archive.files) == {
-            "control_points",
-            "cp_faces",
-            "knot_influence_num",
-            "reference_nodes",
-        }
-        numpy.testing.assert_array_equal(
-            archive["control_points"], expected.control_points
-        )
-        numpy.testing.assert_array_equal(archive["cp_faces"], expected.triangles)
-        assert archive["knot_influence_num"].item() == expected.influence_count
+    path = tmp_path / "曲面.mesh.cpgeo"
+    model.save(tmp_path / "曲面.mesh")
+    assert list(tmp_path.iterdir()) == [path]
     stream = BytesIO()
     model.save(stream)
+    assert stream.getvalue() == path.read_bytes()
     stream.seek(0)
     model.close()
     for source in (path, stream):
         with CPGEO.load(source) as restored:
+            state = restored.snapshot()
+            for field in expected._fields:
+                numpy.testing.assert_array_equal(
+                    getattr(state, field), getattr(expected, field), err_msg=field
+                )
             for actual, wanted in zip(restored.evaluate_uv(uv_points, 2), baseline):
                 numpy.testing.assert_allclose(actual, wanted)
     assert not stream.closed
 
 
+def test_model_suffix_and_overwrite(model, tmp_path):
+    """Normalize the file suffix and replace a single model on repeated saves."""
+    path = tmp_path / "model.cpgeo"
+    model.save(tmp_path / "model.npz")
+    assert list(tmp_path.iterdir()) == [path]
+    model.control_points = model.control_points + [1.0, 0.0, 0.0]
+    model.save(path)
+    assert list(tmp_path.iterdir()) == [path]
+    with CPGEO.load(path) as restored:
+        numpy.testing.assert_array_equal(restored.control_points, model.control_points)
+    previous = path.read_bytes()
+    model.close()
+    with pytest.raises(ValueError):
+        model.save(path)
+    assert path.read_bytes() == previous
+
+
+def test_model_io_errors(model, tmp_path):
+    """Separate filesystem errors from truncated payloads and invalid signatures."""
+    missing = tmp_path / "absent" / "model.cpgeo"
+    with pytest.raises(OSError):
+        CPGEO.load(missing)
+    with pytest.raises(OSError):
+        model.save(missing)
+    stream = BytesIO()
+    model.save(stream)
+    path = tmp_path / "truncated.cpgeo"
+    path.write_bytes(stream.getvalue()[:-1])
+    with pytest.raises(ValueError):
+        CPGEO.load(path)
+    malformed = BytesIO(b"?" + stream.getvalue()[1:])
+    with pytest.raises(ValueError):
+        CPGEO.load(malformed)
+    assert not malformed.closed
+
+
 def test_affine_symmetry_archive(model, tmp_path):
-    """Keep the generator and orbit matrices in identical affine layout through NPZ."""
+    """Keep the generator and orbit matrices in identical affine layout through .cpgeo."""
     generators = numpy.stack((mirror(1), rotation(4)))
     result = model.symmetry(generators, seed_size=0.35, apply=True)
-    path = tmp_path / "affine.npz"
+    path = tmp_path / "affine.cpgeo"
     model.save(path)
-    with numpy.load(path, allow_pickle=False) as archive:
-        numpy.testing.assert_array_equal(archive["symmetry_generators"], generators)
-        numpy.testing.assert_array_equal(archive["transforms"], result.transforms)
-        assert archive["transforms"].shape == (8, 3, 4)
     with CPGEO.load(path) as restored:
         state = restored.snapshot()
         numpy.testing.assert_array_equal(state.generators, generators)
         numpy.testing.assert_array_equal(state.transforms, result.transforms)
+        assert state.transforms.shape == (8, 3, 4)
         numpy.testing.assert_array_equal(state.correspondence, result.relations)
+        assert state.symmetry_spacing == 0.35
 
 
 def test_reject_homogeneous_symmetry_matrices(model):
@@ -151,7 +187,8 @@ def test_reject_homogeneous_symmetry_matrices(model):
         )
 
 
-def test_load_morphopt_archive(model):
+def test_reject_npz_model(model):
+    """A NumPy archive with all former checkpoint fields is a different format."""
     state = model.snapshot()
     stream = BytesIO()
     numpy.savez_compressed(
@@ -163,12 +200,8 @@ def test_load_morphopt_archive(model):
         fixed_control_indices=[0, 1],
     )
     stream.seek(0)
-    with CPGEO.load(stream) as restored:
-        numpy.testing.assert_allclose(
-            restored.evaluate_reference(state.reference_nodes),
-            model.evaluate_reference(state.reference_nodes),
-        )
-        numpy.testing.assert_array_equal(restored.fixed_control_indices, [0, 1])
+    with pytest.raises(ValueError):
+        CPGEO.load(stream)
 
 
 def test_sampling_reconstruction_and_preview(model):
@@ -217,7 +250,7 @@ def test_prefit_flips_parameterize_the_selected_topology(model, tmp_path):
                 after.reference_nodes, rebuilt.reference_nodes, rtol=0, atol=1e-12
             )
         expected = surface.evaluate_uv(queries, 2)
-        path = tmp_path / "flipped.npz"
+        path = tmp_path / "flipped.cpgeo"
         surface.save(path)
         with CPGEO.load(path) as restored:
             numpy.testing.assert_array_equal(restored.triangles, after.triangles)
@@ -447,7 +480,7 @@ def test_reconstruction_optimizes_only_free_primary_orbits(model, tmp_path):
         seed_size=0.35,
     ) as surface:
         anchors = surface.control_points[surface.fixed_control_indices]
-        path = tmp_path / "symmetric.npz"
+        path = tmp_path / "symmetric.cpgeo"
         surface.save(path)
         with CPGEO.load(path) as raw:
             numpy.testing.assert_array_equal(raw.correspondence, surface.correspondence)
@@ -493,8 +526,10 @@ def test_reconstruction_optimizes_only_free_primary_orbits(model, tmp_path):
             )
 
 
-def test_patches(model):
-    fit = model.fit_spline_patches(0.015, target_nodes=12)
+@pytest.mark.parametrize("max_spans", [64, 4], ids=["adaptive", "strip-split"])
+def test_patches(model, max_spans):
+    """Check independent positions after knot refinement and after splitting whole strips."""
+    fit = model.fit_spline_patches(0.015, target_nodes=12, max_spans=max_spans)
     assert 0 <= fit.rms_error <= fit.max_error <= 0.015
     covered_node_count = sum(
         node_count for face_index, bounds, node_count in fit.domains
@@ -504,6 +539,7 @@ def test_patches(model):
     for patch_domain, (u_breaks, v_breaks), poles in zip(
         fit.domains, fit.breaks, fit.poles
     ):
+        assert max(len(u_breaks), len(v_breaks)) - 1 <= max_spans
         face, bounds = patch_domain[:2]
         local = random_generator.uniform(size=(96, 2))
         root = bounds[:, 0] + local * numpy.diff(bounds).ravel()
@@ -528,57 +564,142 @@ def test_patches(model):
     fit.close()
 
 
-def test_step_export(model, tmp_path, monkeypatch):
-    """Check the STEP solid, units, and preservation of existing files on failure."""
-    pytest.importorskip("OCP")
-    from OCP.IFSelect import IFSelect_RetError
-    from OCP.STEPControl import STEPControl_Reader
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
-    from OCP.TopExp import TopExp_Explorer
-
-    from cpgeo import _step
+def test_step_export(model, tmp_path):
+    """Keep the fitted grids native and preserve the destination after failed writes."""
+    from cpgeo import _native
 
     fit = model.fit_spline_patches(0.015, target_nodes=12)
     path = tmp_path / "曲面.stp"
-    fit.write_step(path)
+    try:
+        fit.write_step(path)
+    except NotImplementedError as error:
+        assert _native._gmsh_runtime() is None
+        assert "GMSH_ROOT" in str(error) and not path.exists()
+        with pytest.raises(NotImplementedError, match="GMSH_ROOT"):
+            model.export_step(path)
+        assert not path.exists()
+        assert len(fit.poles) > 0
+        fit.close()
+        return
+    assert "poles" not in vars(fit) and "breaks" not in vars(fit)
     content = path.read_bytes()
-    assert b"MANIFOLD_SOLID_BREP" in content
+    assert content.count(b"MANIFOLD_SOLID_BREP") == 1
+    assert content.count(b"ADVANCED_FACE(") == fit._handle.contents.m_patch_count
+    assert b"GEOMETRIC_SET(" not in content
     assert b"SI_UNIT(.MILLI.,.METRE.)" in content
+    with pytest.raises(OSError):
+        fit.write_step(tmp_path / "absent" / "model.stp")
+    fit.close()
+    with pytest.raises(ValueError):
+        fit.write_step(path)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == content
 
+    # Compare the geometry independently of the STEP timestamp and product ID.
+    model.export_step(path, 0.015, target_nodes=12)
+    direct = path.read_bytes()
+    assert direct.count(b"MANIFOLD_SOLID_BREP") == 1
+    assert direct.count(b"ADVANCED_FACE(") == content.count(b"ADVANCED_FACE(")
+    coordinates = rb"CARTESIAN_POINT\([^;]+;"
+    assert sorted(re.findall(coordinates, direct)) == sorted(
+        re.findall(coordinates, content)
+    )
+    with pytest.raises(ValueError):
+        model.export_step(path, tolerance=1e-12, max_spans=1)
+    with pytest.raises(OSError):
+        model.export_step(tmp_path / "absent" / "model.stp", 0.015, target_nodes=12)
+    assert path.read_bytes() == direct
+
+
+@pytest.mark.parametrize("visible_only", [0, 1])
+def test_step_preserves_gmsh_session(model, tmp_path, visible_only):
+    """Restore the caller's model and export options after success and failure."""
+    gmsh = pytest.importorskip("gmsh", minversion="4.15")
+    initialized = gmsh.isInitialized()
+    if not initialized:
+        model.export_step(tmp_path / "standalone.step", 0.015, target_nodes=12)
+        assert not gmsh.isInitialized()
+        gmsh.initialize(readConfigFiles=False, interruptible=False)
+    previous_model = gmsh.model.getCurrent()
+    previous_unit = gmsh.option.getString("Geometry.OCCTargetUnit")
+    previous_visibility = gmsh.option.getNumber("Geometry.OCCExportOnlyVisible")
+    try:
+        gmsh.model.add("caller")
+        box = gmsh.model.occ.addBox(0, 0, 0, 1, 2, 3)
+        gmsh.model.occ.synchronize()
+        gmsh.option.setString("Geometry.OCCTargetUnit", "M")
+        gmsh.option.setNumber("Geometry.OCCExportOnlyVisible", visible_only)
+        names = gmsh.model.list()
+        tolerance = gmsh.option.getNumber("Geometry.Tolerance")
+        terminal = gmsh.option.getNumber("General.Terminal")
+        with model.fit_spline_patches(0.015, target_nodes=12) as fit:
+            fit.write_step(tmp_path / "model.step")
+            assert (
+                gmsh.option.getNumber("Geometry.OCCExportOnlyVisible") == visible_only
+            )
+            # A directory at the destination forces the final rename to fail.
+            directory = tmp_path / "directory.step"
+            directory.mkdir()
+            with pytest.raises(OSError):
+                fit.write_step(directory)
+        assert directory.is_dir()
+        assert not list(tmp_path.glob(".cpgeo-step-*"))
+        assert gmsh.isInitialized()
+        assert gmsh.model.list() == names
+        assert gmsh.model.getCurrent() == "caller"
+        assert gmsh.model.getEntities(3) == [(3, box)]
+        assert gmsh.option.getString("Geometry.OCCTargetUnit") == "M"
+        assert gmsh.option.getNumber("Geometry.OCCExportOnlyVisible") == visible_only
+        assert gmsh.option.getNumber("Geometry.Tolerance") == tolerance
+        assert gmsh.option.getNumber("General.Terminal") == terminal
+    finally:
+        if initialized:
+            gmsh.model.setCurrent("caller")
+            gmsh.model.remove()
+            gmsh.model.setCurrent(previous_model)
+            gmsh.option.setString("Geometry.OCCTargetUnit", previous_unit)
+            gmsh.option.setNumber("Geometry.OCCExportOnlyVisible", previous_visibility)
+        elif gmsh.isInitialized():
+            gmsh.finalize()
+
+
+def test_step_solid_round_trip(model, tmp_path):
+    """Read the native STEP file with an independent STEP reader."""
+    pytest.importorskip("gmsh", minversion="4.15")
+    pytest.importorskip("OCP")
+    from OCP.BRep import BRep_Tool
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+
+    fit = model.fit_spline_patches(0.015, target_nodes=12)
+    path = tmp_path / "surface.stp"
+    fit.write_step(path)
     reader = STEPControl_Reader()
-    assert reader.ReadFile(str(path)) == _step.IFSelect_RetDone
+    assert reader.ReadFile(str(path)) == IFSelect_RetDone
     assert reader.TransferRoots() == 1
-    solids = TopExp_Explorer(reader.OneShape(), TopAbs_SOLID)
-    assert solids.More()
-    faces = TopExp_Explorer(solids.Current(), TopAbs_FACE)
+    solid = reader.OneShape()
+    assert solid.ShapeType() == TopAbs_SOLID
+    shells = TopExp_Explorer(solid, TopAbs_SHELL)
+    assert shells.More() and BRep_Tool.IsClosed_s(shells.Current())
+    shells.Next()
+    assert not shells.More()
+    faces = TopExp_Explorer(solid, TopAbs_FACE)
     face_count = 0
     while faces.More():
         face_count += 1
         faces.Next()
     assert face_count == len(fit.poles)
-    solids.Next()
-    assert not solids.More()
-
-    def fail_write(writer, filename):
-        with open(filename, "wb") as temporary:
-            temporary.write(b"partial STEP file")
-        return IFSelect_RetError
-
-    monkeypatch.setattr(_step.STEPControl_Writer, "Write", fail_write)
-    with pytest.raises(OSError, match="STEP write failed"):
-        fit.write_step(path)
-    assert list(tmp_path.iterdir()) == [path]
-    assert path.read_bytes() == content
-    fit.close()
-    with pytest.raises(ValueError):
-        fit.write_step(path)
-    assert path.read_bytes() == content
 
 
 def test_step_exports_self_intersecting_shell(tmp_path):
-    """Extruding a bow-tie outline gives a closed shell whose opposite sides cross."""
-    pytest.importorskip("OCP")
-    from cpgeo import _step
+    """Export a closed bow-tie shell and reject the same geometry with one face missing."""
+    import ctypes
+
+    pytest.importorskip("gmsh", minversion="4.15")
+    from cpgeo import _bindings as abi
+    from cpgeo import _native
 
     base = numpy.array([[-1, -1, 0], [2, 1, 0], [-1, 1, 0], [1, -1, 0]])
     vertices = numpy.vstack((base, base + [0, 0, 1]))
@@ -592,10 +713,22 @@ def test_step_exports_self_intersecting_shell(tmp_path):
         left = numpy.linspace(vertices[first], vertices[fourth], 4)
         right = numpy.linspace(vertices[second], vertices[third], 4)
         poles.append(numpy.linspace(left, right, 4))
-    breaks = [(numpy.array([0.0, 1.0]), numpy.array([0.0, 1.0]))] * len(faces)
+    knots = (ctypes.c_double * 2)(0.0, 1.0)
+    patches = (abi.cpgeo_spline_patch * len(faces))()
+    for index, grid in enumerate(poles):
+        patches[index] = abi.cpgeo_spline_patch(
+            2, knots, 2, knots, _native.array_data_pointer(grid)
+        )
+    fit = abi.cpgeo_spline_fit(len(faces), patches)
     path = tmp_path / "crossing.stp"
-    _step.write_step(poles, breaks, path)
-    assert b"MANIFOLD_SOLID_BREP" in path.read_bytes()
+    _native.spline_fit_write_step(ctypes.pointer(fit), path)
+    content = path.read_bytes()
+    assert b"MANIFOLD_SOLID_BREP" in content
+    fit.m_patch_count -= 1
+    with pytest.raises(ValueError):
+        _native.spline_fit_write_step(ctypes.pointer(fit), path)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == content
 
 
 def test_cluster_connectivity_and_winding():

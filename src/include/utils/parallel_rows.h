@@ -10,20 +10,17 @@
 
 namespace cpgeo::utils
 {
-    /// Evaluates independent rows into input order, propagating worker exceptions to the caller.
+    /// Visits independent rows, propagating worker exceptions to the caller.
     /// @param[in] p_count Number of rows.
-    /// @param[in] p_compute Callable returning one owned row from its index.
+    /// @param[in] p_compute Callable writing to one independent row by index.
     /// @tparam RowsPerWorker Minimum row count per worker; use one for whole-patch tasks.
-    /// @return All computed rows in index order.
-    template <std::size_t RowsPerWorker = 64, class Function> auto map_rows(const std::size_t p_count, const Function &p_compute)
+    template <std::size_t RowsPerWorker = 64, class Function> void for_each_row(const std::size_t p_count, const Function &p_compute)
     {
-        using Row = std::invoke_result_t<Function, std::size_t>;
-        std::vector<Row> result(p_count);
         static_assert(RowsPerWorker > 0);
         const auto workers = std::min(thread_budget(), p_count / RowsPerWorker);
         const auto fill = [&](const std::size_t p_begin, const std::size_t p_end) {
             for (auto row_index = p_begin; row_index < p_end; ++row_index)
-                result[row_index] = p_compute(row_index);
+                p_compute(row_index);
         };
         if (workers < 2) {
             fill(0, p_count);
@@ -58,6 +55,18 @@ namespace cpgeo::utils
                 task.get();
 #endif
         }
+    }
+
+    /// Collect independent results in input order.
+    /// @param[in] p_count Number of rows.
+    /// @param[in] p_compute Callable returning one owned row from its index.
+    /// @tparam RowsPerWorker Minimum row count per worker.
+    /// @return All computed rows in index order.
+    template <std::size_t RowsPerWorker = 64, class Function> auto map_rows(const std::size_t p_count, const Function &p_compute)
+    {
+        using Row = std::invoke_result_t<Function, std::size_t>;
+        std::vector<Row> result(p_count);
+        for_each_row<RowsPerWorker>(p_count, [&](std::size_t p_index) { result[p_index] = p_compute(p_index); });
         return result;
     }
 } // namespace cpgeo::utils

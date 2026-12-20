@@ -35,6 +35,27 @@ class SymmetryProjection(NamedTuple):
     fixed_count: int
 
 
+def _gmsh_runtime() -> Path | None:
+    """Locate the SDK or pip runtime outside the Python package directory."""
+    from importlib.metadata import PackageNotFoundError, files
+
+    name = {"win32": "gmsh-4.15.dll", "darwin": "libgmsh.4.15.dylib"}.get(
+        sys.platform, "libgmsh.so.4.15"
+    )
+    if root := os.environ.get("GMSH_ROOT"):
+        for directory in ("lib", "lib64", "bin"):
+            runtime = Path(root) / directory / name
+            if runtime.is_file():
+                return runtime.resolve()
+    try:
+        for entry in files("gmsh") or ():
+            if entry.name == name:
+                return Path(entry.locate()).resolve()
+    except PackageNotFoundError:
+        pass
+    return None
+
+
 def _load():
     """Load the packaged C ABI library or the explicit development override."""
     name = {"win32": "cpgeo.dll", "darwin": "libcpgeo.dylib"}.get(
@@ -49,7 +70,15 @@ def _load():
             "run 'python -m pip install -e .' for development, or set CPGEO_LIBRARY."
         )
     try:
-        library = ctypes.CDLL(str(path))
+        try:
+            library = ctypes.CDLL(str(path))
+        except OSError:
+            # Windows and editable installations can place Gmsh outside the loader search path.
+            runtime = _gmsh_runtime()
+            if runtime is None:
+                raise
+            ctypes.CDLL(str(runtime))
+            library = ctypes.CDLL(str(path))
     except OSError as error:
         raise ImportError(f"Cannot load the CPGEO library {path}: {error}") from error
     try:
@@ -86,6 +115,45 @@ class SurfaceSnapshot(NamedTuple):
     max_normal_angle_degrees: float
 
 
+def _utf8_path(path: str | os.PathLike[str]) -> bytes:
+    """Encode a file path as a zero-terminated UTF-8 C string."""
+    name = os.fspath(path)
+    if "\0" in name:
+        raise ValueError("Embedded null character in file path")
+    return name.encode("utf-8")
+
+
+def surface_save(handle: Handle, path: str | os.PathLike[str]) -> None:
+    """Write one model through the native file API."""
+    library.cpgeo_surface_save(handle, _utf8_path(path))
+
+
+def surface_load(path: str | os.PathLike[str]) -> Handle:
+    """Take ownership of the model opened by the native reader."""
+    handle = Handle()
+    library.cpgeo_surface_load(_utf8_path(path), ctypes.byref(handle))
+    return handle
+
+
+def surface_serialize(handle: Handle) -> bytes:
+    """Copy the encoded model into a Python-owned byte string."""
+    result = Pointer(abi.cpgeo_buffer)()
+    library.cpgeo_surface_serialize(handle, ctypes.byref(result))
+    try:
+        return ctypes.string_at(result.contents.m_data, result.contents.m_size)
+    finally:
+        library.cpgeo_buffer_destroy(result)
+
+
+def surface_deserialize(data: bytes) -> Handle:
+    """Borrow binary stream contents during native model construction."""
+    if not isinstance(data, bytes):
+        raise TypeError("Expected a binary model stream")
+    handle = Handle()
+    library.cpgeo_surface_deserialize(data, len(data), ctypes.byref(handle))
+    return handle
+
+
 def surface_export_html(handle: Handle) -> bytes:
     """Copy a standalone UTF-8 viewer and release its native document."""
     result = Pointer(abi.cpgeo_html)()
@@ -99,6 +167,14 @@ def surface_export_html(handle: Handle) -> bytes:
 def _check_status(status, function, arguments):
     """Translate a cpgeo_status returned by a declared C function."""
     if status:
+        if status == abi.CPGEO_BACKEND_UNAVAILABLE and function.__name__ in {
+            "cpgeo_surface_export_step",
+            "cpgeo_spline_fit_write_step",
+        }:
+            raise NotImplementedError(
+                "STEP export requires CPGEO built with Gmsh. Set GMSH_ROOT to the "
+                "Gmsh 4.15 SDK and rebuild CPGEO from source."
+            )
         error, reason = {
             abi.CPGEO_INVALID_ARGUMENT: (ValueError, "invalid argument"),
             abi.CPGEO_NUMERICAL_FAILURE: (ValueError, "numerical failure"),
@@ -626,6 +702,11 @@ def surface_symmetry(
         library.cpgeo_symmetric_mesh_destroy(result)
 
 
+def _fit_options(tolerance: float, max_spans: int, target_nodes: int):
+    """Encode the shared bicubic fit parameters."""
+    return abi.cpgeo_fit_options(tolerance, size(max_spans), size(target_nodes))
+
+
 def surface_fit_spline_patches(
     handle: Handle,
     tolerance: float = 0.01,
@@ -634,9 +715,27 @@ def surface_fit_spline_patches(
     target_nodes: int = 64,
 ) -> FitHandle:
     """Fit spline patches and return a handle owned by the caller."""
-    options = abi.cpgeo_fit_options(tolerance, size(max_spans), size(target_nodes))
+    options = _fit_options(tolerance, max_spans, target_nodes)
     result = FitHandle()
     library.cpgeo_surface_fit_spline_patches(
         handle, ctypes.byref(options), ctypes.byref(result)
     )
     return result
+
+
+def surface_export_step(
+    handle: Handle,
+    path: str | os.PathLike[str],
+    tolerance: float,
+    *,
+    max_spans: int,
+    target_nodes: int,
+) -> None:
+    """Fit and export directly inside the kernel."""
+    options = _fit_options(tolerance, max_spans, target_nodes)
+    library.cpgeo_surface_export_step(handle, _utf8_path(path), ctypes.byref(options))
+
+
+def spline_fit_write_step(handle: FitHandle, path: str | os.PathLike[str]) -> None:
+    """Write a STEP solid directly from the native fit handle."""
+    library.cpgeo_spline_fit_write_step(handle, _utf8_path(path))

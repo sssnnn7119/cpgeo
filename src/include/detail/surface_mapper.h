@@ -16,11 +16,26 @@ namespace cpgeo::detail
     class SurfaceMapper
     {
     public:
+        /// Reusable buffers owned by a single stream of position queries.
+        struct PositionWorkspace
+        {
+            std::vector<Index> m_control_indices;
+            std::vector<double> m_weights;
+        };
+
         /// Evaluates one physical position for a query on the unit sphere.
         /// @param[in] p_state Geometry and its matching support index.
         /// @param[in] p_point Unit reference coordinate.
         /// @return Physical position in model coordinates.
         [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+
+        /// Evaluates successive positions with one workspace per worker.
+        /// @param[in] p_state Geometry and its matching support index.
+        /// @param[in] p_point Unit reference coordinate.
+        /// @param[in,out] p_workspace Storage for active controls and unnormalized weights.
+        /// @return Physical position in model coordinates.
+        [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point,
+                                                      PositionWorkspace &p_workspace);
 
         /// Evaluates physical positions and their fixed-chart UV derivatives through order.
         ///

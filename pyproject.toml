@@ -1,20 +1,26 @@
 [build-system]
-requires = ["setuptools>=70.1", "cmake>=3.20"]
+requires = [
+    "setuptools>=70.1",
+    "cmake>=3.20",
+    "gmsh==4.15.2; sys_platform == 'darwin' or platform_machine == 'x86_64' or platform_machine == 'AMD64'",
+]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cpgeo"
-version = "2.1.7"
+version = "2.1.8"
 description = "A library for control points-based surface."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [
     { name = "Song Zenan", email = "243919588@qq.com" }
 ]
-dependencies = ["numpy>=2.0.0"]
- 
+dependencies = [
+    "numpy>=2.0.0",
+    "gmsh==4.15.2; sys_platform == 'darwin' or platform_machine == 'x86_64' or platform_machine == 'AMD64'",
+]
+
 [project.optional-dependencies]
-step = ["cadquery-ocp>=7.8"]
 test = ["pytest>=8", "scipy>=1.13"]
 
 [tool.pyright]
@@ -52,11 +58,19 @@ test-command = [
 manylinux-x86_64-image = "manylinux_2_28"
 manylinux-aarch64-image = "manylinux_2_28"
 
+[[tool.cibuildwheel.overrides]]
+select = "*-manylinux_x86_64"
+before-all = "dnf install -y mesa-libGLU libXrender libXcursor libXext libXft libXinerama"
+repair-wheel-command = "auditwheel repair --exclude libgmsh.so.4.15 -w {dest_dir} {wheel}"
+
 [tool.cibuildwheel.macos]
 # Use the standard C++ thread backend alongside PyTorch's bundled OpenMP runtime.
 archs = ["arm64"]
 environment = { CMAKE_GENERATOR = "Ninja", CMAKE_BUILD_PARALLEL_LEVEL = "4", MACOSX_DEPLOYMENT_TARGET = "15.0", CMAKE_ARGS = "-DCPGEO_ENABLE_OPENMP=OFF" }
+# delocate resolves @rpath before applying exclusions, after build isolation ends.
+before-build = "python -m pip install ninja gmsh==4.15.2"
+repair-wheel-command = '''DYLD_LIBRARY_PATH="$(python -c 'import sys; print(sys.prefix)')/lib" delocate-wheel --exclude libgmsh.4.15.dylib --require-archs {delocate_archs} -w {dest_dir} -v {wheel}'''
 
 [tool.cibuildwheel.windows]
 before-build = "python -m pip install ninja delvewheel"
-repair-wheel-command = "delvewheel repair --analyze-existing --wheel-dir {dest_dir} {wheel}"
+repair-wheel-command = "delvewheel repair --analyze-existing --exclude gmsh-4.15.dll --wheel-dir {dest_dir} {wheel}"

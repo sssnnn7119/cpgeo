@@ -20,7 +20,15 @@
 class SurfaceMapper
 {
 public:
+    struct PositionWorkspace
+    {
+        std::vector<Index> m_control_indices;
+        std::vector<double> m_weights;
+    };
+
     [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+    [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point,
+                                                  PositionWorkspace &p_workspace);
 
     [[nodiscard]] EvaluationResult evaluate_reference(
         const SurfaceState &p_state, std::span<const Point3> p_reference_points,
@@ -73,9 +81,11 @@ private:
 
 ```cpp
 [[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point);
+[[nodiscard]] static Point3 evaluate_position(const SurfaceState &p_state, const Point3 &p_point,
+                                              PositionWorkspace &p_workspace);
 ```
 
-**功能**　计算一个单位球查询点的物理位置。样条拟合通过此接口逐点计算配点和误差检查点的目标位置。
+**功能**　计算一个单位球查询点的物理位置。第一个重载为单次查询创建工作区。第二个重载复用调用方的 `PositionWorkspace`。其中 `m_control_indices` 接收[支撑域索引](support_index.md#fn-cpgeo-detail-supportindex-candidates)返回的活跃控制点编号，`m_weights` 按同一顺序保存归一化前的径向权重。[样条拟合](spline_exporter.md)在同一任务内连续求值配点或误差检查点时复用两个向量的容量。
 
 **访问级别**　`SurfaceMapper` 的公有静态函数。
 
@@ -83,6 +93,7 @@ private:
 | --- | --- | --- | --- |
 | `p_state` | 输入 | `const SurfaceState &` | 曲面几何及其支撑域索引。 |
 | `p_point` | 输入 | `const Point3 &` | 单位球上的查询坐标。 |
+| `p_workspace` | 输入输出 | `PositionWorkspace &` | 第二个重载使用的工作区，每个并发任务独立持有一份。 |
 
 **返回值**　`Point3`，模型坐标系中的物理位置。
 
