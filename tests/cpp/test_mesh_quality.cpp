@@ -48,6 +48,18 @@ int main()
                                                      {.m_minimum_angle = 59. * std::numbers::pi / 180.})));
     CHECK(std::isinf(utils::triangle_quality_cost(vertices, {0, 1, 4})));
 
+    const MeshQualityOptions balanced{.m_minimum_angle = 0., .m_balance_slivers = true};
+    CHECK(utils::triangle_quality_cost(vertices, right_triangle, balanced) ==
+          utils::triangle_quality_cost(vertices, right_triangle));
+    CHECK(std::isinf(utils::triangle_quality_cost(vertices, {0, 1, 4}, balanced)));
+    auto thin = vertices;
+    thin[5][1] = .01;
+    const double narrow_cost = utils::triangle_quality_cost(thin, right_triangle, balanced);
+    thin[5][1] = .0001;
+    const double thinner_cost = utils::triangle_quality_cost(thin, right_triangle, balanced);
+    CHECK(36. < narrow_cost && narrow_cost < thinner_cost && thinner_cost < 108.);
+    CHECK(thinner_cost < utils::normal_difference_cost(vertices, equilateral, folded, balanced));
+
     auto scaled_vertices = vertices;
     for (auto &point : scaled_vertices)
         for (auto &component : point)

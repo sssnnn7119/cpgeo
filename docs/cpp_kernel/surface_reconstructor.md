@@ -18,13 +18,13 @@
 
 | 执行顺序 | 实现入口 | 阶段结果 |
 | --- | --- | --- |
-| 1. 曲面撒点 | `sample_mesh` | 调整参考种子密度，逐轮分片平滑与翻边，映射到物理曲面并恢复固定点坐标 |
+| 1. 曲面撒点 | `sample_reference_mesh` 和 `evaluate_reference` | 调整参考种子密度，逐轮分片平滑与翻边，映射到物理曲面并恢复固定点坐标 |
 | 2. 应用实例对称约束 | `apply_sample_symmetry` | 切出主区、复制网格、缝合接缝，生成控制点对应表 |
 | 3. 参数化 | `SurfaceBuilder::build` | 按候选网格的连接建立参考域，登记固定点及群作用对应表 |
 | 4. 全域翻边 | `SurfaceSymmetry::optimize_reconstruction_edges` | 按物理质量选取对角线，连接改变后重建参考域和支撑索引 |
 | 5. 最小化匹配误差 | `fit_control_points` | 按拟合开关求解自由控制点位移，对称分支求解主区轨道自由度 |
 
-独立采样和重建共用 `sample_mesh` 与 `sample_reference_mesh`。独立采样默认允许所有种子移动。重建传入曲面保存的固定控制点索引，将对应种子放在前缀。两条入口默认沿用源控制网格的半边连接，自定义参考种子使用球面三角剖分。
+独立采样和重建共用 `sample_reference_mesh`。重建阶段同时保留参考球采样点和物理坐标，供镜面边界调整使用。独立采样默认允许所有种子移动。重建传入曲面保存的固定控制点索引，将对应种子放在前缀。两条入口默认沿用源控制网格的半边连接，自定义参考种子使用球面三角剖分。
 
 采样在 `refine_reference_mesh` 中先调用 `adapt_seed_density`。每轮密度调整按物理边长排列候选边，由 `apply_seed_edits` 收缩短边、分裂长边。随后每轮构造分片，调用 `run_patch_sweep` 最小化势能，待各分片提交后翻边。重建时，密度调整和每轮平滑后的翻边均采用固定点原物理坐标评价边长与三角形质量，其他种子使用曲面映射坐标。纯采样采用曲面映射坐标。普通模型与对称模型共用此采样阶段。实例的生成元决定采样后的切割、复制与缝合操作。
 
@@ -77,7 +77,8 @@ public:
                                            const ReconstructionOptions &p_options) const;
 
 private:
-    static void apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints);
+    [[nodiscard]] static SymmetricMesh apply_sample_symmetry(const SurfaceState &p_source,
+        const SurfaceSnapshot &p_samples, const SymmetryGroup &p_constraints);
     struct SmoothingPatch
     {
         std::vector<Index> m_vertex_indices;
@@ -238,7 +239,7 @@ SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_map
 #### 对称重建与主区优化
 
 1. 将实例固定点的参考节点排在种子序列前部。根据映射后的物理边长分裂长边、收缩短边，按指定轮数最小化分片势能并翻边，求值生成采样控制网格，再恢复固定点的物理坐标。
-2. 在采样网格中切出主区，复制保留面，在多路交口建立极点连接，沿成对边界缝合。反射副本交换顶点绕序。切割须保全已有固定轨道，缝合须通过闭合性和相交检查。检查失败时返回几何错误，曲面保留调用前的状态。
+2. 在采样网格中切出主区，沿原曲面调整保留的近镜面自由采样点，复制保留面，在多路交口建立极点连接，沿成对边界缝合。反射副本交换顶点绕序。切割须保全已有固定轨道，缝合须通过闭合性和相交检查。检查失败时返回几何错误，曲面保留调用前的状态。
 3. 对已缝合网格建立参考参数化，登记固定点前缀和主区到副本的对应关系。
 4. 在平滑后的物理网格上执行一轮全域翻边。设 $E_{ac}$、$E_{bd}$ 为四边形沿两条对角线剖分时的局部质量代价，包含三角形形状与相邻面法向过渡项。候选对角线须降低代价，并使两面最小内角在数值容差内持平或增加。筛选条件包括参考球面正向、物理面内部相离和固定面片边界保护。涉及单个区域内部三角面的替换按群轨道一起提交。
 5. 连接改变后，按选定的拓扑重建参考参数化和支撑索引，再由跨区面标记接缝控制点。设 $T_g(x)=R_g x+t_g$，主区自由点位移为 $d$，轨道扩展算子 $P$ 将 $d_i$ 映射到各副本的 $R_g d_i$。设 $B$ 为主区节点的稀疏基函数矩阵，目标残差 $r_i=x_i-S(q_i)$。共轭梯度最小二乘迭代求解

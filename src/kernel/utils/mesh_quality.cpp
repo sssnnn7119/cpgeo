@@ -74,7 +74,13 @@ namespace cpgeo::utils
         const double angle_deficit = p_options.m_minimum_angle > 0.
                                          ? std::max(0., 1. - minimum_angle / p_options.m_minimum_angle)
                                          : 0.;
-        double cost = angle_ratio * angle_ratio + 8. * angle_deficit * angle_deficit;
+        // Keep the usual inverse-square score down to 10 degrees. Below that
+        // angle the score approaches 108 smoothly, so a sliver cannot buy a fold.
+        constexpr double transition = 6.;
+        const double shape_cost = p_options.m_balance_slivers && angle_ratio > transition
+            ? transition * transition * (3. - 2. * transition / angle_ratio)
+            : angle_ratio * angle_ratio;
+        double cost = shape_cost + 8. * angle_deficit * angle_deficit;
         if (p_options.m_target_edge_length > 0.)
             for (std::size_t corner = 0; corner < 3; ++corner)
             {

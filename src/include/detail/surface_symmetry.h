@@ -1,6 +1,7 @@
 #pragma once
 
 #include <exception>
+#include <functional>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -17,6 +18,8 @@
 
 namespace cpgeo::detail
 {
+    struct SurfaceState;
+
     /// Cuts complete source faces, copies the primary patch and stitches its open boundaries.
     class SurfaceSymmetry
     {
@@ -24,10 +27,11 @@ namespace cpgeo::detail
         /// Builds a symmetric control mesh with a fixed prefix and copy-time correspondence.
         /// @param[in] p_source Original physical control mesh.
         /// @param[in] p_options Finite generators, primary direction, spacing and fixed controls.
-        /// @param[in] p_refine_sample Permit one chamber-edge refinement for a reconstructed sample mesh.
+        /// @param[in] p_surface Original evaluator for reconstruction samples. Omit for control meshes.
         /// @return Closed mesh and indexed affine transformations.
         [[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source,
-                                                const SymmetryGroup &p_options, bool p_refine_sample = false) const;
+                                                const SymmetryGroup &p_options,
+                                                std::optional<std::reference_wrapper<const SurfaceState>> p_surface = {}) const;
 
         static void validate_restored(const SurfaceSnapshot &p_snapshot);
         [[nodiscard]] static bool optimize_reconstruction_edges(SurfaceSnapshot &p_geometry, double p_spacing);
@@ -110,7 +114,20 @@ namespace cpgeo::detail
             std::vector<char> m_fixed;
             MeshQualityOptions m_limits;
             int m_strip_path_budget = 1;
+            std::optional<std::reference_wrapper<const SurfaceState>> m_surface;
+            std::span<const Point3> m_sample_nodes;
         };
+
+        /// Classifies a wall by its group action.
+        /// @param[in] p_domain Symmetry group and inverse indices.
+        /// @param[in] p_wall Neighboring copy index.
+        /// @return True for a reflection across a physical plane.
+        [[nodiscard]] static bool is_mirror(const CutDomain &p_domain, Index p_wall);
+
+        /// Repositions retained near-mirror samples by evaluating the original surface.
+        /// @param[in,out] p_patch Cut patch in primary numbering before group replication.
+        /// @param[in] p_domain Mirror planes, reference samples and fixed controls.
+        static void space_mirror_samples(SymmetryPatch &p_patch, const CutDomain &p_domain);
 
         /// Shortens boundary rails using matching vertices from the inverse wall.
         /// @param[in,out] p_patch Primary patch whose rails and faces are edited.

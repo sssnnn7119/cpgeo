@@ -400,6 +400,7 @@ struct MeshQualityOptions
     double m_minimum_angle = std::numbers::pi / 1800.;
     double m_normal_cosine = -0.8660254037844386;
     double m_target_edge_length = 0.;
+    bool m_balance_slivers = false;
 };
 ```
 
@@ -410,6 +411,7 @@ struct MeshQualityOptions
 | `m_minimum_angle` | `double` | 最小内角软目标，单位为弧度，默认 0.1°，取值范围 `[0, π/3)`。 |
 | `m_normal_cosine` | `double` | 最大相邻法向夹角软目标的余弦，默认对应 150°，取值范围 `[-1,1]`。 |
 | `m_target_edge_length` | `double` | 物理目标间距 h，采用模型单位。正值启用长边项，0 使用角度和法向项。 |
+| `m_balance_slivers` | `bool` | 对称重建的小角度代价平滑限制开关，默认关闭。 |
 
 对称操作从调用选项传入角度目标，以 `m_spacing` 作为 h。采样和重建中的翻边以 `m_seed_size` 作为 h。共享公式见[统一网格质量标准](mesh_quality.md#mesh-quality-standard)。
 

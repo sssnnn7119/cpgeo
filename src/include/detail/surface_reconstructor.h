@@ -75,7 +75,12 @@ namespace cpgeo::detail
 
     private:
         /// Stitches the sampled mesh and validates its fixed orbits and seam geometry.
-        static void apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints);
+        /// @param[in] p_source Original surface supplying the sample positions.
+        /// @param[in] p_samples Physical mesh and its corresponding unit-sphere samples.
+        /// @param[in] p_constraints Group and fixed prefix in sample numbering.
+        /// @return Validated symmetric mesh and its orbit correspondence.
+        [[nodiscard]] static SymmetricMesh apply_sample_symmetry(const SurfaceState &p_source, const SurfaceSnapshot &p_samples,
+                                                                  const SymmetryGroup &p_constraints);
 
         /// Local spring problem. Movable vertices precede its read-only boundary.
         struct SmoothingPatch

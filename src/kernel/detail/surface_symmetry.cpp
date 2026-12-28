@@ -1,7 +1,9 @@
 #include "detail/surface_symmetry.h"
+#include "detail/surface_mapper.h"
 #include "half_edge_mesh.h"
 #include "types/numerical_error.h"
 #include "utils/mesh_quality.h"
+#include "utils/sphere_frame.h"
 #include "utils/triangulation.h"
 
 #include <algorithm>
@@ -883,7 +885,7 @@ namespace cpgeo::detail
             {
                 const auto &constraints = p_geometry.m_options.m_constraints;
                 m_quality = {constraints.m_min_triangle_angle_degrees * std::numbers::pi / 180.,
-                    std::cos(constraints.m_max_normal_angle_degrees * std::numbers::pi / 180.), p_spacing};
+                    std::cos(constraints.m_max_normal_angle_degrees * std::numbers::pi / 180.), p_spacing, !m_group.empty()};
                 for (const Index vertex : constraints.m_fixed_control_indices) m_fixed[vertex] = true;
                 for (std::size_t row = 0; row < m_map.m_relations.size(); ++row)
                 {
@@ -1186,7 +1188,8 @@ namespace cpgeo::detail
                              source_topology.origin(HalfEdgeMesh::next(HalfEdgeMesh::next(opposite_edge)))});
                 }
             }
-        // Preserve coarse one-dimensional chamber spines, including fixed cap controls.
+        // A bridge may join two retained fans even when both endpoints already
+        // have faces. extract_patch keeps its ports only on distinct walls.
         // Each incident omitted face contributes its own port; no artificial face is introduced.
         for (std::size_t face_index = 0; face_index < p_mesh.m_topology.triangles().size(); ++face_index)
             if (!result.m_retained_faces[face_index])
@@ -1196,8 +1199,7 @@ namespace cpgeo::detail
                     const Index opposite_edge = source_topology.twin(source_edge);
                     const Index first_index = source_topology.origin(source_edge);
                     const Index second_index = source_topology.origin(HalfEdgeMesh::next(source_edge));
-                    if ((!result.m_face_vertices[first_index] || !result.m_face_vertices[second_index]) &&
-                        !result.m_retained_faces[opposite_edge / 3] && !removed_controls[first_index] &&
+                    if (!result.m_retained_faces[opposite_edge / 3] && !removed_controls[first_index] &&
                         !removed_controls[second_index] && p_clearance[first_index] > p_tolerance &&
                         p_clearance[second_index] > p_tolerance)
                     {
@@ -1589,6 +1591,108 @@ namespace cpgeo::detail
         return TriangleMesh{std::move(vertices), std::move(faces)};
     }
 
+    bool SurfaceSymmetry::is_mirror(const CutDomain &p_domain, const Index p_wall)
+    {
+        const auto &action = p_domain.m_group[p_wall];
+        return p_domain.m_inverse_indices[p_wall] == p_wall &&
+               std::abs(action[0] + action[5] + action[10] - 1.) < 1e-8;
+    }
+
+    void SurfaceSymmetry::space_mirror_samples(SymmetryPatch &p_patch, const CutDomain &p_domain)
+    {
+        const auto &surface = p_domain.m_surface->get();
+        const double spacing = p_domain.m_limits.m_target_edge_length;
+        const double target = .18 * spacing;
+        auto &points = p_patch.m_mesh.m_vertices;
+        std::vector<std::vector<Index>> incident(points.size());
+        const auto faces = p_patch.m_mesh.m_topology.triangles();
+        for (std::size_t face_index = 0; face_index < faces.size(); ++face_index)
+            for (const Index vertex : faces[face_index])
+                incident[vertex].push_back(static_cast<Index>(face_index));
+
+        // Consider both ends of open rails, with one move per point at junctions.
+        std::vector<Index> nearest_wall(points.size(), HalfEdgeMesh::m_invalid);
+        for (const auto &[start, end, wall] : p_patch.m_boundary_edges)
+            if (is_mirror(p_domain, wall))
+                for (const Index vertex : {start, end})
+                {
+                    auto &selected = nearest_wall[vertex];
+                    if (selected < 0 || p_domain.m_planes[wall - 1].signed_distance(points[vertex]) <
+                                        p_domain.m_planes[selected - 1].signed_distance(points[vertex]))
+                        selected = wall;
+                }
+        SurfaceMapper::PositionWorkspace workspace;
+        for (std::size_t vertex = 0; vertex < points.size(); ++vertex)
+        {
+            const Index wall = nearest_wall[vertex];
+            const Index source = p_patch.m_source_indices[vertex];
+            if (wall < 0 || static_cast<std::size_t>(source) >= p_domain.m_sample_nodes.size() ||
+                p_domain.m_fixed[source] || incident[vertex].empty())
+                continue;
+            const auto &plane = p_domain.m_planes[wall - 1];
+            const Point3 original = points[vertex];
+            const double clearance = plane.signed_distance(original);
+            if (clearance >= .5 * target)
+                continue;
+
+            // The chart origin is the sample. Solve for the shortest physical
+            // tangent displacement that increases the signed mirror distance.
+            const auto node = p_domain.m_sample_nodes[source];
+            const auto pole = difference({}, node);
+            const Point3 axis = std::abs(pole[0]) < .8 ? Point3{1., 0., 0.} : Point3{0., 1., 0.};
+            const auto tangent = unit_direction(cross_product(pole, axis));
+            const SphereFrame frame{tangent, cross_product(pole, tangent), pole};
+            const auto jacobian = SurfaceMapper{}.evaluate_in_chart(
+                surface, p_domain.m_sample_nodes.subspan(source, 1), frame, EvaluationOrder::first).m_first.front();
+            const Point3 first{jacobian[0][0], jacobian[1][0], jacobian[2][0]};
+            const Point3 second{jacobian[0][1], jacobian[1][1], jacobian[2][1]};
+            const auto transverse = cross_product(cross_product(first, second), plane.m_normal);
+            const Point2 direction{dot_product(second, transverse), -dot_product(first, transverse)};
+            const double slope = dot_product(transverse, transverse);
+            if (!(slope > 1e-12 * dot_product(first, first) * dot_product(second, second)))
+                continue;
+
+            double scale = (target - clearance) / slope;
+            for (int attempt = 0; attempt < 6; ++attempt, scale *= .5)
+            {
+                const Point2 offset{scale * direction[0], scale * direction[1]};
+                if (!std::isfinite(offset[0]) || !std::isfinite(offset[1]))
+                    break;
+                const auto trial_node = utils::lift_from_chart(offset, frame);
+                Point3 trial;
+                try
+                {
+                    trial = SurfaceMapper::evaluate_position(surface, trial_node, workspace);
+                    if (workspace.m_control_indices.size() < 3)
+                        continue;
+                }
+                catch (const NumericalError &)
+                {
+                    continue; // Outside basis coverage. Retry closer to the original sample.
+                }
+                if (length(difference(trial, original)) > .25 * spacing ||
+                    !(plane.signed_distance(trial) > clearance) ||
+                    std::ranges::any_of(p_domain.m_planes, [&](const CuttingPlane &p_plane) {
+                        return p_plane.signed_distance(trial) < std::min(clearance, p_plane.signed_distance(original));
+                    }))
+                    continue;
+                const bool valid = std::ranges::all_of(incident[vertex], [&](const Index p_face) {
+                    const auto &face = faces[p_face];
+                    const auto corner = std::ranges::find(face, vertex) - face.begin();
+                    const auto &start = points[face[(corner + 1) % 3]];
+                    const auto &end = points[face[(corner + 2) % 3]];
+                    const auto before = normal(original, start, end);
+                    return dot_product(before, normal(trial, start, end)) > .5 * dot_product(before, before);
+                });
+                if (valid)
+                {
+                    points[vertex] = trial;
+                    break;
+                }
+            }
+        }
+    }
+
     SurfaceSymmetry::SymmetryPatch SurfaceSymmetry::extract_patch(const TriangleMesh &p_source, const CutDomain &p_domain,
                                                                   const double p_margin, std::span<const Index> p_collar_anchors) const
     {
@@ -1633,6 +1737,48 @@ namespace cpgeo::detail
             if (neighbor < 0)
                 throw NumericalError("A cut edge has no neighboring chamber");
             boundary_sides[std::minmax(start, end)].push_back({start, end, neighbor});
+        }
+
+        // Two newly inserted tips can form a three-edge mirror loop attached
+        // to the retained mesh only at its third vertex. Mirroring that loop
+        // would create a separate closed shell sharing two nonmanifold vertices.
+        if (p_domain.m_surface && p_source.m_vertices.size() > p_domain.m_sample_nodes.size())
+        {
+            const auto source_faces = p_source.m_topology.triangles();
+            std::vector<int> incidence(p_source.m_vertices.size());
+            for (std::size_t index = 0; index < source_faces.size(); ++index)
+                if (region.m_retained_faces[index])
+                    for (const Index vertex : source_faces[index])
+                        ++incidence[vertex];
+            for (std::size_t index = 0; index < source_faces.size(); ++index)
+            {
+                if (!region.m_retained_faces[index])
+                    continue;
+                const auto &face = source_faces[index];
+                const auto tip = [&](const Index p_vertex) {
+                    return static_cast<std::size_t>(p_vertex) >= p_domain.m_sample_nodes.size() &&
+                           incidence[p_vertex] == 1;
+                };
+                if (std::ranges::count_if(face, tip) != 2 ||
+                    !std::ranges::any_of(face, [&](const Index p_vertex) { return incidence[p_vertex] > 1; }))
+                    continue;
+                const auto wall = [&](const Index p_first, const Index p_second) {
+                    const auto found = boundary_sides.find(std::minmax(p_first, p_second));
+                    return found != boundary_sides.end() && found->second.size() == 1
+                        ? found->second.front()[2] : HalfEdgeMesh::m_invalid;
+                };
+                const Index neighbor = wall(face[0], face[1]);
+                if (neighbor < 0 || wall(face[1], face[2]) != neighbor || wall(face[2], face[0]) != neighbor ||
+                    !is_mirror(p_domain, neighbor))
+                    continue;
+                region.m_retained_faces[index] = false;
+                for (std::size_t corner = 0; corner < 3; ++corner)
+                {
+                    if (tip(face[corner]))
+                        region.m_face_vertices[face[corner]] = false;
+                    boundary_sides.erase(std::minmax(face[corner], face[(corner + 1) % 3]));
+                }
+            }
         }
 
         SymmetryPatch patch;
@@ -1682,6 +1828,8 @@ namespace cpgeo::detail
                         corners.insert({local[vertex], static_cast<Index>(plane + 1)});
             }
         patch.m_corner_neighbors.assign(corners.begin(), corners.end());
+        if (p_domain.m_surface)
+            space_mirror_samples(patch, p_domain);
         return patch;
     }
 
@@ -1774,9 +1922,7 @@ namespace cpgeo::detail
         for (std::size_t neighbor_index = 1; neighbor_index < group.size(); ++neighbor_index)
         {
             const Index inverse_index = p_domain.m_inverse_indices[neighbor_index];
-            const bool mirror_wall = static_cast<std::size_t>(inverse_index) == neighbor_index &&
-                                     std::abs(group[neighbor_index][0] + group[neighbor_index][5] +
-                                              group[neighbor_index][10] - 1.) < 1e-8;
+            const bool mirror_wall = is_mirror(p_domain, static_cast<Index>(neighbor_index));
             for (std::size_t copy_index = 0; copy_index < group.size(); ++copy_index)
             {
                 const Index target_copy =
@@ -2253,9 +2399,18 @@ namespace cpgeo::detail
             }
             if (!candidate) continue;
             if (!best) overlong_preferred_seam = candidate->m_quality.m_longest_edge > 2.5 * p_options.m_spacing;
-            if (!best || candidate->m_quality.m_minimum_angle > best->m_quality.m_minimum_angle)
+            // Prefer wider angles between fold-free cuts. Include the excess
+            // normal cost for opposing faces when comparing reconstruction cuts.
+            const auto score = [&](const SeamQuality &p_quality) {
+                if (!p_domain.m_limits.m_balance_slivers)
+                    return -p_quality.m_minimum_angle;
+                return p_quality.m_worst_face_cost + std::max(0., p_quality.m_worst_normal_cost - 1.);
+            };
+            if (!best || score(candidate->m_quality) < score(best->m_quality))
                 best = std::move(candidate);
-            if (best->m_quality.m_minimum_angle >= std::numbers::pi / 12.) break;
+            if (best->m_quality.m_minimum_angle >= std::numbers::pi / 12. &&
+                (!p_domain.m_limits.m_balance_slivers || best->m_quality.m_worst_normal_cost <= 1.))
+                break;
         }
         return best;
     }
@@ -2309,13 +2464,16 @@ namespace cpgeo::detail
     }
 
     SymmetricMesh SurfaceSymmetry::build_group(const SurfaceSnapshot &p_source,
-                                                const SymmetryGroup &p_options, const bool p_refine_sample) const
+                                                const SymmetryGroup &p_options,
+                                                const std::optional<std::reference_wrapper<const SurfaceState>> p_surface) const
     {
+        if (p_surface && p_source.m_reference_nodes.size() != p_source.m_control_mesh.m_vertices.size())
+            throw std::invalid_argument("A reconstruction sample requires a matching reference point");
         auto domain = prepare_cut_domain(p_source.m_control_mesh, p_options);
         std::exception_ptr last_failure;
         for (const bool refine_cut : {false, true})
         {
-            if (refine_cut && !p_refine_sample) break;
+            if (refine_cut && !p_surface) break;
             std::optional<TriangleMesh> refined;
             if (refine_cut)
             {
@@ -2338,6 +2496,9 @@ namespace cpgeo::detail
                 refined.emplace(subdivide_boundary_edges(mesh, refinement));
                 domain = prepare_cut_domain(*refined, p_options);
             }
+            domain.m_limits.m_balance_slivers = p_surface.has_value();
+            domain.m_surface = p_surface;
+            domain.m_sample_nodes = p_source.m_reference_nodes;
             const auto &mesh = refined ? *refined : p_source.m_control_mesh;
             // Try alternative alignments and cuts before branching on intersecting faces.
             for (const int path_budget : {1, 256})

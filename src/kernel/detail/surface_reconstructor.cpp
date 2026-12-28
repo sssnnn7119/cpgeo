@@ -891,15 +891,14 @@ namespace cpgeo::detail
                     vertices[controls.m_free_vertices[column]][axis] += displacements[column][axis];
     }
 
-    void SurfaceReconstructor::apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints)
+    SymmetricMesh SurfaceReconstructor::apply_sample_symmetry(const SurfaceState &p_source, const SurfaceSnapshot &p_samples,
+                                                                const SymmetryGroup &p_constraints)
     {
-        SurfaceSnapshot sampled;
-        sampled.m_control_mesh = std::move(p_controls.m_mesh);
-        auto stitched = SurfaceSymmetry{}.build_group(sampled, p_constraints, true);
+        auto stitched = SurfaceSymmetry{}.build_group(p_samples, p_constraints, std::cref(p_source));
         if (stitched.m_correspondence.m_fixed_count != p_constraints.m_fixed_control_indices.size())
             throw NumericalError("The cut removes an established fixed orbit");
         SurfaceSymmetry::validate_seams(stitched.m_mesh, 0);
-        p_controls = std::move(stitched);
+        return stitched;
     }
 
     SurfaceState SurfaceReconstructor::reconstruct(const SurfaceState &p_source,
@@ -910,8 +909,11 @@ namespace cpgeo::detail
 
         auto settings = p_source.m_geometry.m_options;
         auto &fixed = settings.m_constraints.m_fixed_control_indices;
-        SymmetricMesh controls{sample_mesh(p_source, p_options.m_sampling, {}, 0, fixed), {}};
-        auto &vertices = controls.m_mesh.m_vertices;
+        SurfaceSnapshot samples;
+        samples.m_control_mesh = sample_reference_mesh(p_source, p_options.m_sampling, {}, 0, fixed);
+        auto &vertices = samples.m_control_mesh.m_vertices;
+        samples.m_reference_nodes = std::move(vertices);
+        vertices = m_mapper.evaluate_reference(p_source, samples.m_reference_nodes).m_positions;
         // The sampled positions are fitting targets. The control mesh keeps the prescribed positions.
         const std::vector<Point3> fixed_targets(vertices.begin(), vertices.begin() + fixed.size());
         for (std::size_t seed = 0; seed < fixed.size(); ++seed)
@@ -920,8 +922,8 @@ namespace cpgeo::detail
 
         // Replicate and stitch the primary region for models with symmetry constraints.
         const bool symmetric = !settings.m_constraints.m_generators.empty();
-        if (symmetric)
-            apply_sample_symmetry(controls, settings.m_constraints);
+        auto controls = symmetric ? apply_sample_symmetry(p_source, samples, settings.m_constraints)
+                                  : SymmetricMesh{std::move(samples.m_control_mesh), {}};
 
         // Parameterize the sampled mesh, then rebuild its basis if the edge sweep changes connectivity.
         auto candidate = m_builder.build(std::move(controls.m_mesh), settings, std::move(controls.m_correspondence));

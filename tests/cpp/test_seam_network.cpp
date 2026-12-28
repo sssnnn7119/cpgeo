@@ -1,3 +1,5 @@
+#include "detail/surface_builder.h"
+#include "detail/surface_mapper.h"
 #include "detail/surface_symmetry.h"
 #include "half_edge_mesh.h"
 #include "mesh_fixture.h"
@@ -6,6 +8,56 @@
 #include <set>
 
 using namespace fixture;
+
+/// Checks that mirror spacing moves a retained sample along the curved source equator.
+static void check_mirror_sample_spacing()
+{
+    const auto mesh = waisted_mesh(9, 8);
+    auto nodes = mesh.m_vertices;
+    for (auto &node : nodes)
+    {
+        const double norm = std::sqrt(dot_product(node, node));
+        for (auto &component : node)
+            component /= norm;
+    }
+    const auto source = detail::SurfaceBuilder{}.build(mesh, {.m_influence_count = 14}, {}, nodes);
+    auto samples = source.m_geometry;
+    for (auto &node : samples.m_reference_nodes)
+    {
+        const auto original = node;
+        node[0] = original[0] * std::cos(.01) - original[1] * std::sin(.01);
+        node[1] = original[1] * std::cos(.01) + original[0] * std::sin(.01);
+    }
+    auto &positions = samples.m_control_mesh.m_vertices;
+    positions = detail::SurfaceMapper{}.evaluate_reference(source, samples.m_reference_nodes).m_positions;
+    const AffineTransform mirror_y{1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0};
+    const AffineTransform mirror_x{-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    constexpr double spacing = .25;
+    const auto result = detail::SurfaceSymmetry{}.build_group(samples, {{mirror_y, mirror_x}, spacing},
+                                                               std::cref(source));
+    CHECK(result.m_mesh.m_topology.boundary_loops().empty());
+    const auto &equator = positions[1 + 4 * 8];
+    const auto distance = [&](const Point3 &p_point) {
+        return std::hypot(p_point[0] - equator[0], p_point[1] - equator[1], p_point[2] - equator[2]);
+    };
+    const auto &adjusted = *std::ranges::min_element(result.m_mesh.m_vertices, {}, distance);
+    CHECK(equator[1] < .09 * spacing);
+    CHECK(adjusted[1] > .15 * spacing && distance(adjusted) <= .25 * spacing);
+
+    // Independently invert the equator by its monotone Y coordinate.
+    double lower = 0., upper = .2;
+    for (int step = 0; step < 48; ++step)
+    {
+        const double angle = .5 * (lower + upper);
+        const auto point = detail::SurfaceMapper::evaluate_position(source, {std::cos(angle), std::sin(angle), 0.});
+        if (point[1] < adjusted[1])
+            lower = angle;
+        else
+            upper = angle;
+    }
+    const auto expected = detail::SurfaceMapper::evaluate_position(source, {std::cos(lower), std::sin(lower), 0.});
+    CHECK(std::hypot(adjusted[0] - expected[0], adjusted[1] - expected[1], adjusted[2] - expected[2]) < 1e-9);
+}
 
 /// Verifies that a near-plane interior dent survives boundary-connected collar erosion.
 static void check_interior_dent()
@@ -174,6 +226,7 @@ static void check_parallel_networks()
 /// Exercises cutting connectivity, multiway pole junctions and paired seam strips.
 int main()
 {
+    check_mirror_sample_spacing();
     check_interior_dent();
     for (const std::size_t port_count : {3, 4, 6})
         check_multiway_junction(port_count);
