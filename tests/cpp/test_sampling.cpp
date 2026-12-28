@@ -3,6 +3,21 @@
 
 using namespace fixture;
 
+/// Checks that the final subdivision leaves no near-coincident neighbors at the waist.
+/// @param[in] p_surface Waisted surface whose last split creates a short edge.
+static void check_final_short_edges(const CPGEO &p_surface)
+{
+    constexpr double spacing = .2;
+    const auto sample = p_surface.sample_mesh({.m_seed_size = spacing, .m_smoothing_sweeps = 0});
+    for (const auto &face : sample.m_topology.triangles())
+        for (std::size_t corner = 0; corner < face.size(); ++corner)
+        {
+            const auto &start = sample.m_vertices[face[corner]];
+            const auto &end = sample.m_vertices[face[(corner + 1) % face.size()]];
+            CHECK(std::hypot(start[0] - end[0], start[1] - end[1], start[2] - end[2]) >= .5 * spacing);
+        }
+}
+
 /// Checks the sweep volume bound, fixed seed prefix, and agreement between serial and parallel
 /// sampling.
 ///
@@ -12,6 +27,7 @@ int main()
     set_max_threads(1);
     const auto mesh = waisted_mesh(11, 24);
     const CPGEO surface(view(mesh), {.m_influence_count = 12});
+    check_final_short_edges(surface);
     const auto seeds = surface.snapshot().m_reference_nodes;
     constexpr std::size_t fixed = 3;
     const SamplingOptions options{.m_seed_size = 0.20, .m_smoothing_sweeps = 1};

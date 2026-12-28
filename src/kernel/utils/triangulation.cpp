@@ -1,4 +1,6 @@
 #include "utils/triangulation.h"
+#include "detail/face_index.h"
+#include <optional>
 #include "types/numerical_error.h"
 #include "utils/chart_derivatives.h"
 #include "utils/mesh_quality.h"
@@ -280,6 +282,7 @@ namespace cpgeo::utils
             p_quality.m_normal_cosine > 1. || !std::isfinite(p_quality.m_target_edge_length) ||
             p_quality.m_target_edge_length < 0.)
             throw std::invalid_argument("Invalid mesh quality targets");
+        std::optional<detail::FaceIndex> collisions;
         for (std::size_t pass = 0; pass < p_limit; ++pass)
         {
             bool changed = false;
@@ -304,8 +307,17 @@ namespace cpgeo::utils
                         std::ranges::any_of(candidate.m_replacement_faces, within_copy))
                         continue;
                 }
-                if (improves_edge_flip(p_positions, p_mesh, candidate, p_reference_points, p_quality))
-                    changed |= p_mesh.flip_edge(candidate);
+                if (!improves_edge_flip(p_positions, p_mesh, candidate, p_reference_points, p_quality))
+                    continue;
+                if (!collisions)
+                    collisions.emplace(p_positions, p_mesh);
+                const std::array<Index, 2> slots{half_edge_index / 3, opposite / 3};
+                if (!collisions->intersects(p_positions, slots, candidate.m_replacement_faces) &&
+                    p_mesh.flip_edge(candidate))
+                {
+                    collisions->refresh(p_positions, candidate);
+                    changed = true;
+                }
             }
             if (!changed)
                 break;

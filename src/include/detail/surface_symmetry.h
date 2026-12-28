@@ -138,10 +138,9 @@ namespace cpgeo::detail
         struct SeamQuality
         {
             double m_longest_edge = 0.;
-            double m_worst_face_cost = 0.;
             double m_worst_normal_cost = 0.;
             double m_minimum_angle = std::numbers::pi;
-            double m_total_face_cost = 0.;
+            double m_cost = 0.;
         };
 
         struct CutCandidate
@@ -166,8 +165,6 @@ namespace cpgeo::detail
         /// Measures angles, edge lengths and costs on newly constructed faces.
         static SeamQuality seam_quality(const TriangleMesh &p_mesh, std::size_t p_order, std::size_t p_original_primaries,
                                         std::size_t p_source_faces, std::size_t p_faces_per_copy, const MeshQualityOptions &p_quality);
-        /// Compares a refined seam with its original cut.
-        static bool improves_seam(const SeamQuality &after, const SeamQuality &before);
         /// Checks physical control clearance from all primary chamber walls.
         static void validate_cut_clearance(const TriangleMesh &p_mesh, const CutDomain &p_domain, double p_tolerance);
         /// Places fixed primary and image controls first in both the mesh and its correspondence table.
@@ -209,7 +206,7 @@ namespace cpgeo::detail
         /// @param[in] p_context Existing boundary incidence for this patch.
         /// @param[in] p_triangles Proposed patch faces in physical winding.
         /// @param[in] p_limits Shared soft quality targets.
-        /// @return Sum of face costs, external normal costs and unique internal normal costs.
+        /// @return Mean cost of faces and their internal and boundary adjacencies.
         [[nodiscard]] static double patch_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
                                                 std::span<const Triangle> p_triangles,
                                                 const MeshQualityOptions &p_limits);
