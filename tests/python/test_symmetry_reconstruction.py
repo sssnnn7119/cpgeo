@@ -390,18 +390,28 @@ def test_zipper_can_close_same_side_ears(recessed_nodes, symmetry_html):
         result = surface.symmetry([symmetry_mirror("xz")], seed_size=0.8)
         symmetry_html(result, influence_count=8)
     tree = cKDTree(result.control_points)
+    ear_patterns = []
     for start in (count, 2 * count):
         distance, arc = tree.query(points[start + 1 : start + 3 + recessed_nodes])
         numpy.testing.assert_array_equal(distance, 0.0)
         # The chord spanning the entire recess bounds an ear and a cross-rail face.
         ear_faces = numpy.isin(result.triangles, arc).all(axis=1)
         assert ear_faces.sum() == recessed_nodes
+        # Compare connectivity in rail order, independent of copy indices and winding.
+        local_index = {vertex: index for index, vertex in enumerate(arc)}
+        ear_patterns.append(
+            {
+                tuple(sorted(local_index[vertex] for vertex in face))
+                for face in result.triangles[ear_faces]
+            }
+        )
         incident = (
             numpy.isin(result.triangles, numpy.take(arc, [0, -1])).sum(axis=1) == 2
         )
         assert incident.sum() == 2 and (incident & ear_faces).sum() == 1
         (bridge,) = result.triangles[incident & ~ear_faces]
         assert numpy.ptp(numpy.sign(result.control_points[bridge, 1])) == 2
+    assert ear_patterns[0] == ear_patterns[1]
 
 
 def test_combined_reconstruction_refines_a_coarse_chamber(symmetry_html):

@@ -1,8 +1,8 @@
 #pragma once
 
+#include <array>
 #include <exception>
 #include <functional>
-#include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -85,13 +85,6 @@ namespace cpgeo::detail
             std::vector<std::vector<Index>> m_second_candidates;
         };
 
-        /// Face positions of an interior intersection in one candidate patch.
-        struct SeamConflict
-        {
-            Index m_first_face = -1;
-            Index m_second_face = -1;
-        };
-
         /// Plane data used exclusively to delimit the primary symmetry region.
         struct CuttingPlane
         {
@@ -126,7 +119,7 @@ namespace cpgeo::detail
             /// One override per original control when a radial cut has been cancelled.
             std::vector<Membership> m_membership;
             MeshQualityOptions m_limits;
-            int m_strip_path_budget = 1;
+            std::size_t m_backtrack_limit = 64;
             std::optional<std::reference_wrapper<const SurfaceState>> m_surface;
             std::span<const Point3> m_sample_nodes;
         };
@@ -141,12 +134,6 @@ namespace cpgeo::detail
         /// @param[in,out] p_patch Cut patch in primary numbering before group replication.
         /// @param[in] p_domain Mirror planes, reference samples and fixed controls.
         static void space_mirror_samples(SymmetryPatch &p_patch, const CutDomain &p_domain);
-
-        /// Shortens boundary rails using matching vertices from the inverse wall.
-        /// @param[in,out] p_patch Primary patch whose rails and faces are edited.
-        /// @param[in] p_domain Group actions, inverse walls, fixed controls and quality targets.
-        /// @return True if a rail was shortened.
-        static bool close_rail_ears(SymmetryPatch &p_patch, const CutDomain &p_domain);
 
         struct SeamQuality
         {
@@ -169,15 +156,20 @@ namespace cpgeo::detail
         std::optional<CutCandidate> select_stitched_cut(
             const TriangleMesh &p_source, const SymmetryGroup &p_options, const CutDomain &p_domain,
             std::exception_ptr &p_last_failure) const;
-        /// Compares zipper solutions on the original rails and on rails shortened by ear closure.
-        std::optional<CutCandidate> stitch_rail_variants(const SymmetryPatch &p_patch, std::size_t p_original_count,
-                                                        const CutDomain &p_domain, std::exception_ptr &p_last_failure) const;
+        /// Stitches a single cut with both same-side and cross-strip moves.
+        /// @param[in] p_patch Retained primary vertices, faces and seam boundaries.
+        /// @param[in] p_original_count Number of original primary vertices preceding any inserted sites.
+        /// @param[in] p_domain Group, quality targets and backtracking limit.
+        /// @param[out] p_last_failure Most recent geometric failure if this cut cannot be stitched.
+        /// @return A closed candidate and its quality, or an empty result on failure.
+        std::optional<CutCandidate> stitch_candidate(const SymmetryPatch &p_patch, std::size_t p_original_count,
+                                                     const CutDomain &p_domain, std::exception_ptr &p_last_failure) const;
         /// Restores or inserts boundary controls and evaluates the adjusted cut.
         std::optional<CutCandidate> stitch_refined_boundary(const TriangleMesh &p_source, const SymmetryPatch &p_patch,
             const CutDomain &p_domain, const SymmetryGroup &p_options, double p_width, std::exception_ptr &p_last_failure) const;
         /// Measures angles, edge lengths and costs on newly constructed faces.
         static SeamQuality seam_quality(const TriangleMesh &p_mesh, std::size_t p_order, std::size_t p_original_primaries,
-                                        std::size_t p_source_faces, std::size_t p_faces_per_copy, const MeshQualityOptions &p_quality);
+                                        std::size_t p_faces_per_copy, const MeshQualityOptions &p_quality);
         /// Checks the retained seams and rejects coincident symmetry images.
         /// @param[in] p_candidate Stitched mesh before the fixed-prefix permutation.
         /// @param[in] p_domain Cutting planes and source membership.
@@ -187,11 +179,11 @@ namespace cpgeo::detail
         /// Places fixed primary and image controls first in both the mesh and its correspondence table.
         static void index_fixed_orbits(SymmetricMesh &p_stitched, std::span<const Index> p_source_indices, std::span<const char> p_fixed);
 
-        /// Locates the first interior crossing among proposed faces, including shared-control cases.
+        /// Checks a junction fan for repeated directed edges and interior intersections.
         /// @param[in] p_mesh Physical positions used by all proposed faces.
         /// @param[in] p_triangles Candidate patch connectivity.
-        /// @return Conflicting face positions, or two invalid indices for a valid patch.
-        [[nodiscard]] static SeamConflict seam_conflict(const TriangleMesh &p_mesh, std::span<const Triangle> p_triangles);
+        /// @return True if any pair of proposed faces conflicts.
+        [[nodiscard]] static bool has_seam_conflict(const TriangleMesh &p_mesh, std::span<const Triangle> p_triangles);
 
         /// Builds reusable topology and collision data for a bounded seam solve.
         /// @param[in] p_mesh Existing physical triangles.
@@ -228,41 +220,36 @@ namespace cpgeo::detail
                                                 std::span<const Triangle> p_triangles,
                                                 const MeshQualityOptions &p_limits);
 
-        struct StripGrid
+        /// One reversible ear or bridge on the current pair of fronts.
+        struct StripMove
         {
-            static constexpr double unscored = -1.;
-            std::span<const Index> m_first, m_second;
-            bool m_reverse;
-            std::vector<std::array<double, 2>> m_face_costs;
-            std::vector<std::vector<std::size_t>> m_retry_columns;
+            double m_cost;
+            Triangle m_face;
+            std::size_t m_side;
+            bool m_ear;
+            Index m_removed;
         };
 
-        struct StripPath
+        /// Ranked choices at one depth of the iterative strip search.
+        struct StripDecision
         {
-            double m_cost = std::numeric_limits<double>::infinity();
-            std::vector<Triangle> m_faces;
-            std::set<Triangle> m_excluded;
+            std::array<StripMove, 4> m_moves{};
+            std::size_t m_count = 0, m_next = 0;
         };
 
-        /// Solves the two-rail recurrence with a specified set of forbidden triangles.
-        static StripPath minimum_cost_strip(StripGrid &p_grid, const TriangleMesh &p_mesh,
-            const StitchingContext &p_context, const MeshQualityOptions &p_limits, const std::set<Triangle> &p_excluded);
-        /// Restricts subsequent solves to scored cells with a route to the end of the strip.
-        static void collect_reachable_columns(StripGrid &p_grid);
-
-        /// Triangulates a strip with a previous-face state and closed-loop normal compatibility.
+        /// Greedily adds a bridge or ear, undoing failed choices on either rail.
         /// @param[in] p_first First rim in strip order.
-        /// @param[in] p_second Other rim in reverse boundary order.
-        /// @param[in] p_mesh Copied physical mesh including all previously committed faces.
-        /// @param[in] p_context Collision and edge-incidence data covering both rails.
-        /// @param[in] p_reverse Reverses each proposed triangle for a reflected source tile.
-        /// @param[in] p_limits Soft normal-angle and minimum triangle-angle targets.
-        /// @param[in] p_path_budget Maximum number of complete paths checked for this alignment.
-        /// @return A geometrically admissible strip.
-        [[nodiscard]] static HalfEdgeMesh stitch_strip_path(std::span<const Index> p_first,
-                                                std::span<const Index> p_second, const TriangleMesh &p_mesh,
-                                                const StitchingContext &p_context, bool p_reverse, const MeshQualityOptions &p_limits,
-                                                int p_path_budget);
+        /// @param[in] p_second Second rim in reverse boundary order.
+        /// @param[in] p_mesh Physical mesh with previous strips and junctions.
+        /// @param[in] p_context Existing faces and edge incidences near this strip.
+        /// @param[in] p_reverse Reverses winding on reflected copies.
+        /// @param[in] p_domain Shared quality targets, fixed sites and backtracking limit.
+        /// @param[in] p_sources Source index per primary site, in copy order.
+        /// @return A complete strip with the supplied oriented boundary.
+        [[nodiscard]] static HalfEdgeMesh stitch_strip_path(
+            std::span<const Index> p_first, std::span<const Index> p_second, const TriangleMesh &p_mesh,
+            const StitchingContext &p_context, bool p_reverse, const CutDomain &p_domain,
+            std::span<const Index> p_sources);
 
         /// Lists inward bisectors indexed by the neighboring group element.
         /// @param[in] p_group Finite group with identity first.
@@ -374,9 +361,14 @@ namespace cpgeo::detail
         static SymmetricMesh copy_primary_patch(const SymmetryPatch &p_patch, std::span<const AffineTransform> p_group);
         /// Collects oriented edge incidence for interface pairing.
         static EdgeWindings copied_edge_windings(const HalfEdgeMesh &p_topology);
-        /// Tries ranked alignments and returns a geometrically admissible strip.
+        /// Compares both traversal directions at the first feasible alignment.
+        /// @param[in] p_mesh Copied faces, junctions and completed strips.
+        /// @param[in] p_interface Paired boundary chains and winding.
+        /// @param[in] p_domain Quality targets, fixed sites and backtracking limit.
+        /// @param[in] p_sources Original vertex indices in primary order.
+        /// @return Valid strip with the lower mean patch cost.
         static HalfEdgeMesh select_zipper_strip(const TriangleMesh &p_mesh, const SeamInterface &p_interface,
-                                               const CutDomain &p_domain);
+                                               const CutDomain &p_domain, std::span<const Index> p_sources);
         /// Checks closure and optimizes seam diagonals with geometric rollback.
         static void optimize_closed_seams(TriangleMesh &p_mesh, std::size_t p_preserved_faces,
                                           std::size_t p_copy_size, const MeshQualityOptions &p_limits);
@@ -384,7 +376,7 @@ namespace cpgeo::detail
         /// Copies source faces and records each primary/image relation during vertex creation.
         /// Preserves copied faces and the validated junction and strip triangulations.
         /// @param[in] p_patch Retained source topology and boundary edges.
-        /// @param[in] p_domain Group transformations, mesh quality targets and path search budget.
+        /// @param[in] p_domain Group transformations, mesh quality targets and backtracking limit.
         /// @return Stitched mesh and correspondence in copy order.
         [[nodiscard]] SymmetricMesh copy_and_stitch(const SymmetryPatch &p_patch,
                                                     const CutDomain &p_domain) const;
