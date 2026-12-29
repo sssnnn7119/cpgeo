@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <numbers>
 #include <numeric>
 #include <type_traits>
 #include <utility>
@@ -17,6 +19,33 @@ namespace
         if (!p_condition)
         {
             throw std::runtime_error("CPGEO C++ API check failed");
+        }
+    }
+
+    /// Exercise both STEP entry points on a reconstructed, well-supported sphere.
+    /// @param[in] p_fitted_path Destination for the fitted patch collection.
+    /// @param[in] p_direct_path Optional destination for direct surface export.
+    void check_step_export(const char *p_fitted_path, const char *p_direct_path)
+    {
+        // The sparse octahedron below can fold after reconstruction. Use the
+        // twelve unit vertices of an icosahedron for the CAD round trip.
+        const double minor = 1. / std::hypot(1., std::numbers::phi);
+        const double major = minor * std::numbers::phi;
+        const double nodes[] = {0, -minor, -major, 0, -minor, major, 0, minor, -major, 0, minor, major,
+                                -major, 0, -minor, major, 0, -minor, -major, 0, minor, major, 0, minor,
+                                -minor, -major, 0, -minor, major, 0, minor, -major, 0, minor, major, 0};
+        const auto mesh = triangulate_reference(nodes);
+        CPGEO sphere(MeshView::from(*mesh), {8}, nodes);
+        sphere.reconstruct({{0.35, 2}, false, 0.1});
+        constexpr FitOptions options{0.02, 16, 16};
+        const auto patches = sphere.fit_spline_patches(options);
+        require(patches->m_patch_count > 0 && patches->m_max_error <= options.m_tolerance);
+        std::fprintf(stderr, "Writing fitted STEP to %s\n", p_fitted_path);
+        patches.write_step(p_fitted_path);
+        if (p_direct_path)
+        {
+            std::fprintf(stderr, "Writing direct STEP to %s\n", p_direct_path);
+            sphere.export_step(p_direct_path, options);
         }
     }
 
@@ -42,6 +71,7 @@ namespace
 /// @param[in] p_argv Optional model and STEP output paths for the Python consumer.
 /// @return Zero when all checks pass.
 int main(int p_argc, char **p_argv)
+try
 {
     using namespace cpgeo::api;
     static_assert(!std::is_copy_constructible_v<CPGEO> && std::is_nothrow_move_constructible_v<CPGEO>);
@@ -131,6 +161,7 @@ int main(int p_argc, char **p_argv)
     expect_invalid([] { (void)CPGEO::load(std::span<const std::uint8_t>{}); });
     if (p_argc >= 2)
     {
+        std::fprintf(stderr, "Checking model round trip at %s\n", p_argv[1]);
         surface.save(p_argv[1]);
         const auto loaded = CPGEO::load(p_argv[1]);
         require(loaded.snapshot()->m_symmetry.m_transform_count == 2);
@@ -148,8 +179,12 @@ int main(int p_argc, char **p_argv)
     expect_invalid([&] { patches.write_step(""); });
     expect_invalid([&] { sampled.export_step(""); });
     if (p_argc >= 3)
-        patches.write_step(p_argv[2]);
-    if (p_argc >= 4)
-        sampled.export_step(p_argv[3], options);
+        check_step_export(p_argv[2], p_argc >= 4 ? p_argv[3] : nullptr);
     set_max_threads(0);
+    return 0;
+}
+catch (const std::exception &error)
+{
+    std::fprintf(stderr, "CPGEO C++ API test failed: %s\n", error.what());
+    return 1;
 }
