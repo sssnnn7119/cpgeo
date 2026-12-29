@@ -1,0 +1,90 @@
+{
+  "all_models": ["test_archived_model"],
+  "models": {
+    "bending_cavity_before_reconstruction.cpgeo": {
+      "test_reference_sphere": {"mean_limit": 1.5, "percentile_limit": 2.0},
+      "test_step_fit": {"tolerance": 0.01, "max_spans": 64}
+    },
+    "bending_outer_before_reconstruction.cpgeo": {
+      "test_reference_sphere": {"mean_limit": 1.5, "percentile_limit": 2.0},
+      "test_step_fit": {"tolerance": 0.01, "max_spans": 64}
+    },
+    "bending_cavity_sparse_reference.cpgeo": {
+      "test_reference_sphere": {"mean_limit": 1.2, "percentile_limit": 1.5}
+    },
+    "workspace3t_step21_middle_cavity.cpgeo": {
+      "test_reference_sphere": {"mean_limit": 1.2, "percentile_limit": 1.5}
+    },
+    "workspace3t_step45_middle_cavity.cpgeo": {
+      "test_reconstruction": {"seed_size": 1.0, "quadrature": true}
+    },
+    "bending_cavity_iteration18_symmetry_expected.cpgeo": {},
+    "bending_cavity_iteration18_symmetry.cpgeo": {
+      "test_symmetry": {"id": "bending18", "group": "double_mirror", "mapping_stride": 16, "compare_preview": true}
+    },
+    "combined_symmetry_reconstruction.cpgeo": {
+      "test_symmetry": {"id": "combined", "group": "double_mirror_z6", "minimum_angle": 1.0, "fixed_count": 72}
+    },
+    "twisted_cavity_reconstruction.cpgeo": {
+      "test_symmetry": [
+        {"id": "cavity90", "group": "rotation_z3", "minimum_angle": 1.0, "normal_limit": 90, "seam_quality": true},
+        {"id": "cavity150", "group": "rotation_z3", "minimum_angle": 1.0, "normal_limit": 150, "seam_quality": true}
+      ]
+    },
+    "twisted_outer_first_reconstruction.cpgeo": {
+      "test_symmetry": {"id": "outer_first", "group": "rotation_z3", "seam_quality": true, "distortion": true}
+    },
+    "twisted_outer_step11_reconstruction.cpgeo": {
+      "test_symmetry": {"id": "outer11", "group": "rotation_z3", "seam_quality": true}
+    },
+    "workspace_outer_before_symmetry.cpgeo": {
+      "test_symmetry": {"id": "workspace", "group": "mirror_xz", "mapping_stride": 64, "mirror_clearance": 1e-8, "fixed_count": 444}
+    },
+    "workspace_outer_iter5_before_symmetry.cpgeo": {
+      "test_symmetry": {"id": "workspace5", "group": "mirror_xz", "mapping_stride": 64, "mirror_clearance": 1e-8, "fixed_count": 444, "compare_preview": true}
+    },
+    "workspace_outer_iter11_before_symmetry.cpgeo": {
+      "test_symmetry": {"id": "workspace11", "group": "mirror_xz", "mapping_stride": 64, "mirror_clearance": 1e-8, "fixed_count": 444}
+    },
+    "workspace_outer_iter16_before_symmetry.cpgeo": {
+      "test_symmetry": {"id": "workspace16", "group": "mirror_xz", "fixed_count": 444, "discarded_face": [48, 49, 50], "cap_heights": [0, 80]}
+    },
+    "workspace_outer_first_before_symmetry.cpgeo": {
+      "test_symmetry": {"id": "workspace_first", "group": "mirror_xz", "fixed_count": 444, "zipper_quality": true}
+    },
+    "workspace_cavity_cap_before_symmetry.cpgeo": {
+      "test_symmetry": {"id": "workspace_cavity", "group": "mirror_xz", "apply": false, "upper_rim": 48.0}
+    },
+    "extension_step12_before_stitch.cpgeo": {
+      "test_symmetry": {"id": "extension12", "group": "double_mirror_z3", "source_count": 4931, "fixed_count": 0, "normal_percentile": 1}
+    },
+    "workspace3t_step0_initial_outer.cpgeo": {
+      "test_reconstruction": {"seed_size": 1.0, "initial_symmetry": {"id": "workspace_initial", "group": "mirror_xz"}, "order": 2, "fixed_count": 444}
+    },
+    "coarse_combined_reconstruction.cpgeo": {
+      "test_reconstruction": {"seed_size": 0.9, "iterations": 2, "order": 24, "source_count": 192, "fixed_count": 48, "check_chamber": true}
+    },
+    "bending_step4_outer_fixed_caps.cpgeo": {
+      "test_reconstruction": {"seed_size": 0.8, "order": 2, "fixed_count": 688, "cap_heights": [0, 150], "cap_radius": 8.32}
+    },
+    "step9_outer.cpgeo": {
+      "test_volume_mesh": {"pair": "221900-direct", "wall": "outer", "rebuild": false}
+    },
+    "step9_cavity.cpgeo": {
+      "test_volume_mesh": {"pair": "221900-direct", "wall": "cavity", "rebuild": false}
+    },
+    "step10_outer.cpgeo": {
+      "test_volume_mesh": {"pair": "170212-outer-rebuilt", "wall": "outer", "rebuild": true}
+    },
+    "step10_cavity.cpgeo": {
+      "test_volume_mesh": {"pair": "170212-outer-rebuilt", "wall": "cavity", "rebuild": false}
+    },
+    "step11_outer.cpgeo": {
+      "test_volume_mesh": {"pair": "170212-step12", "wall": "outer", "rebuild": true}
+    },
+    "step11_cavity.cpgeo": {
+      "test_volume_mesh": {"pair": "170212-step12", "wall": "cavity", "rebuild": true},
+      "test_reconstruction": {"seed_size": 1.0, "order": 12, "check_normals": true}
+    }
+  }
+}

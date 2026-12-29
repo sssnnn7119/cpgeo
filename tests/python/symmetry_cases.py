@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TypedDict
 
 import numpy
+from model_data import cases_for, check_closed_sphere
 
 from cpgeo import symmetry_mirror, symmetry_rotation
 
@@ -19,15 +20,25 @@ class _SymmetryOptions(TypedDict):
 
 @dataclass(frozen=True)
 class SymmetryCase:
-    filename: str
+    path: Path
     order: int
     generators: tuple
     minimum_angle: float = 0.1
     normal_limit: float = 150.0
 
-    @property
-    def path(self):
-        return Path(__file__).parent / "data" / "symmetry" / self.filename
+    apply: bool = True
+    compare_preview: bool = False
+    fixed_count: int | None = None
+    source_count: int | None = None
+    mapping_stride: int | None = None
+    mirror_clearance: float | None = None
+    seam_quality: bool = False
+    distortion: bool = False
+    discarded_face: list[int] | None = None
+    cap_heights: tuple[float, ...] = ()
+    zipper_quality: bool = False
+    upper_rim: float | None = None
+    normal_percentile: float | None = None
 
     def options(self, fixed_indices: numpy.ndarray) -> _SymmetryOptions:
         return _SymmetryOptions(
@@ -40,55 +51,36 @@ class SymmetryCase:
 
 
 mirror_xz = (symmetry_mirror("xz"),)
+double_mirror = (*mirror_xz, symmetry_mirror("xy", 40.0))
 rotation_z3 = (symmetry_rotation("z", 3),)
-SYMMETRY_CASES = {
-    "workspace": SymmetryCase("workspace_outer_before_symmetry.cpgeo", 2, mirror_xz),
-    "workspace_initial": SymmetryCase(
-        "workspace3t_step0_initial_outer.cpgeo", 2, mirror_xz
-    ),
-    "workspace_first": SymmetryCase(
-        "workspace_outer_first_before_symmetry.cpgeo", 2, mirror_xz
-    ),
-    "workspace5": SymmetryCase(
-        "workspace_outer_iter5_before_symmetry.cpgeo", 2, mirror_xz
-    ),
-    "workspace11": SymmetryCase(
-        "workspace_outer_iter11_before_symmetry.cpgeo", 2, mirror_xz
-    ),
-    "workspace16": SymmetryCase(
-        "workspace_outer_iter16_before_symmetry.cpgeo", 2, mirror_xz
-    ),
-    "workspace_cavity": SymmetryCase(
-        "workspace_cavity_cap_before_symmetry.cpgeo", 2, mirror_xz
-    ),
-    "bending18": SymmetryCase(
-        "bending_cavity_iteration18_symmetry.cpgeo",
-        4,
-        (*mirror_xz, symmetry_mirror("xy", 40.0)),
-    ),
-    "combined": SymmetryCase(
-        "combined_symmetry_reconstruction.cpgeo",
-        24,
-        (*mirror_xz, symmetry_mirror("xy", 40.0), symmetry_rotation("z", 6)),
-        minimum_angle=1.0,
-    ),
-    "outer_first": SymmetryCase(
-        "twisted_outer_first_reconstruction.cpgeo", 3, rotation_z3
-    ),
-    "outer11": SymmetryCase(
-        "twisted_outer_step11_reconstruction.cpgeo", 3, rotation_z3
-    ),
-    "cavity90": SymmetryCase(
-        "twisted_cavity_reconstruction.cpgeo",
-        3,
-        rotation_z3,
-        minimum_angle=1.0,
-        normal_limit=90.0,
-    ),
-    "cavity150": SymmetryCase(
-        "twisted_cavity_reconstruction.cpgeo", 3, rotation_z3, minimum_angle=1.0
-    ),
+GROUPS = {
+    "mirror_xz": (2, mirror_xz),
+    "rotation_z3": (3, rotation_z3),
+    "double_mirror": (4, double_mirror),
+    "double_mirror_z3": (12, (*double_mirror, *rotation_z3)),
+    "double_mirror_z6": (24, (*double_mirror, symmetry_rotation("z", 6))),
 }
+
+
+def symmetry_cases():
+    """Resolve generator groups once for symmetry tests and benchmarks."""
+    cases = {}
+    for path, options in cases_for("test_symmetry"):
+        settings = options.copy()
+        name = settings.pop("id")
+        if name in cases:
+            raise ValueError(f"Duplicate symmetry case {name}")
+        cases[name] = SymmetryCase(path, *GROUPS[settings.pop("group")], **settings)
+    for path, options in cases_for("test_reconstruction"):
+        if initial := options.get("initial_symmetry"):
+            name = initial["id"]
+            if name in cases:
+                raise ValueError(f"Duplicate symmetry case {name}")
+            cases[name] = SymmetryCase(path, *GROUPS[initial["group"]])
+    return cases
+
+
+SYMMETRY_CASES = symmetry_cases()
 
 
 def check_orbits(result, order):
@@ -109,9 +101,7 @@ def check_orbits(result, order):
     numpy.testing.assert_allclose(vertices[image], expected, atol=1e-9)
     numpy.testing.assert_array_equal(numpy.sort(image), numpy.arange(len(vertices)))
     assert ((image < fixed_count) == (primary < fixed_count)).all()
-    edges = numpy.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
-    assert (numpy.unique(edges, axis=0, return_counts=True)[1] == 2).all()
-    assert len(faces) + 4 == 2 * len(vertices)
+    check_closed_sphere(vertices, faces)
 
 
 def check_primary_sources(points, faces, primaries, tolerance=1e-9):

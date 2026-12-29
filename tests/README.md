@@ -28,6 +28,7 @@ ctest --test-dir build/tests --output-on-failure
 | `mapping` | 物理位置与旧版权重公式的独立稠密计算一致。按最高阶返回从位置起的连续结果，高阶数组按需分配。参考球与 UV 查询一致，同一份 CSR 索引用于权重、一阶导和二阶导，按请求阶数验证各字段并还原物理位置和导数，中心差分校验各导数分量。 |
 | `sampling` | 一轮分片平滑保留固定种子，参考网格的有向体积相对变化至多 5%。用轮次入口的连接关系分别计算平滑前后体积，以单独测量顶点移动的贡献。同一曲面在全局线程上限 1 和 4 下得到相同连接关系，顶点逐分量误差至多 `1e-9`。物理采样点与映射结果一致。 |
 | `reconstruction` | 收腰曲面以两种物理绕序分别重建。三个乱序指定的固定控制点按输入顺序返回新索引，物理坐标逐值相等，物理有向体积符号保持，参考球面逐面正向且总立体角为 `4π`。 |
+| `extension_actuator` | 伸长驱动器 3 组内外壁检查点。检查采样和重建网格的自交、内外壁相交、闭合流形、参考球覆盖、有向体积符号、432 个外壁固定点和 12 重对称关系。 |
 | `symmetry` | 检查镜面、旋转、双镜面加旋转及半转组合的 3 × 4 仿射变换、预览、提交、固定对应、物理定向与网格闭合。 |
 | `seam_network` | 内部近切面凹陷保留、删除条带连通、三/四/六臂组合对称的完整交口、闭合流形及并发确定性。 |
 | `spline_fit` | 六个根面均有面片，节点区间严格递增，控制点阵尺寸正确且坐标有限，拟合器报告的最大采样误差满足指定公差。 |
@@ -45,9 +46,53 @@ python -m pytest -q tests/python
 
 ### 归档模型回归
 
-测试数据包含 19 份输入和 1 份预期结果，统一通过 `CPGEO.load` 读取 `.cpgeo` 文件。[弯曲内腔第 18 步的历史预期网格](python/data/symmetry/bending_cavity_iteration18_symmetry_expected.cpgeo) 单独保存，供对照使用。对称缝合前的输入保存原始控制网格与固定点，生成元由测试用例提供。已完成缝合的检查点直接恢复参考节点、对称群和控制点对应关系。
+所有 `.cpgeo` 模型平铺在 [`tests/data/`](data/)。同目录的 [`models.json`](data/models.json) 记录文件名、测试函数及参数。`all_models` 指定公共检查，`models` 以文件名为键，每个条目按函数名列出专项配置。`{}` 表示仅执行公共检查。测试收集阶段核对文件、清单和函数名，重复登记、缺失文件或遗漏登记会触发错误。
 
-[`data/symmetry/`](python/data/symmetry/) 的模型按初始重建和已有网格的对称重建流程分组，检查网格闭合、主控制点来源、对称对应关系，以及归档指定的固定点。各模型还覆盖以下回归。
+| 测试函数 | 模型用途 | 主要参数 |
+| --- | --- | --- |
+| `test_archived_model` | 每份模型的基础几何检查 | 全部归档 |
+| `test_reference_sphere` | 两种面绕序的参考球参数化 | `mean_limit` 和 `percentile_limit` 控制三角形形状指标 |
+| `test_symmetry` | 镜面、旋转和组合对称 | `id` 为用例名，`group` 为生成元组合，数组表示同一模型的多组设置 |
+| `test_reconstruction` | 曲面重建、固定点、法向及积分点 | `seed_size` 为目标边长，`iterations` 默认为 1 |
+| `test_step_fit` | STEP 分片拟合 | `tolerance` 和 `max_spans` |
+| `test_volume_mesh` | Gmsh 体剖分及 C++ 的 `extension_actuator` 回归 | 相同 `pair` 的两份模型分别指定 `wall` 为 `outer` 和 `cavity`，`rebuild` 控制体剖分前的重建 |
+
+在仓库根目录运行 [`test_data.py`](python/test_data.py) 可以查看模型分工、执行逐文件检查或追加全部专项测试。
+
+```sh
+python tests/python/test_data.py --list
+python tests/python/test_data.py
+python tests/python/test_data.py --full
+python tests/python/test_data.py --full -k step11_cavity
+python tests/python/test_data.py --full -k test_reference_sphere
+```
+
+逐文件检查涵盖控制点有限性、网格闭合与连通性、顶点扇、参考球正向与单次覆盖，以及每个参考三角形球面中心处的基函数支撑、一阶与二阶导数、切向面积和平均曲率。带对称生成元的归档还检查控制点对应关系与变换矩阵。历史对照网格同样参与逐文件检查。
+
+#### 伸长驱动器
+
+模型清单的 `test_volume_mesh` 包含 3 组外壁和内腔检查点。文件名中的步号对应 `log/geometry/actuator/Surface-{0,1}_iter-*.cpgeo` 的存档编号。外壁为 `Surface-0`，内腔为 `Surface-1`。
+
+| 原始算例 | 存档步 | 失败现场与验收路径 |
+| --- | --- | --- |
+| `01_extension_actuator_T20261228_221900` | 9 | 两壁直接采样，复查内腔采样自交和 Gmsh 体剖分。 |
+| `01_extension_actuator_T20261228_170212` | 10 | 外壁重建，内腔直接采样，复查边面相交。C++ 另测内腔重建恢复后的两壁。 |
+| 上述 `170212` 的 CPU 恢复重放 | 11 | 第 12 步完整重建，复查缝合处的额外闭壳、分离顶点扇和内腔相邻面法向夹角。 |
+
+`extension_actuator` 对每份检查点执行直接采样、重建及重建后采样。目标边长为 1，采样平滑 2 轮，重建平滑 4 轮，匹配系数为 0.1。[`test_extension_meshing.py`](python/test_extension_meshing.py) 按表中路径提交两层离散三角网格，验证 Gmsh 生成的四面体数量为正。该组使用 Gmsh Python 包 4.15 及以上版本，缺少依赖的平台由 pytest 标记为跳过。
+
+[第 12 步缝合前网格](data/extension_step12_before_stitch.cpgeo) 来自 `surface_1_step12/before_stitch.obj` 的 4931 个顶点和 9858 个三角形。单独施加双镜面与三重旋转，用于隔离缝合拓扑。历史坏网格的 6 个小闭壳与主体共用 12 个顶点，边的面数和欧拉示性数均正常。验收进一步检查每个顶点只有一个闭合扇，所有面经共享边连通。完整重建使用第 11 步原曲面求值器，另验收拟合后内腔的最大法向夹角。
+
+```sh
+ctest --test-dir build/tests -R '^extension_actuator$' --output-on-failure
+python -m pytest -q tests/python -k extension
+```
+
+#### 其他归档模型
+
+[弯曲内腔第 18 步的历史预期网格](data/bending_cavity_iteration18_symmetry_expected.cpgeo) 单独保存，供对照使用。对称缝合前的输入保存原始控制网格与固定点，生成元由测试用例提供。已完成缝合的检查点直接恢复参考节点、对称群和控制点对应关系。
+
+`test_symmetry` 和 `test_reconstruction` 的模型按初始重建和已有网格的对称重建流程分组，检查网格闭合、主控制点来源、对称对应关系，以及归档指定的固定点。各组同时检查物理空间有向体积符号。专项回归如下。
 
 | 模型 | 专项检查 |
 | --- | --- |
@@ -64,20 +109,35 @@ python -m pytest -q tests/python
 | 24 重组合对称 | 在原始控制网格上施加两组镜面反射和六重旋转，检查固定点数量和坐标。 |
 | 粗网格的 24 重组合对称重建 | MorphOpt CI 中双镜面与六重旋转组合的 seed 10 失败输入，192 个控制点、48 个固定点。连续重建两次，检查流形闭合、24 重对应关系、固定点坐标、三角形正面积、逐面基函数支撑及映射一阶导数。 |
 
-[`data/reference_parameterization/`](python/data/reference_parameterization/) 的 3 份弯曲模型（稀疏内腔、内腔、外壁）及 workspace3T 第 21 步重建后的中间气腔共用参考球参数化测试。每份都用原始和反向面绕序检查球面覆盖、三角形质量、基函数支撑及曲率。同组的 [workspace3T 第 45 步中间气腔](python/data/reference_parameterization/workspace3t_step45_middle_cavity.cpgeo) 保存失效前的原始检查点。测试加载已存参考节点，以间距 1、4 轮平滑及匹配系数 0.1 重建，检查最大球面三角形面积，并逐面复算 MorphOpt 四等分后的 12 个曲率积分点。
+`test_reference_sphere` 中的 3 份弯曲模型（稀疏内腔、内腔、外壁）及 workspace3T 第 21 步重建后的中间气腔共用参考球参数化测试。每份都用原始和反向面绕序检查球面覆盖、三角形质量、基函数支撑及曲率。同组的 [workspace3T 第 45 步中间气腔](data/workspace3t_step45_middle_cavity.cpgeo) 保存失效前的原始检查点。测试加载已存参考节点，以间距 1、4 轮平滑及匹配系数 0.1 重建，检查最大球面三角形面积，并逐面复算 MorphOpt 四等分后的 12 个曲率积分点。
 
-在仓库根目录按组运行：
+弯曲外壁和内腔另用于 STEP 拟合回归，每轴最多 64 段，最大采样误差上限 0.01。该项使用现存弯曲模型复测 11 月 27 日的拟合参数。
+
+在仓库根目录按组运行以下命令。
 
 ```sh
 python -m pytest -q tests/python/test_symmetry_reconstruction.py
 python -m pytest -q tests/python/test_reference_parameterization.py
 ```
 
-粗网格重建回归读取 [coarse_combined_reconstruction.cpgeo](python/data/symmetry/coarse_combined_reconstruction.cpgeo)。归档来自 MorphOpt 的 `test_cpgeo_replicates_primary_cap_with_axial_mirror_and_rotation`，保存失败前的完整 CPGEO 状态。重放参数为采样间距 0.9、4 轮平滑及匹配系数 0.1，测试直接调用 CPGEO。
+粗网格重建回归读取 [coarse_combined_reconstruction.cpgeo](data/coarse_combined_reconstruction.cpgeo)。归档来自 MorphOpt 的 `test_cpgeo_replicates_primary_cap_with_axial_mirror_and_rotation`，保存失败前的完整 CPGEO 状态。重放参数为采样间距 0.9、4 轮平滑及匹配系数 0.1，测试直接调用 CPGEO。
 
 运行 `test_symmetry_reconstruction.py` 后，每个测试实例的交互 HTML 位于 `build/symmetry-reconstruction/`，入口为 `index.html`。文件名包含测试名及参数名，连续重建按迭代编号保存。查看器显示参考球、物理控制网格和控制点映射，支持旋转、缩放及点选编号。预览结果以输出控制点和三角形建立展示曲面，参考参数化由展示曲面重新计算。
 
-新增对称模型时，在 [symmetry_cases.py](python/symmetry_cases.py) 登记模型、生成元和角度参数，固定点直接读取模型中的控制点索引，再把用例名加入对应的参数化测试。性能对照使用同一份配置。新增参考球模型时，在 [test_reference_parameterization.py](python/test_reference_parameterization.py) 的参数表中填写文件名和三角形质量上限。
+### 新增模型
+
+将归档放入 `tests/data/`，在 `models.json` 的 `models` 中登记文件名与测试函数。下例将同一份弯曲内腔归档用于参考球和 STEP 拟合测试。
+
+```json
+{
+  "bending_cavity_before_reconstruction.cpgeo": {
+    "test_reference_sphere": {"mean_limit": 1.5, "percentile_limit": 2.0},
+    "test_step_fit": {"tolerance": 0.01, "max_spans": 64}
+  }
+}
+```
+
+对称测试和性能对照共用 [生成元组合](python/symmetry_cases.py)。固定控制点索引来自归档。CMake 在配置阶段读取同一份清单，清单修改后由构建系统自动更新配对参数。
 
 ## 发行包验收
 

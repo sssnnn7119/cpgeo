@@ -44,13 +44,23 @@ static void check_patch_quality()
     CHECK(split_cost(4) < initial);
     CHECK(split_cost(5) > initial);
 
-    // One external normal term must have the same weight as an internal one.
-    const std::array<Triangle, 2> folded{{{0, 1, 2}, {1, 0, 5}}};
-    const double pair_cost = utils::patch_quality_cost(points, folded, {}, {}, quality);
-    const double boundary_cost = utils::patch_quality_cost(points, std::span(folded).first(1), folded,
+    // Compare the same edge as an internal and an external adjacency. Use a
+    // right angle so that the face costs remain resolvable alongside the bend.
+    auto bent_points = points;
+    bent_points[5] = {0., 0., 1.};
+    const std::array<Triangle, 2> bent{{{0, 1, 2}, {1, 0, 5}}};
+    const double face_cost = utils::triangle_quality_cost(bent_points, bent[0], quality);
+    const double pair_cost = utils::patch_quality_cost(bent_points, bent, {}, {}, quality);
+    const double boundary_cost = utils::patch_quality_cost(bent_points, std::span(bent).first(1), bent,
                                                             {{{0, 1}, 1}}, quality);
-    CHECK(std::abs(2. * pair_cost - boundary_cost -
-                   utils::triangle_quality_cost(points, folded[1], quality)) < 1e-8);
+    CHECK(std::abs(pair_cost - (face_cost + .5)) < 1e-12);
+    CHECK(std::abs(boundary_cost - (face_cost + 1.)) < 1e-12);
+
+    // At a full fold the singular normal term dominates both face terms.
+    const double folded_cost = utils::patch_quality_cost(points, bent, {}, {}, quality);
+    const double folded_boundary = utils::patch_quality_cost(points, std::span(bent).first(1), bent,
+                                                             {{{0, 1}, 1}}, quality);
+    CHECK(std::isfinite(folded_cost) && std::abs(2. * folded_cost / folded_boundary - 1.) < 1e-12);
 }
 
 /// Checks collisions with both retained and newly accepted triangles in one batch.
@@ -78,20 +88,45 @@ int main()
         {2., 0., 0.}, {0., 1., 0.}}};
     const Triangle equilateral{0, 1, 2}, right_triangle{0, 4, 5}, folded{0, 2, 1}, perpendicular{0, 1, 3};
     CHECK(std::abs(utils::triangle_minimum_angle(vertices, equilateral) - std::numbers::pi / 3.) < 1e-14);
-    CHECK(std::abs(utils::triangle_quality_cost(vertices, equilateral) - 1.) < 1e-14);
+    CHECK(utils::triangle_quality_cost(vertices, equilateral) < 1e-28);
     const double smallest_angle = std::atan(.5);
     CHECK(std::abs(utils::triangle_minimum_angle(vertices, right_triangle) - smallest_angle) < 1e-14);
-    CHECK(std::abs(utils::triangle_quality_cost(vertices, right_triangle) -
-                   std::pow((std::numbers::pi / 3.) / smallest_angle, 2)) < 1e-13);
+    const double mean_ratio = 4. * std::numbers::sqrt3 / 10.;
+    const double right_cost = std::pow(1. / mean_ratio - 1., 2);
+    CHECK(std::abs(utils::triangle_quality_cost(vertices, right_triangle) - right_cost) < 1e-13);
+    CHECK(std::abs(utils::triangle_quality_cost(vertices, {4, 5, 0}) - right_cost) < 1e-13);
+    CHECK(std::abs(utils::triangle_quality_cost(vertices, {5, 4, 0}) - right_cost) < 1e-13);
     CHECK(utils::normal_difference_cost(vertices, equilateral, equilateral) < 1e-14);
     CHECK(std::abs(utils::normal_difference_cost(vertices, equilateral, perpendicular) - 1.) < 1e-14);
     CHECK(std::isfinite(utils::normal_difference_cost(vertices, equilateral, folded)));
     CHECK(utils::normal_difference_cost(vertices, equilateral, folded) > 2.);
-    CHECK(std::isfinite(utils::triangle_quality_cost(vertices, right_triangle,
-                                                     {.m_minimum_angle = 59. * std::numbers::pi / 180.})));
+    const double target = std::numbers::pi / 4.;
+    const double expected_penalty = std::pow(1. - smallest_angle / target, 2);
+    CHECK(std::abs(utils::triangle_quality_cost(vertices, right_triangle, {.m_minimum_angle = target}) -
+                   right_cost - expected_penalty) < 1e-13);
+    const Triangle isosceles{0, 1, 5};
+    const double raised_target = 50. * std::numbers::pi / 180.;
+    CHECK(std::abs(utils::triangle_quality_cost(vertices, isosceles, {.m_minimum_angle = raised_target}) -
+                   utils::triangle_quality_cost(vertices, isosceles) - 2. * .1 * .1) < 1e-13);
+    CHECK(std::abs(utils::triangle_quality_cost(vertices, isosceles) -
+                   std::pow(2. / std::numbers::sqrt3 - 1., 2)) < 1e-13);
+
+    // Small bends stay inexpensive. Beyond a right angle the penalty rises rapidly.
+    auto bent = vertices;
+    const auto bend_cost = [&](const double p_degrees, const MeshQualityOptions &p_options = {}) {
+        const double radians = p_degrees * std::numbers::pi / 180.;
+        bent[3] = {0., std::cos(radians), std::sin(radians)};
+        return utils::normal_difference_cost(bent, equilateral, perpendicular, p_options);
+    };
+    CHECK(bend_cost(0.) < 1e-28);
+    CHECK(bend_cost(30.) < .01);
+    CHECK(std::abs(bend_cost(120.) - 9.) < 1e-12);
+    CHECK(std::abs(bend_cost(150.) - std::pow(std::tan(75. * std::numbers::pi / 180.), 4)) < 1e-10);
+    CHECK(std::abs(bend_cost(120., {.m_normal_cosine = 0.}) - bend_cost(120.) - .25) < 1e-12);
     CHECK(std::isinf(utils::triangle_quality_cost(vertices, {0, 1, 4})));
 
-    const MeshQualityOptions balanced{.m_minimum_angle = 0.};
+    const MeshQualityOptions balanced{};
+    CHECK(balanced.m_minimum_angle == 0. && balanced.m_normal_cosine == -1.);
     CHECK(utils::triangle_quality_cost(vertices, right_triangle, balanced) ==
           utils::triangle_quality_cost(vertices, right_triangle));
     CHECK(std::isinf(utils::triangle_quality_cost(vertices, {0, 1, 4}, balanced)));
@@ -100,14 +135,18 @@ int main()
     const double narrow_cost = utils::triangle_quality_cost(thin, right_triangle, balanced);
     thin[5][1] = .0001;
     const double thinner_cost = utils::triangle_quality_cost(thin, right_triangle, balanced);
-    CHECK(36. < narrow_cost && narrow_cost < thinner_cost && thinner_cost < 108.);
+    CHECK(std::isfinite(thinner_cost) && thinner_cost > narrow_cost);
     CHECK(thinner_cost < utils::normal_difference_cost(vertices, equilateral, folded, balanced));
 
     // The reciprocal length ratios 2 and 1/2 have equal nonzero costs.
     const double too_long = utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = .5});
     const double too_short = utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = 2.});
     CHECK(std::abs(too_long - too_short) < 1e-12);
-    CHECK(too_short > utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = 1.}));
+    CHECK(std::abs(too_long - 3. * std::pow(1. / .8 - 1., 2)) < 1e-12);
+    CHECK(utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = 1.}) < 1e-28);
+    CHECK(utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = .8}) < .005);
+    CHECK(std::abs(utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = 4.}) -
+                   3. * std::pow(17. / 8. - 1., 2)) < 1e-12);
 
     auto scaled_vertices = vertices;
     for (auto &point : scaled_vertices)

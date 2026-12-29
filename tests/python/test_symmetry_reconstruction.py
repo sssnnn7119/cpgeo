@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy
 import pytest
+from model_data import cases_for, check_reconstructed_quadrature
 from scipy.spatial import cKDTree
 from symmetry_cases import (
     SYMMETRY_CASES,
@@ -28,9 +29,9 @@ def symmetry_html_directory():
     )
     (directory / "index.html").write_text(
         '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
-        '<title>对称重建测试结果</title><body>'
-        '<h1>对称重建测试结果</h1><p>各文件包含参考球和物理空间网格，可旋转、缩放及选取控制点。</p>'
-        f'<ul>{links}</ul></body></html>',
+        "<title>对称重建测试结果</title><body>"
+        "<h1>对称重建测试结果</h1><p>各文件包含参考球和物理空间网格，可旋转、缩放及选取控制点。</p>"
+        f"<ul>{links}</ul></body></html>",
         encoding="utf-8",
     )
 
@@ -57,15 +58,21 @@ def symmetry_html(request, symmetry_html_directory):
     return export_result
 
 
+def signed_volume(mesh):
+    """Measure global winding independently of reference sphere orientation."""
+    return numpy.linalg.det(mesh.control_points[mesh.triangles]).sum() / 6
+
+
 @contextmanager
-def replay_symmetry(case, export_result, *, apply=True, compare_preview=False):
+def replay_symmetry(case, export_result):
     """Validate mesh closure, symmetry orbits and fixed controls on the archived input."""
     with CPGEO.load(case.path) as surface:
         before = surface.snapshot()
         options = case.options(before.fixed_control_indices)
-        preview = surface.symmetry(**options) if compare_preview else None
-        result = surface.symmetry(apply=apply, **options)
+        preview = surface.symmetry(**options) if case.compare_preview else None
+        result = surface.symmetry(apply=case.apply, **options)
         check_orbits(result, case.order)
+        assert signed_volume(before) * signed_volume(result) > 0
         primary = result.relations[:: case.order, 0]
         source_indices = check_primary_sources(
             before.control_points, before.triangles, result.control_points[primary]
@@ -76,7 +83,7 @@ def replay_symmetry(case, export_result, *, apply=True, compare_preview=False):
             primary_fixed = numpy.isin(source_indices, fixed_indices)
             expected = numpy.sort(rows[primary_fixed, :, 1].ravel())
             numpy.testing.assert_array_equal(expected, numpy.arange(result.fixed_count))
-        if apply:
+        if case.apply:
             numpy.testing.assert_array_equal(
                 surface.control_points, result.control_points
             )
@@ -87,30 +94,75 @@ def replay_symmetry(case, export_result, *, apply=True, compare_preview=False):
             )
             numpy.testing.assert_array_equal(preview.triangles, result.triangles)
         export_result(
-            surface if apply else result, influence_count=before.influence_count
+            surface if case.apply else result, influence_count=before.influence_count
         )
         yield surface, before, result, source_indices
 
 
-@pytest.mark.parametrize(
-    "case_name", ["cavity90", "cavity150", "outer_first", "outer11"]
-)
-def test_twisted_seam_quality(case_name, symmetry_html):
-    """Check new seam faces against the specified angular and shape targets."""
-    case = SYMMETRY_CASES[case_name]
-    with replay_symmetry(case, symmetry_html) as (_, before, result, source_indices):
-        points, triangles = result.control_points, result.triangles
+def adjacent_normals(points, triangles):
+    """Return neighboring face indices, normal cosines and double areas."""
     vectors = numpy.cross(
         points[triangles[:, 1]] - points[triangles[:, 0]],
         points[triangles[:, 2]] - points[triangles[:, 0]],
     )
-    areas = numpy.linalg.norm(vectors, axis=1)
-    assert areas.min() > 1e-10
-    normals = vectors / areas[:, None]
+    double_areas = numpy.linalg.norm(vectors, axis=1)
+    assert double_areas.min() > 1e-10
+    normals = vectors / double_areas[:, None]
     edges = numpy.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
     order = numpy.lexsort(edges.T)
     pairs = numpy.repeat(numpy.arange(len(triangles)), 3)[order].reshape(-1, 2)
     cosines = (normals[pairs[:, 0]] * normals[pairs[:, 1]]).sum(axis=1)
+    return pairs, cosines, double_areas
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(SYMMETRY_CASES[options["id"]], id=f"{path.stem}-{options['id']}")
+        for path, options in cases_for("test_symmetry")
+    ],
+)
+def test_symmetry(case, symmetry_html):
+    """Replay each symmetry request with the checks enabled for its geometry."""
+    with replay_symmetry(case, symmetry_html) as (
+        surface,
+        before,
+        result,
+        source_indices,
+    ):
+        if case.source_count is not None:
+            assert len(before.control_points) == case.source_count
+        if case.fixed_count is not None:
+            assert (
+                result.fixed_count
+                == case.fixed_count
+                == len(before.fixed_control_indices)
+            )
+        if case.mapping_stride is not None:
+            if case.mirror_clearance is not None:
+                assert (
+                    numpy.abs(result.control_points[:, 1]).min() > case.mirror_clearance
+                )
+            check_mapping(surface, case.mapping_stride)
+        if case.seam_quality:
+            check_seam_quality(case, before, result, source_indices)
+        if case.discarded_face is not None:
+            check_mirror_caps(case, before, result, symmetry_html)
+        if case.zipper_quality:
+            check_zipper_quality(result.control_points[result.triangles])
+        if case.upper_rim is not None:
+            check_upper_rim(result.control_points, result.triangles, case.upper_rim)
+        if case.normal_percentile is not None:
+            _, cosines, _ = adjacent_normals(result.control_points, result.triangles)
+            assert numpy.percentile(cosines, case.normal_percentile) >= numpy.cos(
+                numpy.deg2rad(case.normal_limit)
+            )
+
+
+def check_seam_quality(case, before, result, source_indices):
+    """Measure angles and shape on newly stitched faces."""
+    points, triangles = result.control_points, result.triangles
+    pairs, cosines, double_areas = adjacent_normals(points, triangles)
     lookup = numpy.full(len(before.control_points), -1, dtype=int)
     retained = source_indices >= 0
     lookup[source_indices[retained]] = numpy.flatnonzero(retained)
@@ -148,8 +200,7 @@ def test_twisted_seam_quality(case_name, symmetry_html):
         )
     )
     assert angles[new_faces].min() > case.minimum_angle
-    if case_name == "outer_first":
-        double_areas = numpy.linalg.norm(vectors, axis=1)
+    if case.distortion:
         distortion = (
             numpy.square(sides).sum(axis=1) / (2 * numpy.sqrt(3) * double_areas)
         ) ** 2
@@ -158,121 +209,59 @@ def test_twisted_seam_quality(case_name, symmetry_html):
         assert numpy.percentile(angles[new_faces], 5) > 15.0
 
 
-def test_combined_fixed_orbits(symmetry_html):
-    case = SYMMETRY_CASES["combined"]
-    with replay_symmetry(case, symmetry_html) as (_, before, result, _):
-        assert result.fixed_count == len(before.fixed_control_indices) == 72
+def check_mapping(surface, stride):
+    """Check support and tangents at a regular subset of triangle centers."""
+    queries = surface.reference_nodes[surface.triangles[::stride]].mean(axis=1)
+    queries /= numpy.linalg.norm(queries, axis=1)[:, None]
+    assert numpy.diff(surface.basis_reference(queries).query_point_offsets).min() >= 3
+    positions, first = surface.evaluate_reference(queries, 1)
+    assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
+    assert (
+        numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0
+    ).all()
 
 
-@pytest.mark.parametrize(
-    "case_name,stride",
-    [("bending18", 16), ("workspace", 64), ("workspace5", 64), ("workspace11", 64)],
-)
-def test_mapping_after_symmetry(case_name, stride, symmetry_html):
-    case = SYMMETRY_CASES[case_name]
-    with replay_symmetry(
-        case, symmetry_html, compare_preview=case_name in ("bending18", "workspace5")
-    ) as (surface, _, result, _):
-        if case_name in ("workspace", "workspace5", "workspace11"):
-            assert result.fixed_count == 444
-            assert numpy.abs(result.control_points[:, 1]).min() > 1e-8
-        queries = surface.reference_nodes[surface.triangles[::stride]].mean(axis=1)
-        queries /= numpy.linalg.norm(queries, axis=1)[:, None]
-        assert (
-            numpy.diff(surface.basis_reference(queries).query_point_offsets).min() >= 3
+def check_mirror_caps(case, before, result, symmetry_html):
+    """Check mirror connectivity after changing a discarded source face."""
+    points, triangles = result.control_points, result.triangles
+    images = result.relations.reshape(-1, 2, 3)[:, :, 1]
+    mirror = numpy.empty(len(points), dtype=int)
+    mirror[images[:, 0]] = images[:, 1]
+    for height in case.cap_heights:
+        cap = triangles[(numpy.abs(points[triangles, 2] - height) < 1e-10).all(axis=1)]
+        positive = cap[(points[cap, 1] > 0.0).all(axis=1)]
+        negative = cap[(points[cap, 1] < 0.0).all(axis=1)]
+        assert len(positive) > 0
+        assert set(map(tuple, numpy.sort(mirror[positive], axis=1))) == set(
+            map(tuple, numpy.sort(negative, axis=1))
         )
-        positions, first = surface.evaluate_reference(queries, 1)
-        assert numpy.isfinite(positions).all() and numpy.isfinite(first).all()
-        assert (
-            numpy.linalg.norm(numpy.cross(first[:, :, 0], first[:, :, 1]), axis=1) > 0
-        ).all()
-
-
-def test_workspace16_copies_primary_cap_connectivity(symmetry_html):
-    """Cross-wall input cap faces must not reintroduce the discarded cap triangulation."""
-    with replay_symmetry(SYMMETRY_CASES["workspace16"], symmetry_html) as (
-        _, before, result, _
-    ):
-        points, triangles = result.control_points, result.triangles
-        assert result.fixed_count == 444
-        images = result.relations.reshape(-1, 2, 3)[:, :, 1]
-        mirror = numpy.empty(len(points), dtype=int)
-        mirror[images[:, 0]] = images[:, 1]
-        for height in (0.0, 80.0):
-            cap = triangles[
-                (numpy.abs(points[triangles, 2] - height) < 1e-10).all(axis=1)
-            ]
-            positive = cap[(points[cap, 1] > 0.0).all(axis=1)]
-            negative = cap[(points[cap, 1] < 0.0).all(axis=1)]
-            assert len(positive) > 0
-            assert set(map(tuple, numpy.sort(mirror[positive], axis=1))) == set(
-                map(tuple, numpy.sort(negative, axis=1))
-            )
-        # The new zipper can independently select the same diagonal on both caps.
-        # Subdivide the discarded negative source face and verify that its original
-        # connectivity has no influence on the stitched result.
-        (row,) = numpy.flatnonzero(
-            (numpy.sort(before.triangles, axis=1) == [48, 49, 50]).all(axis=1)
+    # The new zipper can independently select the same diagonal on both caps.
+    # Subdivide the discarded negative source face and verify that its original
+    # connectivity has no influence on the stitched result.
+    (row,) = numpy.flatnonzero(
+        (numpy.sort(before.triangles, axis=1) == case.discarded_face).all(axis=1)
+    )
+    a, b, c = before.triangles[row]
+    center = len(before.control_points)
+    modified = numpy.vstack(
+        (before.control_points, before.control_points[[a, b, c]].mean(axis=0))
+    )
+    faces = numpy.vstack(
+        (
+            before.triangles[:row],
+            [[a, b, center], [b, c, center], [c, a, center]],
+            before.triangles[row + 1 :],
         )
-        a, b, c = before.triangles[row]
-        center = len(before.control_points)
-        modified = numpy.vstack(
-            (before.control_points, before.control_points[[a, b, c]].mean(axis=0))
-        )
-        faces = numpy.vstack(
-            (
-                before.triangles[:row],
-                [[a, b, center], [b, c, center], [c, a, center]],
-                before.triangles[row + 1 :],
-            )
-        )
-        case = SYMMETRY_CASES["workspace16"]
-        with CPGEO(modified, faces, before.influence_count) as changed:
-            check = changed.symmetry(**case.options(before.fixed_control_indices))
-        symmetry_html(check, "modified-source", influence_count=before.influence_count)
-        numpy.testing.assert_array_equal(check.control_points, points)
-        numpy.testing.assert_array_equal(check.triangles, triangles)
+    )
+    with CPGEO(modified, faces, before.influence_count) as changed:
+        check = changed.symmetry(**case.options(before.fixed_control_indices))
+    symmetry_html(check, "modified-source", influence_count=before.influence_count)
+    numpy.testing.assert_array_equal(check.control_points, points)
+    numpy.testing.assert_array_equal(check.triangles, triangles)
 
 
-def test_workspace_initial_outer_reconstruction(symmetry_html):
-    """Rebuild the perturbed cylinder from its original controls at optimization step zero."""
-    case = SYMMETRY_CASES["workspace_initial"]
-    with CPGEO.load(case.path) as source:
-        before = source.snapshot()
-    with CPGEO(
-        before.control_points,
-        before.triangles,
-        before.influence_count,
-        **case.options(before.fixed_control_indices),
-    ) as surface:
-        fixed = surface.control_points[surface.fixed_control_indices]
-        surface.reconstruct(seed_size=1.0, smoothing_sweeps=4, matching_alpha=0.1)
-        symmetry_html(surface)
-        state = surface.snapshot()
-        check_orbits(
-            (
-                state.control_points,
-                state.triangles,
-                state.correspondence,
-                state.transforms,
-                state.fixed_count,
-            ),
-            case.order,
-        )
-        assert len(fixed) == state.fixed_count == 444
-        distance, nearest = cKDTree(fixed).query(
-            state.control_points[state.fixed_control_indices]
-        )
-        assert numpy.max(distance) < 1e-10 and len(numpy.unique(nearest)) == len(fixed)
-
-
-def test_workspace_first_zipper_quality(symmetry_html):
-    """First 3T outer wall after ordinary reconstruction, before mirror stitching."""
-    with replay_symmetry(SYMMETRY_CASES["workspace_first"], symmetry_html) as (
-        _, _, result, _
-    ):
-        vertices = result.control_points[result.triangles]
-        assert result.fixed_count == 444
+def check_zipper_quality(vertices):
+    """Check triangle shapes along the XZ mirror seam."""
     seam = vertices[
         (vertices[:, :, 1].min(axis=1) < 0.0) & (vertices[:, :, 1].max(axis=1) > 0.0)
     ]
@@ -289,17 +278,8 @@ def test_workspace_first_zipper_quality(symmetry_html):
     assert longest.max() < 3.5
 
 
-def test_workspace_cavity_upper_cap_seam(symmetry_html):
-    """Preserve a smooth upper rim when stitching the archived unfitted cavity."""
-    with replay_symmetry(
-        SYMMETRY_CASES["workspace_cavity"], symmetry_html, apply=False
-    ) as (
-        _,
-        _,
-        result,
-        _,
-    ):
-        points, faces = result.control_points, result.triangles
+def check_upper_rim(points, faces, upper_rim):
+    """Check neighboring face normals across the upper rim."""
     corners = points[faces]
     normals = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     crosses_mirror = (corners[:, :, 1].min(axis=1) < 0.0) & (
@@ -312,7 +292,7 @@ def test_workspace_cavity_upper_cap_seam(symmetry_html):
     cap_edges = [
         incident
         for edge, incident in edge_faces.items()
-        if points[list(edge), 2].mean() >= 48.0 and crosses_mirror[incident].any()
+        if points[list(edge), 2].mean() >= upper_rim and crosses_mirror[incident].any()
     ]
     assert cap_edges
     for first_face, second_face in cap_edges:
@@ -414,105 +394,140 @@ def test_zipper_can_close_same_side_ears(recessed_nodes, symmetry_html):
     assert ear_patterns[0] == ear_patterns[1]
 
 
-def test_combined_reconstruction_refines_a_coarse_chamber(symmetry_html):
-    """Replay MorphOpt seed 10 through two reconstructions with 24-way cap symmetry."""
-    path = Path(__file__).parent / "data/symmetry/coarse_combined_reconstruction.cpgeo"
-    with CPGEO.load(path) as surface:
+@contextmanager
+def reconstruction_input(path, initial_symmetry):
+    """Load a checkpoint or construct its initial symmetry from raw controls."""
+    with CPGEO.load(path) as source:
+        before = source.snapshot()
+        if not initial_symmetry:
+            yield source, before
+            return
+    case = SYMMETRY_CASES[initial_symmetry["id"]]
+    with CPGEO(
+        before.control_points,
+        before.triangles,
+        before.influence_count,
+        **case.options(before.fixed_control_indices),
+    ) as surface:
+        yield surface, before
+
+
+@pytest.mark.parametrize(
+    "path,options",
+    [
+        pytest.param(path, options, id=path.stem)
+        for path, options in cases_for("test_reconstruction")
+    ],
+)
+def test_reconstruction(path, options, symmetry_html):
+    """Reconstruct each model with its archived constraints and quality checks."""
+    with reconstruction_input(path, options.get("initial_symmetry")) as (
+        surface,
+        before,
+    ):
         fixed = surface.control_points[surface.fixed_control_indices]
-        assert len(surface.control_points) == 192
-        assert len(fixed) == 48
-        for iteration in range(2):
-            surface.reconstruct(seed_size=0.9, smoothing_sweeps=4, matching_alpha=0.1)
-            symmetry_html(surface, f"iteration-{iteration + 1}")
+        if "source_count" in options:
+            assert len(before.control_points) == options["source_count"]
+        if "fixed_count" in options:
+            assert len(fixed) == options["fixed_count"]
+        iterations = options.get("iterations", 1)
+        assert iterations > 0
+        for iteration in range(iterations):
+            surface.reconstruct(
+                seed_size=options["seed_size"], smoothing_sweeps=4, matching_alpha=0.1
+            )
+            symmetry_html(
+                surface, f"iteration-{iteration + 1}" if iterations > 1 else ""
+            )
             state = surface.snapshot()
-            check_orbits(
-                (
-                    state.control_points,
-                    state.triangles,
-                    state.correspondence,
-                    state.transforms,
-                    state.fixed_count,
-                ),
-                24,
-            )
-            # Check the final fitted controls against every wall of the primary chamber.
-            direction = state.primary_direction
-            direction = direction / numpy.linalg.norm(direction)
-            normals = direction - numpy.einsum(
-                "nij,j->ni", state.transforms[1:, :, :3], direction
-            )
-            normals /= numpy.linalg.norm(normals, axis=1, keepdims=True)
-            center = state.transforms[:, :, 3].mean(axis=0)
-            primary_indices = numpy.unique(state.correspondence[:, 0])
-            clearance = (state.control_points[primary_indices] - center) @ normals.T
-            assert clearance.min() > state.symmetry_spacing * 1e-8
+            assert signed_volume(before) * signed_volume(state) > 0
+            if "order" in options:
+                check_orbits(
+                    (
+                        state.control_points,
+                        state.triangles,
+                        state.correspondence,
+                        state.transforms,
+                        state.fixed_count,
+                    ),
+                    options["order"],
+                )
             assert state.fixed_count == len(fixed)
-            distance, indices = cKDTree(fixed).query(
-                state.control_points[state.fixed_control_indices]
-            )
-            assert distance.max() < 1e-10
-            assert len(numpy.unique(indices)) == len(fixed)
-            corners = state.control_points[state.triangles]
-            double_areas = numpy.linalg.norm(
-                numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
-                axis=1,
-            )
-            assert (double_areas > 1e-12).all()
-            queries = state.reference_nodes[state.triangles].mean(axis=1)
-            queries /= numpy.linalg.norm(queries, axis=1, keepdims=True)
-            support_counts = numpy.diff(
-                surface.basis_reference(queries).query_point_offsets
-            )
-            assert support_counts.min() >= 3
-            positions, derivatives = surface.evaluate_reference(queries, 1)
-            assert numpy.isfinite(positions).all() and numpy.isfinite(derivatives).all()
-            assert (
-                numpy.linalg.norm(
-                    numpy.cross(derivatives[:, :, 0], derivatives[:, :, 1]), axis=1
-                ) > 0
-            ).all()
+            if len(fixed):
+                distance, nearest = cKDTree(fixed).query(
+                    state.control_points[state.fixed_control_indices]
+                )
+                assert distance.max() < 1e-10
+                assert len(numpy.unique(nearest)) == len(fixed)
+            if options.get("check_chamber"):
+                check_chamber(state, surface)
+            if "cap_heights" in options:
+                check_fixed_caps(
+                    before, state, fixed, options["cap_heights"], options["cap_radius"]
+                )
+            if options.get("check_normals"):
+                _, cosines, _ = adjacent_normals(state.control_points, state.triangles)
+                assert cosines.min() >= numpy.cos(
+                    numpy.deg2rad(state.max_normal_angle_degrees)
+                )
+            if options.get("quadrature"):
+                check_reconstructed_quadrature(state, surface)
 
 
-def test_bending_step4_reconstruction_preserves_fixed_cap_orientation(symmetry_html):
-    """Keep planar fixed caps unfolded when rebuilding the archived 150-unit outer wall."""
-    path = Path(__file__).parent / "data/symmetry/bending_step4_outer_fixed_caps.cpgeo"
-    with CPGEO.load(path) as surface:
-        before = surface.snapshot()
-        fixed = before.control_points[before.fixed_control_indices]
-        assert len(fixed) == 688
-        surface.reconstruct(seed_size=0.8, smoothing_sweeps=4, matching_alpha=0.1)
-        symmetry_html(surface)
-        state = surface.snapshot()
-        check_orbits(
-            (state.control_points, state.triangles, state.correspondence,
-             state.transforms, state.fixed_count), 2
+def check_chamber(state, surface):
+    """Check chamber clearance, physical triangle area and first derivatives."""
+    # Check the final fitted controls against every wall of the primary chamber.
+    direction = state.primary_direction
+    direction = direction / numpy.linalg.norm(direction)
+    normals = direction - numpy.einsum(
+        "nij,j->ni", state.transforms[1:, :, :3], direction
+    )
+    normals /= numpy.linalg.norm(normals, axis=1, keepdims=True)
+    center = state.transforms[:, :, 3].mean(axis=0)
+    primary_indices = numpy.unique(state.correspondence[:, 0])
+    clearance = (state.control_points[primary_indices] - center) @ normals.T
+    assert clearance.min() > state.symmetry_spacing * 1e-8
+    corners = state.control_points[state.triangles]
+    double_areas = numpy.linalg.norm(
+        numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
+        axis=1,
+    )
+    assert (double_areas > 1e-12).all()
+    queries = state.reference_nodes[state.triangles].mean(axis=1)
+    queries /= numpy.linalg.norm(queries, axis=1, keepdims=True)
+    support_counts = numpy.diff(surface.basis_reference(queries).query_point_offsets)
+    assert support_counts.min() >= 3
+    positions, derivatives = surface.evaluate_reference(queries, 1)
+    assert numpy.isfinite(positions).all() and numpy.isfinite(derivatives).all()
+    assert (
+        numpy.linalg.norm(
+            numpy.cross(derivatives[:, :, 0], derivatives[:, :, 1]), axis=1
         )
-        assert state.fixed_count == len(fixed)
-        distance, nearest = cKDTree(fixed).query(
-            state.control_points[state.fixed_control_indices]
+        > 0
+    ).all()
+
+
+def check_fixed_caps(before, state, fixed, cap_heights, cap_radius):
+    """Compare the area and orientation of every fixed cap before and after fitting."""
+    for height in cap_heights:
+        rim = fixed[numpy.abs(fixed[:, 2] - height) < 1e-10]
+        assert len(rim) * len(cap_heights) == len(fixed)
+        assert numpy.linalg.norm(rim[:, :2], axis=1).max() == pytest.approx(cap_radius)
+        source_corners = before.control_points[before.triangles]
+        source_cap = source_corners[
+            (numpy.abs(source_corners[:, :, 2] - height) < 1e-10).all(axis=1)
+        ]
+        corners = state.control_points[state.triangles]
+        cap = corners[(numpy.abs(corners[:, :, 2] - height) < 1e-10).all(axis=1)]
+        assert len(cap) > 0
+        source_normals = numpy.cross(
+            source_cap[:, 1] - source_cap[:, 0], source_cap[:, 2] - source_cap[:, 0]
+        )[:, 2]
+        normals = numpy.cross(cap[:, 1] - cap[:, 0], cap[:, 2] - cap[:, 0])[:, 2]
+        assert (normals * numpy.sign(source_normals.sum()) > 1e-12).all()
+        numpy.testing.assert_allclose(
+            numpy.abs(normals).sum(),
+            numpy.abs(source_normals).sum(),
+            rtol=1e-10,
+            atol=1e-10,
         )
-        assert distance.max() < 1e-10
-        assert len(numpy.unique(nearest)) == len(fixed)
-        # Both fixed cap disks have radius 8.32 and are centered on the Z axis.
-        for height in (0.0, 150.0):
-            rim = fixed[numpy.abs(fixed[:, 2] - height) < 1e-10]
-            assert len(rim) == 344
-            assert numpy.linalg.norm(rim[:, :2], axis=1).max() == pytest.approx(8.32)
-            source_corners = before.control_points[before.triangles]
-            source_cap = source_corners[
-                (numpy.abs(source_corners[:, :, 2] - height) < 1e-10).all(axis=1)
-            ]
-            corners = state.control_points[state.triangles]
-            cap = corners[
-                (numpy.abs(corners[:, :, 2] - height) < 1e-10).all(axis=1)
-            ]
-            assert len(cap) > 0
-            source_normals = numpy.cross(
-                source_cap[:, 1] - source_cap[:, 0], source_cap[:, 2] - source_cap[:, 0]
-            )[:, 2]
-            normals = numpy.cross(cap[:, 1] - cap[:, 0], cap[:, 2] - cap[:, 0])[:, 2]
-            assert (normals * numpy.sign(source_normals.sum()) > 1e-12).all()
-            numpy.testing.assert_allclose(
-                numpy.abs(normals).sum(), numpy.abs(source_normals).sum(),
-                rtol=1e-10, atol=1e-10,
-            )

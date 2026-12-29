@@ -199,35 +199,57 @@ namespace cpgeo::utils
                                          second_squared - scalar_product}));
     }
 
+    /// Penalizes the relative deficit from unit quality for a face, edge or normal pair.
+    /// @param[in] p_quality Dimensionless quality, with one denoting the ideal.
+    /// @return Squared relative deficit, or infinity for zero quality.
+    static double quality_penalty(const double p_quality)
+    {
+        if (!(p_quality > 0.))
+            return std::numeric_limits<double>::infinity();
+        const double deficit = 1. / p_quality - 1.;
+        return deficit * deficit;
+    }
+
     double triangle_quality_cost(const std::span<const Point3> p_vertices,
                                   const Triangle &p_triangle, const MeshQualityOptions &p_options)
     {
-        const double minimum_angle = triangle_minimum_angle(p_vertices, p_triangle);
-        if (!(minimum_angle > 0.))
+        const auto edges = scaled_triangle_edges(p_vertices, p_triangle);
+        const auto &[first, second] = edges;
+        const auto normal = scaled_normal(edges);
+        const double double_area = std::hypot(normal[0], normal[1], normal[2]);
+        if (!(double_area > 0.))
             return std::numeric_limits<double>::infinity();
-        const double angle_ratio = (std::numbers::pi / 3.) / minimum_angle;
-        const double angle_deficit = p_options.m_minimum_angle > 0.
-                                         ? std::max(0., 1. - minimum_angle / p_options.m_minimum_angle)
-                                         : 0.;
-        // Keep the usual inverse-square score down to 10 degrees. Below that
-        // angle the score approaches 108 smoothly, so a sliver cannot buy a fold.
-        constexpr double transition = 6.;
-        const double shape_cost = angle_ratio > transition
-            ? transition * transition * (3. - 2. * transition / angle_ratio)
-            : angle_ratio * angle_ratio;
-        double cost = shape_cost + 8. * angle_deficit * angle_deficit;
-        if (p_options.m_target_edge_length > 0.)
+
+        // The mean ratio is one for an equilateral face and vanishes for a sliver.
+        const auto third = difference(first, second);
+        const double first_squared = dot_product(first, first);
+        const double second_squared = dot_product(second, second);
+        const double sum_squared = first_squared + second_squared + dot_product(third, third);
+        const double shape = 2. * std::numbers::sqrt3 * double_area / sum_squared;
+        double cost = quality_penalty(shape);
+
+        // Penalize each deficient corner smoothly, including ties for smallest angle.
+        if (p_options.m_minimum_angle > 0.)
+        {
+            const double tangent = std::tan(p_options.m_minimum_angle);
+            const double projection = dot_product(first, second);
+            for (const double corner_dot : {projection, first_squared - projection, second_squared - projection})
+                if (double_area < tangent * corner_dot)
+                {
+                    const double deficit = 1. - std::atan2(double_area, corner_dot) / p_options.m_minimum_angle;
+                    cost += deficit * deficit;
+                }
+        }
+
+        const double spacing = p_options.m_target_edge_length;
+        if (spacing > 0.)
             for (std::size_t corner = 0; corner < 3; ++corner)
             {
-                const auto &first = p_vertices[p_triangle[corner]];
-                const auto &second = p_vertices[p_triangle[(corner + 1) % 3]];
-                const double edge_length = std::hypot(first[0] - second[0], first[1] - second[1],
-                                                       first[2] - second[2]);
-                // Each incident face contributes half the symmetric edge penalty.
-                const double ratio = edge_length / p_options.m_target_edge_length;
-                const double residual = ratio - 1.;
-                constexpr double length_weight = 16.;
-                cost += .5 * length_weight * residual * residual / ratio;
+                const auto edge = difference(p_vertices[p_triangle[corner]], p_vertices[p_triangle[(corner + 1) % 3]]);
+                const double edge_length = std::hypot(edge[0], edge[1], edge[2]);
+                // Use the smaller reciprocal ratio to evaluate 2*l*h/(l^2+h^2) without overflow.
+                const double ratio = std::min(edge_length, spacing) / std::max(edge_length, spacing);
+                cost += quality_penalty(2. * ratio / (1. + ratio * ratio));
             }
         return cost;
     }
@@ -246,12 +268,10 @@ namespace cpgeo::utils
         for (std::size_t axis = 0; axis < 3; ++axis)
             scalar_product += first_normal[axis] * second_normal[axis];
         const double cosine = std::clamp(scalar_product / magnitude, -1., 1.);
-        const double fold_denominator = std::max(1e-3, 1. + cosine);
-        const double target_deficit = std::max(0., p_options.m_normal_cosine - cosine) / fold_denominator;
-        // Opposing normals signal a fold even before it exceeds the configured soft angle.
-        const double opposing_cosine = std::max(0., -cosine);
-        return 1. - cosine + 32. * opposing_cosine * opposing_cosine / fold_denominator
-                           + 8. * target_deficit * target_deficit;
+        // cos^2(angle / 2) reaches zero for opposite normals. Keep the soft cost finite.
+        const double alignment = std::max((1. + cosine) / 2., std::numeric_limits<double>::epsilon());
+        const double deficit = std::max(0., p_options.m_normal_cosine - cosine);
+        return quality_penalty(alignment) + deficit * deficit;
     }
 
     double patch_quality_cost(const std::span<const Point3> p_positions, const std::span<const Triangle> p_faces,
