@@ -220,24 +220,14 @@ namespace cpgeo::detail
                                                 std::span<const Triangle> p_triangles,
                                                 const MeshQualityOptions &p_limits);
 
-        /// One reversible ear or bridge on the current pair of fronts.
-        struct StripMove
+        struct StripResult
         {
-            double m_cost;
-            Triangle m_face;
-            std::size_t m_side;
-            bool m_ear;
-            Index m_removed;
+            HalfEdgeMesh m_topology;
+            double m_mean_cost;
         };
+        class StripSearch;
 
-        /// Ranked choices at one depth of the iterative strip search.
-        struct StripDecision
-        {
-            std::array<StripMove, 4> m_moves{};
-            std::size_t m_count = 0, m_next = 0;
-        };
-
-        /// Greedily adds a bridge or ear, undoing failed choices on either rail.
+        /// Ranks complete three-step continuations and commits one operation at a time.
         /// @param[in] p_first First rim in strip order.
         /// @param[in] p_second Second rim in reverse boundary order.
         /// @param[in] p_mesh Physical mesh with previous strips and junctions.
@@ -245,8 +235,8 @@ namespace cpgeo::detail
         /// @param[in] p_reverse Reverses winding on reflected copies.
         /// @param[in] p_domain Shared quality targets, fixed sites and backtracking limit.
         /// @param[in] p_sources Source index per primary site, in copy order.
-        /// @return A complete strip with the supplied oriented boundary.
-        [[nodiscard]] static HalfEdgeMesh stitch_strip_path(
+        /// @return A complete strip and the mean energy of its committed faces.
+        [[nodiscard]] static StripResult stitch_strip_path(
             std::span<const Index> p_first, std::span<const Index> p_second, const TriangleMesh &p_mesh,
             const StitchingContext &p_context, bool p_reverse, const CutDomain &p_domain,
             std::span<const Index> p_sources);

@@ -340,15 +340,16 @@ def test_wide_mirror_seam_uses_source_edges(symmetry_html):
     assert numpy.linalg.norm(crossing[:, 0] - crossing[:, 1], axis=1).max() < 1.5
 
 
-@pytest.mark.parametrize("recessed_nodes", [1, 2])
-def test_zipper_can_close_same_side_ears(recessed_nodes, symmetry_html):
+@pytest.mark.parametrize("recessed_nodes,depth", [(1, 1.0), (2, 1.0), (3, 2.25)])
+def test_zipper_can_close_same_side_ears(recessed_nodes, depth, symmetry_html):
     """Successive ears shorten a rail on both copies before the cross-strip bridge."""
     from cpgeo import symmetry_mirror
 
     count = 16
     angles = 2 * numpy.pi * numpy.arange(count) / count
     rail = numpy.full(count, 0.33)
-    rail[2 : 2 + recessed_nodes] += 1.0
+    # The deep three-site recess needs a third ear before the next good bridge.
+    rail[2 : 2 + recessed_nodes] += depth
     rings = [
         numpy.column_stack((2 * numpy.cos(angles), height, 2 * numpy.sin(angles)))
         for height in (numpy.full(count, -4.0), -rail, rail, numpy.full(count, 4.0))

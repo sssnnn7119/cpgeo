@@ -122,6 +122,8 @@ python -m pytest -q tests/python/test_reference_parameterization.py
 
 粗网格重建回归读取 [coarse_combined_reconstruction.cpgeo](data/coarse_combined_reconstruction.cpgeo)。归档来自 MorphOpt 的 `test_cpgeo_replicates_primary_cap_with_axial_mirror_and_rotation`，保存失败前的完整 CPGEO 状态。重放参数为采样间距 0.9、4 轮平滑及匹配系数 0.1，测试直接调用 CPGEO。
 
+`test_zipper_can_close_same_side_ears` 覆盖镜像边界上连续 1、2、3 个凹入顶点的补面。三点深凹口采用 2.25 的凹入深度，检查两侧补面连接一致、跨凹口弦两侧各有一个面，以及补面后的跨链连接。
+
 运行 `test_symmetry_reconstruction.py` 后，每个测试实例的交互 HTML 位于 `build/symmetry-reconstruction/`，入口为 `index.html`。文件名包含测试名及参数名，连续重建按迭代编号保存。查看器显示参考球、物理控制网格和控制点映射，支持旋转、缩放及点选编号。预览结果以输出控制点和三角形建立展示曲面，参考参数化由展示曲面重新计算。
 
 ### 新增模型
