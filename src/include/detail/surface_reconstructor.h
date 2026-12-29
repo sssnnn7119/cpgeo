@@ -9,6 +9,7 @@
 #include "../types/coordinates.h"
 #include "../types/reconstruction_options.h"
 #include "../types/sampling_options.h"
+#include "../types/mesh_quality_options.h"
 #include "../types/triangle_mesh.h"
 
 #include <cstddef>
@@ -75,7 +76,12 @@ namespace cpgeo::detail
 
     private:
         /// Stitches the sampled mesh and validates its fixed orbits and seam geometry.
-        static void apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints);
+        /// @param[in] p_source Original surface supplying the sample positions.
+        /// @param[in] p_samples Physical mesh and its corresponding unit-sphere samples.
+        /// @param[in] p_constraints Group and fixed prefix in sample numbering.
+        /// @return Validated symmetric mesh and its orbit correspondence.
+        [[nodiscard]] static SymmetricMesh apply_sample_symmetry(const SurfaceState &p_source, const SurfaceSnapshot &p_samples,
+                                                                  const SymmetryGroup &p_constraints);
 
         /// Local spring problem. Movable vertices precede its read-only boundary.
         struct SmoothingPatch
@@ -105,8 +111,16 @@ namespace cpgeo::detail
         /// Ranks admissible edge lengths for one density adjustment.
         static std::vector<SeedEdge> rank_seed_edges(const TriangleMesh &p_mesh, std::span<const Point3> p_positions,
                                                      double p_size, std::size_t p_fixed);
-        /// Applies compatible collapses and splits and compacts the resulting reference mesh.
-        static DensityChange apply_seed_edits(TriangleMesh &p_mesh, std::span<const SeedEdge> p_candidates);
+        /// Applies compatible, quality-improving edits and compacts the resulting reference mesh.
+        /// @param[in] p_state Source surface for evaluating proposed reference midpoints.
+        /// @param[in,out] p_mesh Reference vertices and closed connectivity.
+        /// @param[in] p_candidates Short and long edges in processing order.
+        /// @param[in] p_positions Existing physical samples including prescribed controls.
+        /// @param[in] p_quality Physical length, angle and normal targets used by flips.
+        /// @return Whether the accepted batch split edges, only collapsed edges, or made no edits.
+        static DensityChange apply_seed_edits(const SurfaceState &p_state, TriangleMesh &p_mesh,
+                                               std::span<const SeedEdge> p_candidates,
+                                               std::vector<Point3> p_positions, const MeshQualityOptions &p_quality);
 
         /// Splits long edges and collapses short ones using their physical lengths.
         ///

@@ -1,4 +1,5 @@
 #include "mesh_fixture.h"
+#include "detail/face_index.h"
 #include "utils/mesh_quality.h"
 #include "utils/triangulation.h"
 
@@ -27,9 +28,51 @@ static double whole_mesh_cost(const std::span<const Point3> p_vertices,
     return cost;
 }
 
+/// Checks that trial faces are scored on the mapped surface and across their boundary.
+static void check_patch_quality()
+{
+    const std::array<Point3, 6> points{{{-1., 0., 0.}, {1., 0., 0.}, {0., 1., 0.},
+                                        {0., -1., 0.}, {0., 0., 0.}, {0., .99, 0.}}};
+    const std::array<Triangle, 2> original{{{0, 1, 2}, {1, 0, 3}}};
+    const MeshQualityOptions quality{.m_target_edge_length = 1.};
+    const auto split_cost = [&](const Index p_midpoint) {
+        const std::array<Triangle, 4> split{{{0, p_midpoint, 2}, {p_midpoint, 1, 2},
+                                             {1, p_midpoint, 3}, {p_midpoint, 0, 3}}};
+        return utils::patch_quality_cost(points, split, {}, {}, quality);
+    };
+    const double initial = utils::patch_quality_cost(points, original, {}, {}, quality);
+    CHECK(split_cost(4) < initial);
+    CHECK(split_cost(5) > initial);
+
+    // One external normal term must have the same weight as an internal one.
+    const std::array<Triangle, 2> folded{{{0, 1, 2}, {1, 0, 5}}};
+    const double pair_cost = utils::patch_quality_cost(points, folded, {}, {}, quality);
+    const double boundary_cost = utils::patch_quality_cost(points, std::span(folded).first(1), folded,
+                                                            {{{0, 1}, 1}}, quality);
+    CHECK(std::abs(2. * pair_cost - boundary_cost -
+                   utils::triangle_quality_cost(points, folded[1], quality)) < 1e-8);
+}
+
+/// Checks collisions with both retained and newly accepted triangles in one batch.
+static void check_pending_faces()
+{
+    const std::array<Point3, 6> points{{{0., 0., 0.}, {1., 0., 0.}, {0., 1., 0.},
+                                        {.2, .2, -1.}, {.2, .2, 1.}, {.4, .2, 1.}}};
+    const HalfEdgeMesh topology(points.size(), {{0, 1, 2}});
+    detail::FaceIndex index(points, topology);
+    const std::array<Triangle, 1> crossing{{{3, 4, 5}}};
+    const std::array<Index, 1> removed{0};
+    CHECK(index.intersects(points, {}, crossing));
+    CHECK(!index.intersects(points, removed, crossing));
+    index.replace(points, removed, crossing);
+    CHECK(index.intersects(points, {}, topology.triangles()));
+}
+
 /// Checks analytic angles, scale invariance, finite soft folds and complete flip-energy descent.
 int main()
 {
+    check_patch_quality();
+    check_pending_faces();
     const std::array<Point3, 6> vertices{{{0., 0., 0.}, {1., 0., 0.},
         {.5, std::sqrt(3.) / 2., 0.}, {.5, 0., std::sqrt(3.) / 2.},
         {2., 0., 0.}, {0., 1., 0.}}};
@@ -47,6 +90,24 @@ int main()
     CHECK(std::isfinite(utils::triangle_quality_cost(vertices, right_triangle,
                                                      {.m_minimum_angle = 59. * std::numbers::pi / 180.})));
     CHECK(std::isinf(utils::triangle_quality_cost(vertices, {0, 1, 4})));
+
+    const MeshQualityOptions balanced{.m_minimum_angle = 0.};
+    CHECK(utils::triangle_quality_cost(vertices, right_triangle, balanced) ==
+          utils::triangle_quality_cost(vertices, right_triangle));
+    CHECK(std::isinf(utils::triangle_quality_cost(vertices, {0, 1, 4}, balanced)));
+    auto thin = vertices;
+    thin[5][1] = .01;
+    const double narrow_cost = utils::triangle_quality_cost(thin, right_triangle, balanced);
+    thin[5][1] = .0001;
+    const double thinner_cost = utils::triangle_quality_cost(thin, right_triangle, balanced);
+    CHECK(36. < narrow_cost && narrow_cost < thinner_cost && thinner_cost < 108.);
+    CHECK(thinner_cost < utils::normal_difference_cost(vertices, equilateral, folded, balanced));
+
+    // The reciprocal length ratios 2 and 1/2 have equal nonzero costs.
+    const double too_long = utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = .5});
+    const double too_short = utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = 2.});
+    CHECK(std::abs(too_long - too_short) < 1e-12);
+    CHECK(too_short > utils::triangle_quality_cost(vertices, equilateral, {.m_target_edge_length = 1.}));
 
     auto scaled_vertices = vertices;
     for (auto &point : scaled_vertices)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <exception>
+#include <functional>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -17,6 +18,8 @@
 
 namespace cpgeo::detail
 {
+    struct SurfaceState;
+
     /// Cuts complete source faces, copies the primary patch and stitches its open boundaries.
     class SurfaceSymmetry
     {
@@ -24,10 +27,11 @@ namespace cpgeo::detail
         /// Builds a symmetric control mesh with a fixed prefix and copy-time correspondence.
         /// @param[in] p_source Original physical control mesh.
         /// @param[in] p_options Finite generators, primary direction, spacing and fixed controls.
-        /// @param[in] p_refine_sample Permit one chamber-edge refinement for a reconstructed sample mesh.
+        /// @param[in] p_surface Original evaluator for reconstruction samples. Omit for control meshes.
         /// @return Closed mesh and indexed affine transformations.
         [[nodiscard]] SymmetricMesh build_group(const SurfaceSnapshot &p_source,
-                                                const SymmetryGroup &p_options, bool p_refine_sample = false) const;
+                                                const SymmetryGroup &p_options,
+                                                std::optional<std::reference_wrapper<const SurfaceState>> p_surface = {}) const;
 
         static void validate_restored(const SurfaceSnapshot &p_snapshot);
         [[nodiscard]] static bool optimize_reconstruction_edges(SurfaceSnapshot &p_geometry, double p_spacing);
@@ -110,7 +114,20 @@ namespace cpgeo::detail
             std::vector<char> m_fixed;
             MeshQualityOptions m_limits;
             int m_strip_path_budget = 1;
+            std::optional<std::reference_wrapper<const SurfaceState>> m_surface;
+            std::span<const Point3> m_sample_nodes;
         };
+
+        /// Classifies a wall by its group action.
+        /// @param[in] p_domain Symmetry group and inverse indices.
+        /// @param[in] p_wall Neighboring copy index.
+        /// @return True for a reflection across a physical plane.
+        [[nodiscard]] static bool is_mirror(const CutDomain &p_domain, Index p_wall);
+
+        /// Repositions retained near-mirror samples by evaluating the original surface.
+        /// @param[in,out] p_patch Cut patch in primary numbering before group replication.
+        /// @param[in] p_domain Mirror planes, reference samples and fixed controls.
+        static void space_mirror_samples(SymmetryPatch &p_patch, const CutDomain &p_domain);
 
         /// Shortens boundary rails using matching vertices from the inverse wall.
         /// @param[in,out] p_patch Primary patch whose rails and faces are edited.
@@ -121,10 +138,9 @@ namespace cpgeo::detail
         struct SeamQuality
         {
             double m_longest_edge = 0.;
-            double m_worst_face_cost = 0.;
             double m_worst_normal_cost = 0.;
             double m_minimum_angle = std::numbers::pi;
-            double m_total_face_cost = 0.;
+            double m_cost = 0.;
         };
 
         struct CutCandidate
@@ -149,8 +165,6 @@ namespace cpgeo::detail
         /// Measures angles, edge lengths and costs on newly constructed faces.
         static SeamQuality seam_quality(const TriangleMesh &p_mesh, std::size_t p_order, std::size_t p_original_primaries,
                                         std::size_t p_source_faces, std::size_t p_faces_per_copy, const MeshQualityOptions &p_quality);
-        /// Compares a refined seam with its original cut.
-        static bool improves_seam(const SeamQuality &after, const SeamQuality &before);
         /// Checks physical control clearance from all primary chamber walls.
         static void validate_cut_clearance(const TriangleMesh &p_mesh, const CutDomain &p_domain, double p_tolerance);
         /// Places fixed primary and image controls first in both the mesh and its correspondence table.
@@ -192,7 +206,7 @@ namespace cpgeo::detail
         /// @param[in] p_context Existing boundary incidence for this patch.
         /// @param[in] p_triangles Proposed patch faces in physical winding.
         /// @param[in] p_limits Shared soft quality targets.
-        /// @return Sum of face costs, external normal costs and unique internal normal costs.
+        /// @return Mean cost of faces and their internal and boundary adjacencies.
         [[nodiscard]] static double patch_cost(const TriangleMesh &p_mesh, const StitchingContext &p_context,
                                                 std::span<const Triangle> p_triangles,
                                                 const MeshQualityOptions &p_limits);

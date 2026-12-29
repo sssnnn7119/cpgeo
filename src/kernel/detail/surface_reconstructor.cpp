@@ -1,6 +1,8 @@
 #include "detail/surface_reconstructor.h"
 #include "detail/surface_symmetry.h"
+#include "detail/face_index.h"
 #include "utils/triangulation.h"
+#include "utils/mesh_quality.h"
 #include "utils/sphere_frame.h"
 #include "utils/conjugate_gradient.h"
 #include "types/numerical_error.h"
@@ -117,66 +119,142 @@ namespace cpgeo::detail
     }
 
     SurfaceReconstructor::DensityChange SurfaceReconstructor::apply_seed_edits(
-        TriangleMesh &p_mesh, std::span<const SeedEdge> p_candidates)
+        const SurfaceState &p_state, TriangleMesh &p_mesh, const std::span<const SeedEdge> p_candidates,
+        std::vector<Point3> p_positions, const MeshQualityOptions &p_quality)
     {
+        if (p_candidates.empty())
+            return DensityChange::none;
         using Edge = std::pair<Index, Index>;
         auto &topology = p_mesh.m_topology;
+        const auto faces = topology.triangles();
         std::vector<bool> locked(p_mesh.m_vertices.size());
         std::vector<Index> collapse(p_mesh.m_vertices.size(), -1);
         std::map<Edge, Index> midpoints;
         bool changed = false;
+        SurfaceMapper::PositionWorkspace workspace;
+        std::vector<Index> affected;
+        std::vector<Triangle> before, after;
+        std::map<Edge, Index> neighbors;
+        std::vector<bool> edited(faces.size());
+        FaceIndex collisions(p_positions, topology);
         for (const auto &[edge_priority, edge_start, edge_end] : p_candidates)
         {
             if (locked[edge_start] || locked[edge_end])
                 continue;
             Point3 reference_midpoint{};
-            for (int coordinate_axis = 0; coordinate_axis < 3; ++coordinate_axis)
-                reference_midpoint[coordinate_axis] =
-                    p_mesh.m_vertices[edge_start][coordinate_axis] + p_mesh.m_vertices[edge_end][coordinate_axis];
-            const auto norm =
-                std::hypot(reference_midpoint[0], reference_midpoint[1], reference_midpoint[2]);
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                reference_midpoint[axis] = p_mesh.m_vertices[edge_start][axis] + p_mesh.m_vertices[edge_end][axis];
+            const double norm = std::hypot(reference_midpoint[0], reference_midpoint[1], reference_midpoint[2]);
             if (norm < 1e-12)
                 continue;
             for (auto &coordinate : reference_midpoint)
                 coordinate /= norm;
-            if (edge_priority >= 0)
+
+            const bool splitting = edge_priority < 0.;
+            affected.clear();
+            before.clear();
+            after.clear();
+            neighbors.clear();
+            const Index trial = static_cast<Index>(p_positions.size());
+            if (splitting)
             {
-                std::set<Index> neighbors;
-                bool valid = true;
+                topology.visit_closed_fan(edge_start, [&](const Index p_edge) {
+                    if (topology.origin(HalfEdgeMesh::next(p_edge)) != edge_end)
+                        return;
+                    for (const Index side : {p_edge, topology.twin(p_edge)})
+                    {
+                        const Index next = HalfEdgeMesh::next(side);
+                        const Index opposite = topology.origin(HalfEdgeMesh::next(next));
+                        affected.push_back(side / 3);
+                        after.push_back({topology.origin(side), trial, opposite});
+                        after.push_back({trial, topology.origin(next), opposite});
+                    }
+                });
+            }
+            else
+            {
+                // The two endpoint fans must have exactly the two opposite vertices in common.
+                std::set<Index> adjacent;
                 int common = 0, degree = 0;
-                for (const auto edge_endpoint : {edge_start, edge_end})
-                    topology.visit_closed_fan(edge_endpoint, [&](const Index p_edge) {
-                        const Index neighbor_vertex = topology.origin(HalfEdgeMesh::next(p_edge));
-                        if (edge_endpoint == edge_start)
-                            neighbors.insert(neighbor_vertex);
+                bool valid = true;
+                for (const Index endpoint : {edge_start, edge_end})
+                    topology.visit_closed_fan(endpoint, [&](const Index p_edge) {
+                        const Index next = HalfEdgeMesh::next(p_edge);
+                        const Index first = topology.origin(next), second = topology.origin(HalfEdgeMesh::next(next));
+                        if (endpoint == edge_start)
+                            adjacent.insert(first);
                         else
                         {
-                            common += neighbors.contains(neighbor_vertex);
+                            common += adjacent.contains(first);
                             ++degree;
                         }
-                        const auto &triangle = p_mesh.m_topology.triangles()[p_edge / 3];
-                        if (std::find(triangle.begin(), triangle.end(), edge_start) != triangle.end() &&
-                            std::find(triangle.begin(), triangle.end(), edge_end) != triangle.end())
+                        const Index other = endpoint == edge_start ? edge_end : edge_start;
+                        const bool removed = first == other || second == other;
+                        if (!removed || endpoint == edge_start)
+                            affected.push_back(p_edge / 3);
+                        if (removed)
                             return;
-                        const int endpoint_corner =
-                            std::find(triangle.begin(), triangle.end(), edge_endpoint) - triangle.begin();
-                        valid &= signed_sixfold_volume(
-                                     reference_midpoint, p_mesh.m_vertices[triangle[(endpoint_corner + 1) % 3]],
-                                     p_mesh.m_vertices[triangle[(endpoint_corner + 2) % 3]]) > 0;
+                        valid &= signed_sixfold_volume(reference_midpoint, p_mesh.m_vertices[first],
+                                                       p_mesh.m_vertices[second]) > 0.;
+                        after.push_back({trial, first, second});
                     });
-                if (!valid || common != 2 || (neighbors.size() == 3 && degree == 3))
+                if (!valid || common != 2 || (adjacent.size() == 3 && degree == 3))
                     continue;
-                for (const auto edge_endpoint : {edge_start, edge_end})
-                    topology.visit_closed_fan(edge_endpoint, [&](const Index p_edge) {
+            }
+
+            bool overlaps = false;
+            for (const Index slot : affected)
+            {
+                overlaps |= edited[slot];
+                before.push_back(faces[slot]);
+                for (Index edge = 3 * slot; edge < 3 * slot + 3; ++edge)
+                {
+                    const Index other = topology.twin(edge) / 3;
+                    if (std::ranges::find(affected, other) != affected.end())
+                        continue;
+                    overlaps |= edited[other];
+                    neighbors.emplace(std::minmax(topology.origin(edge), topology.origin(HalfEdgeMesh::next(edge))),
+                                      other);
+                }
+            }
+            if (overlaps)
+                continue;
+            Point3 position;
+            try
+            {
+                position = SurfaceMapper::evaluate_position(p_state, reference_midpoint, workspace);
+            }
+            catch (const NumericalError &)
+            {
+                continue; // A trial outside basis coverage cannot replace the current faces.
+            }
+            if (workspace.m_control_indices.size() < 3)
+                continue;
+            p_positions.push_back(position);
+            const double current = utils::patch_quality_cost(p_positions, before, faces, neighbors, p_quality);
+            const double proposed = utils::patch_quality_cost(p_positions, after, faces, neighbors, p_quality);
+            if (!(proposed < current * (1. - 1e-10)) || collisions.intersects(p_positions, affected, after))
+            {
+                p_positions.pop_back();
+                continue;
+            }
+
+            collisions.replace(p_positions, affected, after);
+            for (const Index slot : affected)
+                edited[slot] = true;
+            if (splitting)
+            {
+                midpoints[{edge_start, edge_end}] = static_cast<Index>(p_mesh.m_vertices.size());
+                p_mesh.m_vertices.push_back(reference_midpoint);
+            }
+            else
+            {
+                for (const Index vertex : {edge_start, edge_end})
+                    topology.visit_closed_fan(vertex, [&](const Index p_edge) {
                         locked[topology.origin(HalfEdgeMesh::next(p_edge))] = true;
                     });
                 collapse[edge_end] = edge_start;
                 p_mesh.m_vertices[edge_start] = reference_midpoint;
-            }
-            else
-            {
-                midpoints[{edge_start, edge_end}] = static_cast<Index>(p_mesh.m_vertices.size());
-                p_mesh.m_vertices.push_back(reference_midpoint);
             }
             locked[edge_start] = locked[edge_end] = true;
             changed = true;
@@ -203,6 +281,7 @@ namespace cpgeo::detail
                                                   double p_size, std::size_t p_fixed,
                                                   std::span<const Index> p_fixed_control_indices) const
     {
+        const auto quality = utils::mesh_quality_options(p_state.m_geometry.m_options.m_constraints, p_size);
         for (int split_rounds = 0;;)
         {
             auto positions = m_mapper.evaluate_reference(p_state, p_mesh.m_vertices).m_positions;
@@ -211,11 +290,11 @@ namespace cpgeo::detail
                 positions[fixed_index] =
                     p_state.m_geometry.m_control_mesh.m_vertices[p_fixed_control_indices[fixed_index]];
             utils::optimize_edge_flips(positions, p_mesh.m_topology, 100, p_mesh.m_vertices,
-                                       p_fixed, {.m_target_edge_length = p_size});
+                                       p_fixed, quality);
             if (split_rounds == 10)
                 break;
             const auto edges = rank_seed_edges(p_mesh, positions, p_size, p_fixed);
-            const auto change = apply_seed_edits(p_mesh, edges);
+            const auto change = apply_seed_edits(p_state, p_mesh, edges, std::move(positions), quality);
             if (change == DensityChange::none)
                 break;
             if (change == DensityChange::split)
@@ -666,7 +745,7 @@ namespace cpgeo::detail
                 positions[fixed_index] =
                     p_state.m_geometry.m_control_mesh.m_vertices[p_fixed_control_indices[fixed_index]];
             utils::optimize_edge_flips(positions, p_mesh.m_topology, 10000, p_mesh.m_vertices, p_fixed,
-                                       {.m_target_edge_length = p_options.m_seed_size});
+                utils::mesh_quality_options(p_state.m_geometry.m_options.m_constraints, p_options.m_seed_size));
         }
     }
 
@@ -891,15 +970,14 @@ namespace cpgeo::detail
                     vertices[controls.m_free_vertices[column]][axis] += displacements[column][axis];
     }
 
-    void SurfaceReconstructor::apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints)
+    SymmetricMesh SurfaceReconstructor::apply_sample_symmetry(const SurfaceState &p_source, const SurfaceSnapshot &p_samples,
+                                                                const SymmetryGroup &p_constraints)
     {
-        SurfaceSnapshot sampled;
-        sampled.m_control_mesh = std::move(p_controls.m_mesh);
-        auto stitched = SurfaceSymmetry{}.build_group(sampled, p_constraints, true);
+        auto stitched = SurfaceSymmetry{}.build_group(p_samples, p_constraints, std::cref(p_source));
         if (stitched.m_correspondence.m_fixed_count != p_constraints.m_fixed_control_indices.size())
             throw NumericalError("The cut removes an established fixed orbit");
         SurfaceSymmetry::validate_seams(stitched.m_mesh, 0);
-        p_controls = std::move(stitched);
+        return stitched;
     }
 
     SurfaceState SurfaceReconstructor::reconstruct(const SurfaceState &p_source,
@@ -910,8 +988,11 @@ namespace cpgeo::detail
 
         auto settings = p_source.m_geometry.m_options;
         auto &fixed = settings.m_constraints.m_fixed_control_indices;
-        SymmetricMesh controls{sample_mesh(p_source, p_options.m_sampling, {}, 0, fixed), {}};
-        auto &vertices = controls.m_mesh.m_vertices;
+        SurfaceSnapshot samples;
+        samples.m_control_mesh = sample_reference_mesh(p_source, p_options.m_sampling, {}, 0, fixed);
+        auto &vertices = samples.m_control_mesh.m_vertices;
+        samples.m_reference_nodes = std::move(vertices);
+        vertices = m_mapper.evaluate_reference(p_source, samples.m_reference_nodes).m_positions;
         // The sampled positions are fitting targets. The control mesh keeps the prescribed positions.
         const std::vector<Point3> fixed_targets(vertices.begin(), vertices.begin() + fixed.size());
         for (std::size_t seed = 0; seed < fixed.size(); ++seed)
@@ -920,8 +1001,8 @@ namespace cpgeo::detail
 
         // Replicate and stitch the primary region for models with symmetry constraints.
         const bool symmetric = !settings.m_constraints.m_generators.empty();
-        if (symmetric)
-            apply_sample_symmetry(controls, settings.m_constraints);
+        auto controls = symmetric ? apply_sample_symmetry(p_source, samples, settings.m_constraints)
+                                  : SymmetricMesh{std::move(samples.m_control_mesh), {}};
 
         // Parameterize the sampled mesh, then rebuild its basis if the edge sweep changes connectivity.
         auto candidate = m_builder.build(std::move(controls.m_mesh), settings, std::move(controls.m_correspondence));

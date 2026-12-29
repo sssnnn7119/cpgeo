@@ -18,13 +18,13 @@
 
 | 执行顺序 | 实现入口 | 阶段结果 |
 | --- | --- | --- |
-| 1. 曲面撒点 | `sample_mesh` | 调整参考种子密度，逐轮分片平滑与翻边，映射到物理曲面并恢复固定点坐标 |
+| 1. 曲面撒点 | `sample_reference_mesh` 和 `evaluate_reference` | 调整参考种子密度，逐轮分片平滑与翻边，映射到物理曲面并恢复固定点坐标 |
 | 2. 应用实例对称约束 | `apply_sample_symmetry` | 切出主区、复制网格、缝合接缝，生成控制点对应表 |
 | 3. 参数化 | `SurfaceBuilder::build` | 按候选网格的连接建立参考域，登记固定点及群作用对应表 |
 | 4. 全域翻边 | `SurfaceSymmetry::optimize_reconstruction_edges` | 按物理质量选取对角线，连接改变后重建参考域和支撑索引 |
 | 5. 最小化匹配误差 | `fit_control_points` | 按拟合开关求解自由控制点位移，对称分支求解主区轨道自由度 |
 
-独立采样和重建共用 `sample_mesh` 与 `sample_reference_mesh`。独立采样默认允许所有种子移动。重建传入曲面保存的固定控制点索引，将对应种子放在前缀。两条入口默认沿用源控制网格的半边连接，自定义参考种子使用球面三角剖分。
+独立采样和重建共用 `sample_reference_mesh`。重建阶段同时保留参考球采样点和物理坐标，供镜面边界调整使用。独立采样默认允许所有种子移动。重建传入曲面保存的固定控制点索引，将对应种子放在前缀。两条入口默认沿用源控制网格的半边连接，自定义参考种子使用球面三角剖分。
 
 采样在 `refine_reference_mesh` 中先调用 `adapt_seed_density`。每轮密度调整按物理边长排列候选边，由 `apply_seed_edits` 收缩短边、分裂长边。随后每轮构造分片，调用 `run_patch_sweep` 最小化势能，待各分片提交后翻边。重建时，密度调整和每轮平滑后的翻边均采用固定点原物理坐标评价边长与三角形质量，其他种子使用曲面映射坐标。纯采样采用曲面映射坐标。普通模型与对称模型共用此采样阶段。实例的生成元决定采样后的切割、复制与缝合操作。
 
@@ -32,7 +32,9 @@
 
 设 $h$ 为目标物理边长。密度调整按映射后的位置量取边长。两个自由端点间短于 $0.5h$ 的边进入收缩队列，长于 $1.5h$ 且含自由端点的边进入分裂队列。两类操作都以参考球端点向量之和的单位方向作为中点。
 
-平滑时将可动节点移入局部球极参数图。设 $X_i$ 为第 $i$ 个弹簧端点的物理位置，每片按 $E=\sum_{(i,j)\in E_{\rm patch}}\lVert X_i-X_j\rVert^4$ 优化图上坐标，再提升到参考球。
+边长阈值用于生成候选。每个候选先在源曲面求值，再按[统一网格质量标准](mesh_quality.md)比较编辑前后的平均代价。候选须具有至少三个支撑控制点、有效的流形连接和正向参考面，且代价下降并通过物理相交检查。同一批次中已接受的新面参加后续相交检查。分裂轮数上限为 10，达到上限后完成翻边并进入分片平滑。
+
+分片平滑固定连接关系，将可动节点移入局部球极参数图。设 $X_i$ 为第 $i$ 个弹簧端点的物理位置，每片按 $E=\sum_{(i,j)\in E_{\rm patch}}\lVert X_i-X_j\rVert^4$ 优化图上坐标，再提升到参考球。
 
 重建时，连接固定控制点的弹簧以该点的原始物理坐标为端点。自由端点取源曲面的映射坐标。独立采样时，两端均取映射坐标。含固定控制点的重建分片以本次分片优化开始时各弹簧的物理边长计算均方根。完整牛顿试步通过参考球定向和体积检查后，将各活动顶点映射回源曲面。所有活动顶点从当前物理位置到试步物理位置的直线距离均小于等于该均方根的 0.1% 时，触发小步停止。
 
@@ -77,7 +79,8 @@ public:
                                            const ReconstructionOptions &p_options) const;
 
 private:
-    static void apply_sample_symmetry(SymmetricMesh &p_controls, const SymmetryGroup &p_constraints);
+    [[nodiscard]] static SymmetricMesh apply_sample_symmetry(const SurfaceState &p_source,
+        const SurfaceSnapshot &p_samples, const SymmetryGroup &p_constraints);
     struct SmoothingPatch
     {
         std::vector<Index> m_vertex_indices;
@@ -94,7 +97,9 @@ private:
     enum class DensityChange { none, collapsed, split };
     static std::vector<SeedEdge> rank_seed_edges(const TriangleMesh &p_mesh, std::span<const Point3> p_positions,
                                                  double p_size, std::size_t p_fixed);
-    static DensityChange apply_seed_edits(TriangleMesh &p_mesh, std::span<const SeedEdge> p_candidates);
+    static DensityChange apply_seed_edits(const SurfaceState &p_state, TriangleMesh &p_mesh,
+                                           std::span<const SeedEdge> p_candidates,
+                                           std::vector<Point3> p_positions, const MeshQualityOptions &p_quality);
     void adapt_seed_density(const SurfaceState &p_source, TriangleMesh &p_reference_mesh,
                                                   double p_seed_size, std::size_t p_fixed_count,
                             std::span<const Index> p_fixed_control_indices) const;
@@ -238,9 +243,9 @@ SurfaceReconstructor(const SurfaceBuilder &p_builder, const SurfaceMapper &p_map
 #### 对称重建与主区优化
 
 1. 将实例固定点的参考节点排在种子序列前部。根据映射后的物理边长分裂长边、收缩短边，按指定轮数最小化分片势能并翻边，求值生成采样控制网格，再恢复固定点的物理坐标。
-2. 在采样网格中切出主区，复制保留面，在多路交口建立极点连接，沿成对边界缝合。反射副本交换顶点绕序。切割须保全已有固定轨道，缝合须通过闭合性和相交检查。检查失败时返回几何错误，曲面保留调用前的状态。
+2. 在采样网格中切出主区，沿原曲面调整保留的近镜面自由采样点，复制保留面，在多路交口建立极点连接，沿成对边界缝合。反射副本交换顶点绕序。切割须保全已有固定轨道，缝合须通过闭合性和相交检查。检查失败时返回几何错误，曲面保留调用前的状态。
 3. 对已缝合网格建立参考参数化，登记固定点前缀和主区到副本的对应关系。
-4. 在平滑后的物理网格上执行一轮全域翻边。设 $E_{ac}$、$E_{bd}$ 为四边形沿两条对角线剖分时的局部质量代价，包含三角形形状与相邻面法向过渡项。候选对角线须降低代价，并使两面最小内角在数值容差内持平或增加。筛选条件包括参考球面正向、物理面内部相离和固定面片边界保护。涉及单个区域内部三角面的替换按群轨道一起提交。
+4. 在平滑后的物理网格上执行一轮全域翻边。设 $E_{ac}$、$E_{bd}$ 为四边形沿两条对角线剖分时的局部质量代价，包含三角形形状与相邻面法向过渡项。候选对角线须降低含边长项的统一代价。筛选条件包括参考球面正向、物理面内部相离和固定面片边界保护。涉及单个区域内部三角面的替换按群轨道一起提交。
 5. 连接改变后，按选定的拓扑重建参考参数化和支撑索引，再由跨区面标记接缝控制点。设 $T_g(x)=R_g x+t_g$，主区自由点位移为 $d$，轨道扩展算子 $P$ 将 $d_i$ 映射到各副本的 $R_g d_i$。设 $B$ 为主区节点的稀疏基函数矩阵，目标残差 $r_i=x_i-S(q_i)$。共轭梯度最小二乘迭代求解
 
 $$
@@ -255,6 +260,7 @@ $$
 
 | 成员函数 | 访问级别 | 用途 |
 | --- | --- | --- |
+| [`apply_seed_edits`](#apply_seed_edits) | 私有（`private`），静态（`static`） | 比较局部候选并提交分边和缩边。 |
 | [`adapt_seed_density`](#fn-cpgeo-detail-surfacereconstructor-adapt-seed-density) | 私有（`private`） | 根据物理边长分裂长边、收缩短边，同时保留固定种子前缀。 |
 | [`build_smoothing_patches`](#fn-cpgeo-detail-surfacereconstructor-build-smoothing-patches) | 私有（`private`），静态（`static`） | 建立重叠分片。 |
 | [`run_patch_sweep`](#fn-cpgeo-detail-surfacereconstructor-run-patch-sweep) | 私有（`private`） | 在翻边前执行一轮平滑。 |
@@ -262,6 +268,28 @@ $$
 | [`fit_control_points`](#fn-cpgeo-detail-surfacereconstructor-fit-control-points) | 私有（`private`） | 在候选基函数上进行正则化最小二乘拟合，并精确保持固定控制点位置。 |
 
 ### 采样与分片平滑
+
+#### `apply_seed_edits`
+
+```cpp
+static DensityChange apply_seed_edits(const SurfaceState &p_state, TriangleMesh &p_mesh,
+                                      std::span<const SeedEdge> p_candidates,
+                                      std::vector<Point3> p_positions, const MeshQualityOptions &p_quality);
+```
+
+**功能**　以源曲面映射坐标评价分边、缩边前后的局部网格，批量提交通过检查的候选。
+
+**访问级别**　私有（`private`），静态（`static`）。
+
+| 参数 | 方向 | C++ 类型 | 说明 |
+| --- | --- | --- | --- |
+| `p_state` | 输入 | `const SurfaceState &` | 源曲面与基函数支撑信息。 |
+| `p_mesh` | 输入/输出 | `TriangleMesh &` | 参考种子及半边拓扑。 |
+| `p_candidates` | 输入 | `std::span<const SeedEdge>` | 按优先级排列的候选边。 |
+| `p_positions` | 输入 | `std::vector<Point3>` | 初始物理位置，函数内部追加试探点。 |
+| `p_quality` | 输入 | `const MeshQualityOptions &` | 物理边长、角度与法向目标。 |
+
+**返回值**　`DensityChange`，`split` 表示包含分边，`collapsed` 表示仅含缩边，`none` 表示本批次保持原网格。
 
 <a id="fn-cpgeo-detail-surfacereconstructor-adapt-seed-density"></a>
 
