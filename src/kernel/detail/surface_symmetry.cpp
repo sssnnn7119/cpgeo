@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -823,6 +824,227 @@ namespace cpgeo::detail
         }
     }
 
+    std::vector<char> SurfaceSymmetry::select_seam_orbit(
+        const std::span<const SectorRegion> p_regions, const std::set<std::pair<Index, Index>> &p_seams,
+        const AffineTransform &p_step, const std::size_t p_order)
+    {
+        // Rotation of area centroids identifies matching patches even when the
+        // sampling and the number of source triangles differ between sectors.
+        std::vector<Index> image;
+        for (const auto &part : p_regions)
+        {
+            const auto target = apply_transform(p_step, part.m_center);
+            const auto sector = (part.m_sector + 1) % p_order;
+            Index match = -1;
+            double best = std::numeric_limits<double>::infinity();
+            for (std::size_t candidate = 0; candidate < p_regions.size(); ++candidate)
+                if (p_regions[candidate].m_sector == sector)
+                {
+                    const double distance = length(difference(target, p_regions[candidate].m_center));
+                    if (distance < best)
+                    {
+                        match = static_cast<Index>(candidate);
+                        best = distance;
+                    }
+                }
+            if (match < 0)
+                throw NumericalError("Missing rotation sector in the cut mesh");
+            image.push_back(match);
+        }
+
+        // Keep one complete orbit. Every other interface joins its two regions.
+        // A cycle of restored edges counts only once per successful union.
+        std::vector<char> primary;
+        double best_overlap = -1.;
+        for (const auto &[first, second] : p_seams)
+        {
+            Index start = first, end = second;
+            if (p_regions[start].m_sector != 0)
+                std::swap(start, end);
+            if (p_regions[start].m_sector != 0 || p_regions[end].m_sector != 1)
+                continue;
+            std::set<std::pair<Index, Index>> kept;
+            Index left = start, right = end;
+            for (std::size_t turn = 0; turn < p_order; ++turn)
+            {
+                const auto edge = std::minmax(left, right);
+                if (!p_seams.contains(edge))
+                    break;
+                kept.insert(edge);
+                left = image[left];
+                right = image[right];
+            }
+            if (left != start || right != end || kept.empty())
+                continue;
+            std::vector<Index> parent(p_regions.size());
+            std::iota(parent.begin(), parent.end(), Index{0});
+            const auto root = [&](Index p_region) {
+                while (parent[p_region] != p_region)
+                {
+                    parent[p_region] = parent[parent[p_region]];
+                    p_region = parent[p_region];
+                }
+                return p_region;
+            };
+            auto count = p_regions.size();
+            for (const auto &edge : p_seams)
+                if (!kept.contains(edge))
+                {
+                    const Index source = root(edge.first), target = root(edge.second);
+                    if (source != target)
+                    {
+                        parent[target] = source;
+                        --count;
+                    }
+                }
+            if (count != p_order)
+                continue;
+
+            // The retained interfaces must separate successive, distinct copies.
+            std::vector<Index> copies(p_regions.size(), -1);
+            left = start;
+            right = end;
+            std::size_t turn = 0;
+            for (; turn < p_order; ++turn)
+            {
+                if (root(right) != root(image[left]) || copies[root(left)] != -1)
+                    break;
+                copies[root(left)] = static_cast<Index>(turn);
+                left = image[left];
+                right = image[right];
+            }
+            if (turn != p_order)
+                continue;
+
+            // Break ties by retaining the greatest source area in its original sector.
+            double overlap = 0.;
+            for (std::size_t region = 0; region < p_regions.size(); ++region)
+                if (copies[root(static_cast<Index>(region))] == static_cast<Index>(p_regions[region].m_sector))
+                    overlap += p_regions[region].m_area;
+            if (overlap <= best_overlap)
+                continue;
+            best_overlap = overlap;
+            primary.resize(p_regions.size());
+            for (std::size_t region = 0; region < p_regions.size(); ++region)
+                primary[region] = root(static_cast<Index>(region)) == root(start);
+        }
+        if (primary.empty())
+            throw NumericalError("No single rotation seam orbit separates the symmetry copies");
+        return primary;
+    }
+
+    std::vector<SurfaceSymmetry::Membership> SurfaceSymmetry::select_primary_region(
+        const TriangleMesh &p_mesh, const CutDomain &p_domain)
+    {
+        // A cyclic sector has one rotation wall and its inverse. Reflection walls
+        // have fixed loci and cannot be cancelled by joining a branch.
+        Index rotation = -1;
+        for (std::size_t wall = 1; wall < p_domain.m_group.size(); ++wall)
+        {
+            if (!p_domain.m_active_planes[wall - 1] || is_mirror(p_domain, static_cast<Index>(wall)))
+                continue;
+            if (determinant(p_domain.m_group[wall]) < 0.)
+                return {};
+            if (rotation < 0)
+                rotation = static_cast<Index>(wall);
+            else if (rotation != p_domain.m_inverse_indices[wall])
+                return {};
+        }
+        if (rotation < 0)
+            return {};
+
+        const auto &step = p_domain.m_group[rotation];
+        std::vector<Point3> directions;
+        auto action = identity;
+        do
+        {
+            directions.push_back(apply_transform(action, p_domain.m_direction, true));
+            action = compose(step, action);
+        } while (directions.size() < p_domain.m_group.size() && !equivalent_transform(action, identity));
+        const auto order = directions.size();
+        if (!equivalent_transform(action, identity) || order < 2)
+            return {};
+
+        const auto &topology = p_mesh.m_topology;
+        const auto faces = topology.triangles();
+        const auto &points = p_mesh.m_vertices;
+        std::vector<std::size_t> sectors;
+        sectors.reserve(faces.size());
+        for (const auto &face : faces)
+        {
+            // The sum of centered positions has the same sector as the centroid.
+            Point3 center{};
+            for (const Index vertex : face)
+                center = add_scaled(center, 1., difference(points[vertex], p_domain.m_center));
+            const auto closest = std::ranges::max_element(directions, {}, [&](const Point3 &p_direction) {
+                return dot_product(center, p_direction);
+            });
+            sectors.push_back(closest - directions.begin());
+        }
+
+        // Cut all sector boundaries. Face adjacency through twins keeps regions
+        // that touch at only a vertex separate.
+        std::vector<SectorRegion> regions;
+        std::vector<Index> region_of(faces.size(), -1);
+        std::vector<Index> pending;
+        std::set<std::pair<Index, Index>> seams;
+        for (std::size_t start = 0; start < faces.size(); ++start)
+        {
+            if (region_of[start] >= 0)
+                continue;
+            const auto region = static_cast<Index>(regions.size());
+            auto &part = regions.emplace_back(SectorRegion{sectors[start]});
+            pending.assign(1, static_cast<Index>(start));
+            region_of[start] = region;
+            for (std::size_t cursor = 0; cursor < pending.size(); ++cursor)
+            {
+                const Index face_index = pending[cursor];
+                const auto &face = faces[face_index];
+                const double area = length(normal(points[face[0]], points[face[1]], points[face[2]]));
+                part.m_area += area;
+                for (Index corner = 0; corner < 3; ++corner)
+                {
+                    part.m_center = add_scaled(part.m_center, area / 3., points[face[corner]]);
+                    const Index twin = topology.twin(3 * face_index + corner);
+                    if (twin < 0)
+                        throw NumericalError("Primary region selection requires a closed mesh");
+                    const Index neighbor = twin / 3;
+                    if (sectors[neighbor] != part.m_sector)
+                    {
+                        if (region_of[neighbor] >= 0)
+                            seams.emplace(region_of[neighbor], region);
+                    }
+                    else if (region_of[neighbor] < 0)
+                    {
+                        region_of[neighbor] = region;
+                        pending.push_back(neighbor);
+                    }
+                }
+            }
+            if (!(part.m_area > 0.))
+                throw NumericalError("A rotation sector has no surface area");
+            part.m_center = add_scaled({}, 1. / part.m_area, part.m_center);
+        }
+        if (regions.size() <= order)
+            return {};
+
+        const auto primary = select_seam_orbit(regions, seams, step, order);
+
+        // Preserve the existing whole-face cut and collar at the real seam.
+        // Only change vertices inside a reattached or reassigned branch.
+        std::vector<Membership> membership(points.size(), Membership::geometric);
+        for (std::size_t face = 0; face < faces.size(); ++face)
+            if (primary[region_of[face]] != (sectors[face] == 0))
+                for (const Index vertex : faces[face])
+                    membership[vertex] = primary[region_of[face]] ? Membership::restored : Membership::excluded;
+        for (std::size_t face = 0; face < faces.size(); ++face)
+            for (const Index vertex : faces[face])
+                if (membership[vertex] != Membership::geometric &&
+                    (membership[vertex] == Membership::restored) != primary[region_of[face]])
+                    membership[vertex] = Membership::geometric;
+        return membership;
+    }
+
     SurfaceSymmetry::CutRegion SurfaceSymmetry::cut_primary_region(const TriangleMesh &p_mesh,
                                                   const std::span<const double> p_clearance,
                                                   const double p_margin, const double p_tolerance,
@@ -1497,9 +1719,19 @@ namespace cpgeo::detail
         const double tolerance = p_domain.m_limits.m_target_edge_length * 1e-8;
         std::vector<double> clearance(p_source.m_vertices.size(), std::numeric_limits<double>::infinity());
         for (std::size_t vertex = 0; vertex < clearance.size(); ++vertex)
-            for (const auto &plane : planes)
-                clearance[vertex] =
-                    std::min(clearance[vertex], plane.signed_distance(p_source.m_vertices[vertex]));
+        {
+            const auto membership = vertex < p_domain.m_membership.size() ? p_domain.m_membership[vertex]
+                                                                          : Membership::geometric;
+            if (membership == Membership::excluded)
+            {
+                clearance[vertex] = -1.;
+                continue;
+            }
+            for (std::size_t wall = 0; wall < planes.size(); ++wall)
+                if (membership == Membership::geometric || is_mirror(p_domain, static_cast<Index>(wall + 1)))
+                    clearance[vertex] =
+                        std::min(clearance[vertex], planes[wall].signed_distance(p_source.m_vertices[vertex]));
+        }
         auto region = cut_primary_region(p_source, clearance, p_margin, tolerance, p_collar_anchors);
         std::map<std::pair<Index, Index>, std::vector<std::array<Index, 3>>> boundary_sides;
         for (const auto &[start, end, outside] : region.m_boundary_edges)
@@ -2033,7 +2265,9 @@ namespace cpgeo::detail
             const auto strip = select_zipper_strip(mesh, interface, p_domain);
             mesh.m_topology.append_faces(strip.triangles(), mesh.m_vertices.size());
         }
-        optimize_closed_seams(mesh, preserved_faces, p_patch.m_mesh.m_vertices.size(), p_domain.m_limits);
+        // Reattached arms can enter neighboring sectors, so copied interiors can intersect.
+        optimize_closed_seams(mesh, p_domain.m_membership.empty() ? preserved_faces : 0,
+                              p_patch.m_mesh.m_vertices.size(), p_domain.m_limits);
         return result;
     }
 
@@ -2113,6 +2347,7 @@ namespace cpgeo::detail
         domain.m_limits = utils::mesh_quality_options(p_options, p_options.m_spacing);
         domain.m_planes = cutting_planes(domain.m_group, domain.m_center, domain.m_direction);
         domain.m_active_planes = active_boundaries(domain.m_planes, domain.m_direction);
+        domain.m_membership = select_primary_region(p_source, domain);
         return domain;
     }
 
@@ -2202,29 +2437,29 @@ namespace cpgeo::detail
         return best;
     }
 
-    void SurfaceSymmetry::validate_cut_clearance(const TriangleMesh &p_mesh, const CutDomain &p_domain,
+    void SurfaceSymmetry::validate_cut_clearance(const CutCandidate &p_candidate, const CutDomain &p_domain,
                                                  double p_tolerance)
     {
-        const auto on_cut = [&](const Point3 &p_point) {
-            Point3 primary = p_point;
-            double best = dot_product(difference(primary, p_domain.m_center), p_domain.m_direction);
-            for (const auto &transform : p_domain.m_group)
+        const auto &points = p_candidate.m_stitched.m_mesh.m_vertices;
+        const auto count = p_candidate.m_source_indices.size();
+        for (std::size_t primary = 0; primary < count; ++primary)
+        {
+            const auto source = static_cast<std::size_t>(p_candidate.m_source_indices[primary]);
+            const bool restored = source < p_domain.m_membership.size() &&
+                                  p_domain.m_membership[source] == Membership::restored;
+            for (std::size_t wall = 1; wall < p_domain.m_group.size(); ++wall)
             {
-                const auto image = apply_transform(transform, p_point);
-                const double score = dot_product(difference(image, p_domain.m_center), p_domain.m_direction);
-                if (score > best)
+                // A cancelled radial wall can pass through the interior of a branch.
+                // The rotation axis and all mirror planes still exclude fixed sites.
+                if (restored && !is_mirror(p_domain, static_cast<Index>(wall)))
                 {
-                    best = score;
-                    primary = image;
+                    if (length(difference(points[primary], points[wall * count + primary])) <= p_tolerance)
+                        throw NumericalError("A restored control coincides with its symmetry image");
                 }
+                else if (p_domain.m_planes[wall - 1].signed_distance(points[primary]) <= p_tolerance)
+                    throw NumericalError("A copied primary control lies on a cutting seam");
             }
-            return std::ranges::any_of(p_domain.m_planes, [&](const CuttingPlane &p_plane) {
-                return p_plane.signed_distance(primary) <= p_tolerance;
-            });
-        };
-        for (const auto &position : p_mesh.m_vertices)
-            if (on_cut(position))
-                throw NumericalError("A copied primary control lies on a cutting seam");
+        }
     }
 
     void SurfaceSymmetry::index_fixed_orbits(SymmetricMesh &p_stitched, std::span<const Index> p_source_indices,
@@ -2292,7 +2527,7 @@ namespace cpgeo::detail
                 domain.m_strip_path_budget = path_budget;
                 auto selected = select_stitched_cut(mesh, p_options, domain, last_failure);
                 if (!selected) continue;
-                validate_cut_clearance(selected->m_stitched.m_mesh, domain, p_options.m_spacing * 1e-8);
+                validate_cut_clearance(*selected, domain, p_options.m_spacing * 1e-8);
                 index_fixed_orbits(selected->m_stitched, selected->m_source_indices, domain.m_fixed);
                 return std::move(selected->m_stitched);
             }

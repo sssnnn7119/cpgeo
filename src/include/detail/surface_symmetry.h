@@ -104,6 +104,17 @@ namespace cpgeo::detail
             [[nodiscard]] double signed_distance(const Point3 &p_point) const noexcept;
         };
 
+        /// Source ownership after joining rotational branches.
+        enum class Membership : signed char { geometric, restored, excluded };
+
+        /// Connected component of source faces in a single rotation sector.
+        struct SectorRegion
+        {
+            std::size_t m_sector;
+            Point3 m_center{};
+            double m_area = 0.;
+        };
+
         struct CutDomain
         {
             std::vector<AffineTransform> m_group;
@@ -112,6 +123,8 @@ namespace cpgeo::detail
             std::vector<CuttingPlane> m_planes;
             std::vector<char> m_active_planes; ///< Bisectors bounding the primary region.
             std::vector<char> m_fixed;
+            /// One override per original control when a radial cut has been cancelled.
+            std::vector<Membership> m_membership;
             MeshQualityOptions m_limits;
             int m_strip_path_budget = 1;
             std::optional<std::reference_wrapper<const SurfaceState>> m_surface;
@@ -165,8 +178,12 @@ namespace cpgeo::detail
         /// Measures angles, edge lengths and costs on newly constructed faces.
         static SeamQuality seam_quality(const TriangleMesh &p_mesh, std::size_t p_order, std::size_t p_original_primaries,
                                         std::size_t p_source_faces, std::size_t p_faces_per_copy, const MeshQualityOptions &p_quality);
-        /// Checks physical control clearance from all primary chamber walls.
-        static void validate_cut_clearance(const TriangleMesh &p_mesh, const CutDomain &p_domain, double p_tolerance);
+        /// Checks the retained seams and rejects coincident symmetry images.
+        /// @param[in] p_candidate Stitched mesh before the fixed-prefix permutation.
+        /// @param[in] p_domain Cutting planes and source membership.
+        /// @param[in] p_tolerance Minimum physical seam clearance.
+        static void validate_cut_clearance(const CutCandidate &p_candidate, const CutDomain &p_domain,
+                                           double p_tolerance);
         /// Places fixed primary and image controls first in both the mesh and its correspondence table.
         static void index_fixed_orbits(SymmetricMesh &p_stitched, std::span<const Index> p_source_indices, std::span<const char> p_fixed);
 
@@ -262,9 +279,27 @@ namespace cpgeo::detail
         [[nodiscard]] static std::vector<char> active_boundaries(std::span<const CuttingPlane> p_planes,
                                                                  const Point3 &p_direction);
 
+        /// Tests one rotation orbit at a time on the region adjacency graph.
+        /// @param[in] p_regions Face components of the fully cut mesh.
+        /// @param[in] p_seams Unordered pairs of adjacent component indices.
+        /// @param[in] p_step Rotation from the primary sector to the next sector.
+        /// @param[in] p_order Number of rotation sectors.
+        /// @return Component mask of the reconnected primary region.
+        /// @throws NumericalError No single orbit separates the required copies.
+        [[nodiscard]] static std::vector<char> select_seam_orbit(
+            std::span<const SectorRegion> p_regions, const std::set<std::pair<Index, Index>> &p_seams,
+            const AffineTransform &p_step, std::size_t p_order);
+
+        /// Selects one orbit of rotation seams and restores all remaining interfaces.
+        /// @param[in] p_mesh Closed source mesh with physical control coordinates.
+        /// @param[in] p_domain Group, primary direction and active walls.
+        /// @return Vertex membership overrides for branches crossing a cancelled cut.
+        [[nodiscard]] static std::vector<Membership> select_primary_region(
+            const TriangleMesh &p_mesh, const CutDomain &p_domain);
+
         /// Retains source faces and grows an optional collar from actual chamber boundaries.
         /// @param[in] p_mesh Closed oriented source mesh with unchanged physical positions.
-        /// @param[in] p_clearance Minimum inward chamber-plane distance per source vertex.
+        /// @param[in] p_clearance Effective clearance after joining cancelled cuts.
         /// @param[in] p_margin Preferred collar width in physical units.
         /// @param[in] p_tolerance Distance below which a site belongs to a cutting seam.
         /// @param[in] p_fixed_indices Source controls protected from optional collar erosion.
