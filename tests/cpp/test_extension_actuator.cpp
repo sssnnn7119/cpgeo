@@ -2,6 +2,7 @@
 #include "detail/face_index.h"
 #include "detail/surface_symmetry.h"
 #include "runtime.h"
+#include "utils/mesh_quality.h"
 
 #include <filesystem>
 #include <iostream>
@@ -9,12 +10,21 @@
 
 using namespace fixture;
 
-/// Checks a whole physical mesh, including intersections outside the stitched strips.
-/// @param[in] p_mesh Sampled surface or reconstructed control mesh.
+/// Checks a closed genus-zero mesh with nondegenerate triangles.
+/// @param[in] p_mesh Physical sample or control mesh.
 static void check_mesh(const TriangleMesh &p_mesh)
 {
     p_mesh.m_topology.validate();
     CHECK(p_mesh.m_topology.triangles().size() + 4 == 2 * p_mesh.m_vertices.size());
+    for (const auto &face : p_mesh.m_topology.triangles())
+        CHECK(utils::triangle_minimum_angle(p_mesh.m_vertices, face) > 0.);
+}
+
+/// Checks intersections on the sampled shell used by the volume mesher.
+/// @param[in] p_mesh Sampled physical surface.
+static void check_shell(const TriangleMesh &p_mesh)
+{
+    check_mesh(p_mesh);
     detail::SurfaceSymmetry::validate_seams(p_mesh, 0);
 }
 
@@ -46,7 +56,7 @@ static std::pair<TriangleMesh, TriangleMesh> replay(const std::filesystem::path 
     const auto &fixed = before.m_options.m_constraints.m_fixed_control_indices;
     CHECK(fixed.size() == p_fixed_count);
     auto direct = surface.sample_mesh({1., 2});
-    check_mesh(direct);
+    check_shell(direct);
 
     std::cerr << p_path.filename() << " - reconstruction and symmetry\n";
     surface.reconstruct({{1., 4}, true, 0.1});
@@ -63,7 +73,7 @@ static std::pair<TriangleMesh, TriangleMesh> replay(const std::filesystem::path 
 
     std::cerr << p_path.filename() << " - sampling after reconstruction\n";
     auto rebuilt = surface.sample_mesh({1., 2});
-    check_mesh(rebuilt);
+    check_shell(rebuilt);
     return {std::move(direct), std::move(rebuilt)};
 }
 

@@ -2,11 +2,11 @@
 #include <cmath>
 #include <stdexcept>
 
-void cpgeo::SymmetryMap::copy_images(std::vector<Point3> &p_vertices) const
+void cpgeo::SymmetryMap::copy_images(std::vector<Point3> &p_vertices, const bool p_include_fixed) const
 {
     for (const auto &[primary, image, action] : m_relations)
     {
-        if (action == 0)
+        if (action == 0 || (!p_include_fixed && static_cast<std::size_t>(image) < m_fixed_count))
             continue;
         const auto &matrix = m_transforms[action];
         const auto &point = p_vertices[primary];

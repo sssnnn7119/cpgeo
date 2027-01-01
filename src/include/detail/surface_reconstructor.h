@@ -183,7 +183,7 @@ namespace cpgeo::detail
 
         /// Fits free control displacements by regularized least squares on the final topology.
         /// @param[in,out] p_candidate Candidate state receiving the fitted controls. Symmetric surfaces
-        ///     move complete orbits and validate the stitched mesh before accepting a step.
+        ///     apply the full fit to free primary controls and update their symmetry images.
         /// @param[in] p_fixed_targets Sampled targets for fixed rows of the ordinary fit.
         ///     Symmetric fits use the initial primary positions as targets for all query rows.
         /// @param[in] p_matching_alpha Nonnegative displacement regularization.

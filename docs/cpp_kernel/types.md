@@ -445,10 +445,11 @@ struct SymmetryMap
     std::vector<std::array<Index, 3>> m_relations; ///< Primary, image, transform index.
     std::vector<AffineTransform> m_transforms; ///< Shared row-major affine isometries.
     std::size_t m_fixed_count = 0; ///< Fixed controls occupy [0, m_fixed_count).
+    void copy_images(std::vector<Point3> &p_vertices, bool p_include_fixed) const;
 };
 ```
 
-**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表由 3 × 4 仿射矩阵组成，第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。
+**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表由 3 × 4 仿射矩阵组成，第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。`copy_images` 按主点坐标更新 `p_vertices` 中的副本。常规更新与重建拟合保留固定前缀，强制更新传入 `p_include_fixed = true`，同步更新固定轨道。
 
 <a id="type-symmetricmesh"></a>
 

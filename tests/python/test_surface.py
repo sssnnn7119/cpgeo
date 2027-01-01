@@ -306,8 +306,9 @@ def test_ordinary_fit_uses_weights_from_the_selected_topology(model, fixed_indic
         )
 
 
-def test_rotated_orbit_fit_satisfies_reduced_normal_equations(model):
-    """An oblique, offset rotation couples XYZ and transforms the gradient by its transpose."""
+@pytest.mark.parametrize("normal_target", [180.0, 15.0])
+def test_rotated_orbit_fit_satisfies_reduced_normal_equations(model, normal_target):
+    """Verify the full coupled least-squares solution even with a tight seam angle target."""
     from cpgeo import symmetry_rotation
 
     center = numpy.array([2.0, -3.0, 1.5])
@@ -319,6 +320,7 @@ def test_rotated_orbit_fit_satisfies_reduced_normal_equations(model):
         12,
         generators=[generator],
         seed_size=0.35,
+        max_normal_angle_degrees=normal_target,
     ) as fitted:
         archive = BytesIO()
         fitted.save(archive)

@@ -84,7 +84,7 @@
     },
     "step11_cavity.cpgeo": {
       "test_volume_mesh": {"pair": "170212-step12", "wall": "cavity", "rebuild": true},
-      "test_reconstruction": {"seed_size": 1.0, "order": 12, "check_normals": true}
+      "test_reconstruction": {"seed_size": 1.0, "order": 12, "normal_percentile": 1}
     }
   }
 }

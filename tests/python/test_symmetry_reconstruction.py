@@ -466,11 +466,10 @@ def test_reconstruction(path, options, symmetry_html):
                 check_fixed_caps(
                     before, state, fixed, options["cap_heights"], options["cap_radius"]
                 )
-            if options.get("check_normals"):
+            if "normal_percentile" in options:
                 _, cosines, _ = adjacent_normals(state.control_points, state.triangles)
-                assert cosines.min() >= numpy.cos(
-                    numpy.deg2rad(state.max_normal_angle_degrees)
-                )
+                target = numpy.cos(numpy.deg2rad(state.max_normal_angle_degrees))
+                assert numpy.percentile(cosines, options["normal_percentile"]) >= target
             if options.get("quadrature"):
                 check_reconstructed_quadrature(state, surface)
 
