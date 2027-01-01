@@ -66,16 +66,16 @@ namespace cpgeo::utils
     [[nodiscard]] double triangle_minimum_angle(std::span<const Point3> p_vertices,
                                                 const Triangle &p_triangle);
 
-    /// Scores a face by inverse squared minimum angle, preferred-angle deficit and relative edge lengths.
+    /// Scores the mean ratio and all three edge lengths, plus optional corner deficits.
     /// @param[in] p_vertices Physical positions indexed by the triangle.
     /// @param[in] p_triangle Candidate triangle with valid vertex indices.
     /// @param[in] p_options Shared soft targets; target spacing uses the physical position units.
-    /// @return Additive cost, at least one; infinity denotes a degenerate face.
+    /// @return Nonnegative cost, zero for an ideal face; infinity denotes a degenerate face.
     [[nodiscard]] double triangle_quality_cost(std::span<const Point3> p_vertices,
                                                const Triangle &p_triangle,
                                                const MeshQualityOptions &p_options = {});
 
-    /// Scores unit-normal difference, opposing normals and soft angular overshoot across an edge.
+    /// Scores squared half-angle cosine quality and optional normal-angle overshoot.
     /// @param[in] p_vertices Physical positions indexed by both faces.
     /// @param[in] p_first First consistently oriented face.
     /// @param[in] p_second Second consistently oriented face.

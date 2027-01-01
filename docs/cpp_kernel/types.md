@@ -397,8 +397,8 @@ struct EdgeFlipCandidate
 ```cpp
 struct MeshQualityOptions
 {
-    double m_minimum_angle = std::numbers::pi / 1800.;
-    double m_normal_cosine = -0.8660254037844386;
+    double m_minimum_angle = 0.;
+    double m_normal_cosine = -1.;
     double m_target_edge_length = 0.;
 };
 ```
@@ -407,9 +407,9 @@ struct MeshQualityOptions
 
 | 字段 | C++ 类型 | 含义与约定 |
 | --- | --- | --- |
-| `m_minimum_angle` | `double` | 最小内角软目标，单位为弧度，默认 0.1°，取值范围 `[0, π/3)`。 |
-| `m_normal_cosine` | `double` | 最大相邻法向夹角软目标的余弦，默认对应 150°，取值范围 `[-1,1]`。 |
-| `m_target_edge_length` | `double` | 物理目标间距 h，采用模型单位。正值启用双向边长项，0 使用角度和法向项。 |
+| `m_minimum_angle` | `double` | 最小内角软目标，单位为弧度，默认 0°，取值范围 `[0, π/3)`。 |
+| `m_normal_cosine` | `double` | 最大相邻法向夹角软目标的余弦，默认对应 180°，取值范围 `[-1,1]`。 |
+| `m_target_edge_length` | `double` | 物理目标间距 h，采用模型单位。正值启用双向边长项，0 使用形状、法向及可选角度项。 |
 
 对称操作从调用选项传入角度目标，以 `m_spacing` 作为 h。采样和重建中的翻边以 `m_seed_size` 作为 h。共享公式见[统一网格质量标准](mesh_quality.md#mesh-quality-standard)。
 
@@ -426,12 +426,12 @@ struct SymmetryGroup
     double m_spacing = 1.;
     std::vector<Index> m_fixed_control_indices;
     Point3 m_primary_direction{1., .3535533905932738, .24743582965269675};
-    double m_min_triangle_angle_degrees = .1;
-    double m_max_normal_angle_degrees = 150.;
+    double m_min_triangle_angle_degrees = 0.;
+    double m_max_normal_angle_degrees = 180.;
 };
 ```
 
-**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、主区域内部方向以及新增接缝的质量目标。`m_min_triangle_angle_degrees` 为最小内角目标，默认 0.1°。`m_max_normal_angle_degrees` 为相邻法向夹角目标上限，默认 150°。角度目标参与缝合代价计算。每个生成元使用 `AffineTransform`，按行存储 3 × 4 仿射矩阵。
+**功能**　记录有限群生成元、切缝的标称控制点间距、输入固定点序列、主区域内部方向以及新增接缝的质量目标。`m_min_triangle_angle_degrees` 为最小内角目标，默认 0°。`m_max_normal_angle_degrees` 为相邻法向夹角目标上限，默认 180°。角度目标参与缝合代价计算。每个生成元使用 `AffineTransform`，按行存储 3 × 4 仿射矩阵。
 
 <a id="type-symmetrymap"></a>
 
@@ -445,10 +445,11 @@ struct SymmetryMap
     std::vector<std::array<Index, 3>> m_relations; ///< Primary, image, transform index.
     std::vector<AffineTransform> m_transforms; ///< Shared row-major affine isometries.
     std::size_t m_fixed_count = 0; ///< Fixed controls occupy [0, m_fixed_count).
+    void copy_images(std::vector<Point3> &p_vertices, bool p_include_fixed) const;
 };
 ```
 
-**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表由 3 × 4 仿射矩阵组成，第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。
+**功能**　每个主点按矩阵编号依次记录 `{主点, 目标点, 变换编号}`。每个轨道拥有与群阶相等的独立顶点，各目标编号恰好出现一次。切缝与旋转轴上的输入控制点及固定标记一起移除。共享矩阵表由 3 × 4 仿射矩阵组成，第一项为恒等变换。`m_fixed_count` 给出结果网格的固定前缀长度。`copy_images` 按主点坐标更新 `p_vertices` 中的副本。常规更新与重建拟合保留固定前缀，强制更新传入 `p_include_fixed = true`，同步更新固定轨道。
 
 <a id="type-symmetricmesh"></a>
 

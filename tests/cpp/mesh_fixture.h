@@ -110,7 +110,13 @@ namespace fixture
                 CHECK(vertex_index >= 0 && static_cast<std::size_t>(vertex_index) < p_mesh.m_vertices.size());
             const auto &first_vertex = p_mesh.m_vertices[triangle[0]], &second_vertex = p_mesh.m_vertices[triangle[1]],
                        &third_vertex = p_mesh.m_vertices[triangle[2]];
-            const double signed_determinant = determinant(first_vertex, second_vertex, third_vertex);
+            // Subtract the common origin before taking the cross product on tiny polar faces.
+            Point3 first_edge{}, second_edge{};
+            for (std::size_t axis = 0; axis < first_vertex.size(); ++axis) {
+                first_edge[axis] = second_vertex[axis] - first_vertex[axis];
+                second_edge[axis] = third_vertex[axis] - first_vertex[axis];
+            }
+            const double signed_determinant = determinant(first_vertex, first_edge, second_edge);
             CHECK(signed_determinant > 0);
             area += 2 * std::atan2(signed_determinant, 1 + dot_product(first_vertex, second_vertex) +
                                                            dot_product(second_vertex, third_vertex) +

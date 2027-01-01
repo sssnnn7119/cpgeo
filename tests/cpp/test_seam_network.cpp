@@ -3,6 +3,7 @@
 #include "detail/surface_symmetry.h"
 #include "half_edge_mesh.h"
 #include "mesh_fixture.h"
+#include "utils/symmetry_generators.h"
 
 #include <future>
 #include <set>
@@ -200,6 +201,79 @@ static void check_multiway_junction(const std::size_t p_port_count)
     }
 }
 
+/// Extends one triangular tube per sector across the next radial half-plane.
+/// The tips form separate components of the all-cut mesh.
+/// @param[in] p_copies Number of rotation sectors.
+static void check_crossing_branches(const Index p_copies)
+{
+    constexpr Index sectors = 36;
+    auto mesh = waisted_mesh(5, sectors);
+    auto &points = mesh.m_vertices;
+    std::vector<Index> removed;
+    std::vector<Triangle> added;
+    std::vector<Index> tips;
+    const auto faces = mesh.m_topology.triangles();
+    const auto original_count = points.size();
+    for (Index copy = 0; copy < p_copies; ++copy)
+    {
+        const Index sector = copy * sectors / p_copies;
+        const Index base = 1 + 2 * sectors + sector;
+        Triangle ring{base, base + sectors, base + sectors + 1};
+        const auto face = std::ranges::find(faces, ring);
+        CHECK(face != faces.end());
+        removed.push_back(static_cast<Index>(face - faces.begin()));
+        for (Index step = 0; step <= sectors / (2 * p_copies) + 2; ++step)
+        {
+            const double angle = 2. * std::numbers::pi * (sector + step) / sectors;
+            const double radius = step == 0 ? 1.25 : 2.5;
+            const Triangle next{static_cast<Index>(points.size()), static_cast<Index>(points.size() + 1),
+                                static_cast<Index>(points.size() + 2)};
+            for (const auto &offset : std::array<Point2, 3>{{{-.12, .1}, {0., -.16}, {.12, .1}}})
+            {
+                const double direction = angle + std::min(1., step * .5) * std::numbers::pi / 2.;
+                points.push_back({radius * std::cos(angle) - offset[0] * std::sin(direction),
+                                  radius * std::sin(angle) + offset[0] * std::cos(direction), offset[1] - .2});
+            }
+            for (Index corner = 0; corner < 3; ++corner)
+            {
+                const auto following = (corner + 1) % 3;
+                added.push_back({ring[corner], ring[following], next[corner]});
+                added.push_back({ring[following], next[following], next[corner]});
+            }
+            ring = next;
+        }
+        added.push_back(ring);
+        tips.push_back(ring[0]);
+    }
+    mesh.m_topology.append_faces({}, points.size());
+    mesh.m_topology.replace_cavity(removed, added);
+    SurfaceSnapshot source;
+    source.m_control_mesh = std::move(mesh);
+    const auto &vertices = source.m_control_mesh.m_vertices;
+    const auto rotation = utils::symmetry_rotation_axis(2, {}, p_copies);
+    for (Index copy = 0; copy < p_copies; ++copy)
+    {
+        const double angle = 2. * std::numbers::pi * copy / p_copies;
+        const SymmetryGroup options{{rotation}, .14, tips, {std::cos(angle), std::sin(angle), 0.}};
+        const auto result = detail::SurfaceSymmetry{}.build_group(source, options);
+        const auto &mapping = result.m_correspondence;
+        CHECK(mapping.m_fixed_count == p_copies);
+        CHECK(result.m_mesh.m_vertices.front() == vertices[tips[copy]]);
+        // Every site on the attached arm survives, including the ring on the
+        // cancelled plane. No tip of the previous sector belongs to this copy.
+        const auto arm_size = (vertices.size() - original_count) / p_copies;
+        const auto start = original_count + copy * arm_size;
+        std::set<Point3> primaries;
+        for (const auto &relation : mapping.m_relations)
+            if (relation[2] == 0)
+                primaries.insert(result.m_mesh.m_vertices[relation[0]]);
+        for (std::size_t vertex = original_count; vertex < vertices.size(); ++vertex)
+            CHECK(primaries.contains(vertices[vertex]) == (vertex >= start && vertex < start + arm_size));
+        CHECK(result.m_mesh.m_topology.boundary_loops().empty());
+        detail::SurfaceSymmetry::validate_seams(result.m_mesh, 0);
+    }
+}
+
 /// Checks deterministic simultaneous solves through the same stateless symmetry component.
 static void check_parallel_networks()
 {
@@ -228,6 +302,8 @@ int main()
 {
     check_mirror_sample_spacing();
     check_interior_dent();
+    for (const Index copies : {2, 3, 4, 6})
+        check_crossing_branches(copies);
     for (const std::size_t port_count : {3, 4, 6})
         check_multiway_junction(port_count);
     check_parallel_networks();

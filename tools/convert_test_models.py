@@ -1,4 +1,4 @@
-"""One-time conversion of tests/python/data from NumPy fixtures to native models."""
+"""One-time conversion of tests/data from NumPy fixtures to native models."""
 
 from pathlib import Path
 from shutil import move
@@ -8,7 +8,7 @@ import numpy
 
 from cpgeo import CPGEO, set_max_threads, symmetry_mirror, symmetry_rotation
 
-DATA = Path(__file__).resolve().parents[1] / "tests" / "python" / "data"
+DATA = Path(__file__).resolve().parents[1] / "tests" / "data"
 
 
 def save_checked(path, points, faces, influence, **options):

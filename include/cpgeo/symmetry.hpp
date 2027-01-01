@@ -52,8 +52,8 @@ namespace cpgeo::api
         double m_spacing = 1.;                      ///< Physical control spacing along seams.
         std::vector<Index> m_fixed_control_indices; ///< Fixed control labels on the input mesh.
         Point3 m_primary_direction{1., 0.3535533905932738, 0.24743582965269675};
-        double m_min_triangle_angle_degrees = 0.1;
-        double m_max_normal_angle_degrees = 150.;
+        double m_min_triangle_angle_degrees = 0.;
+        double m_max_normal_angle_degrees = 180.;
 
         /// Append one affine generator in closure order.
         /// @param[in] p_generator A mirror or rotation matrix.

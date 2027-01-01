@@ -279,10 +279,7 @@ namespace cpgeo
                 if (vertices[i] != p_controls[i])
                     throw std::invalid_argument("Fixed control moved");
         auto updated = std::vector<Point3>(p_controls.begin(), p_controls.end());
-        m_state.m_geometry.m_symmetry.copy_images(updated);
-        if (!p_force)
-            for (Index i : m_state.m_geometry.m_options.m_constraints.m_fixed_control_indices)
-                updated[i] = vertices[i];
+        m_state.m_geometry.m_symmetry.copy_images(updated, p_force);
         vertices.swap(updated);
     }
 

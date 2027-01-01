@@ -29,8 +29,8 @@ class CPGEO:
         fixed_control_indices=None,
         seed_size=1.0,
         primary_direction=(1.0, 0.3535533905932738, 0.24743582965269675),
-        min_triangle_angle_degrees=0.1,
-        max_normal_angle_degrees=150.0,
+        min_triangle_angle_degrees=0.0,
+        max_normal_angle_degrees=180.0,
         restored_map=None,
         reference_nodes=None,
     ):
@@ -204,8 +204,8 @@ class CPGEO:
         fixed_control_indices=None,
         primary_direction=(1.0, 0.3535533905932738, 0.24743582965269675),
         apply=False,
-        min_triangle_angle_degrees=0.1,
-        max_normal_angle_degrees=150.0,
+        min_triangle_angle_degrees=0.0,
+        max_normal_angle_degrees=180.0,
     ) -> _native.SymmetryProjection:
         """Preview or commit the stitched control mesh of a finite symmetry group.
 

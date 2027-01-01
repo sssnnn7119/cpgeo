@@ -859,35 +859,6 @@ namespace cpgeo::detail
         return displacement;
     }
 
-    /// Applies fitted primary displacements with a seam-validated backtracking step.
-    /// @param[in,out] p_geometry Candidate mesh receiving the accepted orbit positions.
-    /// @param[in] p_free_vertices Primary vertices in displacement order.
-    /// @param[in] p_displacements Fitted XYZ increment for each free primary vertex.
-    static void move_primary_orbits(SurfaceSnapshot &p_geometry, std::span<const Index> p_free_vertices,
-                                    std::span<const Point3> p_displacements)
-    {
-        auto &mesh = p_geometry.m_control_mesh;
-        const auto original = mesh.m_vertices;
-        for (int reduction = 0; reduction < 12; ++reduction)
-        {
-            const double step = std::ldexp(1., -reduction);
-            for (std::size_t column = 0; column < p_free_vertices.size(); ++column)
-                for (std::size_t axis = 0; axis < 3; ++axis)
-                    mesh.m_vertices[p_free_vertices[column]][axis] =
-                        original[p_free_vertices[column]][axis] + step * p_displacements[column][axis];
-            p_geometry.m_symmetry.copy_images(mesh.m_vertices);
-            try
-            {
-                SurfaceSymmetry::validate_seams(mesh, 0);
-                return;
-            }
-            catch (const NumericalError &)
-            {
-            }
-        }
-        mesh.m_vertices = original;
-    }
-
     void SurfaceReconstructor::fit_control_points(SurfaceState &p_candidate,
                                                   std::span<const Point3> p_fixed_targets,
                                                   double p_matching_alpha) const
@@ -962,12 +933,11 @@ namespace cpgeo::detail
                 std::copy_n(solution.begin() + components * column, components,
                             displacements[column].begin() + first_axis);
         }
+        for (std::size_t column = 0; column < displacements.size(); ++column)
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                vertices[controls.m_free_vertices[column]][axis] += displacements[column][axis];
         if (symmetric)
-            move_primary_orbits(geometry, controls.m_free_vertices, displacements);
-        else
-            for (std::size_t column = 0; column < displacements.size(); ++column)
-                for (std::size_t axis = 0; axis < 3; ++axis)
-                    vertices[controls.m_free_vertices[column]][axis] += displacements[column][axis];
+            geometry.m_symmetry.copy_images(vertices, false);
     }
 
     SymmetricMesh SurfaceReconstructor::apply_sample_symmetry(const SurfaceState &p_source, const SurfaceSnapshot &p_samples,
@@ -976,6 +946,10 @@ namespace cpgeo::detail
         auto stitched = SurfaceSymmetry{}.build_group(p_samples, p_constraints, std::cref(p_source));
         if (stitched.m_correspondence.m_fixed_count != p_constraints.m_fixed_control_indices.size())
             throw NumericalError("The cut removes an established fixed orbit");
+        // The fixed prefix is ordered by primary and group action. Reapplying a
+        // transform can round its archived images differently on another CPU.
+        std::copy_n(p_samples.m_control_mesh.m_vertices.begin(), stitched.m_correspondence.m_fixed_count,
+                    stitched.m_mesh.m_vertices.begin());
         SurfaceSymmetry::validate_seams(stitched.m_mesh, 0);
         return stitched;
     }

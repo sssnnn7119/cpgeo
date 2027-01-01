@@ -125,7 +125,7 @@ extern "C"
         double m_min_triangle_angle_degrees; ///< Soft new-triangle minimum-angle target in [0,60), in degrees.
         double m_max_normal_angle_degrees; ///< Soft adjacent-normal angle target in [0,180], in degrees.
     } cpgeo_symmetry_group;
-#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, {1.0, 0.3535533905932738, 0.24743582965269675}, 0.1, 150.0}
+#define CPGEO_SYMMETRY_GROUP_INIT {NULL, 0, 1.0, NULL, 0, {1.0, 0.3535533905932738, 0.24743582965269675}, 0.0, 180.0}
 
     typedef struct cpgeo_mesh
     {
